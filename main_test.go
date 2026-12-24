@@ -168,7 +168,7 @@ func TestWrapperRecordsWhatRuns(t *testing.T) {
 	if code, _, _ := runCLI(append([]string{"--yes"}, photoCp...)...); code != 7 {
 		t.Fatalf("gcloud's exit code: %d", code)
 	}
-	if es := entries(t); len(es) != 1 || es[0].State != ledger.Failed || *es[0].Exit != 7 || es[0].Counts() {
+	if es := entries(t); len(es) != 1 || es[0].State != ledger.Failed || *es[0].Exit != 7 || !es[0].Counts() {
 		t.Fatalf("%+v", es)
 	}
 }

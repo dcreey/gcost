@@ -98,6 +98,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "hook":
+		if len(args) > 1 && args[1] == "--post" {
+			return hook.Post(stdin, stdout, stderr)
+		}
 		return hook.Run(stdin, stdout, stderr)
 	case "spend":
 		return spend(args[1:], stdout, stderr)

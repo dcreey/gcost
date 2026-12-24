@@ -25,7 +25,7 @@ type State string
 const (
 	Pending  State = "pending"  // allowed to run; no word yet on how it ended (counts toward spend)
 	Ran      State = "ran"      // ran and exited 0 (counts)
-	Failed   State = "failed"   // ran and exited non-zero (doesn't count)
+	Failed   State = "failed"   // ran and exited non-zero (counts: it may have written part of its files)
 	Declined State = "declined" // a person said no at the prompt (counts for repetition, never for spend)
 	Unknown  State = "unknown"  // a stale pending entry the person cleared (no longer counts)
 )
@@ -57,8 +57,9 @@ type Entry struct {
 	Updated time.Time `json:"-"` // time of the latest state record
 }
 
-// Counts reports whether the entry counts toward spend.
-func (e Entry) Counts() bool { return e.State == Pending || e.State == Ran }
+// Counts reports whether the entry counts toward spend. A failed command counts too: gcloud may
+// have copied 9,000 of 10,000 files before it failed, and those writes are billed.
+func (e Entry) Counts() bool { return e.State == Pending || e.State == Ran || e.State == Failed }
 
 // N is how many command runs the entry stands for.
 func (e Entry) N() int {

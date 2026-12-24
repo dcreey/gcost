@@ -53,7 +53,7 @@ func TestAppendAndStateUpdates(t *testing.T) {
 	if got[0].State != Ran || *got[0].Exit != 0 || got[0].Command != "gcloud storage cp a gs://b" || !got[0].Updated.Equal(t0.Add(time.Minute)) {
 		t.Errorf("first: %+v", got[0])
 	}
-	if got[1].State != Failed || *got[1].Exit != 3 || got[1].Counts() {
+	if got[1].State != Failed || *got[1].Exit != 3 || !got[1].Counts() {
 		t.Errorf("second: %+v", got[1])
 	}
 	// Append-only: four lines, the first never rewritten.
@@ -199,26 +199,26 @@ func TestBudgetWindowsAndPendingCount(t *testing.T) {
 		{ID: "1", Time: t0.Add(-48 * time.Hour), State: Ran, Expected: 3, Worst: 4},      // outside the day, inside the week
 		{ID: "2", Time: t0.Add(-2 * time.Hour), State: Ran, Expected: 2, Worst: 2.5},     // inside the day
 		{ID: "3", Time: t0.Add(-1 * time.Hour), State: Pending, Expected: 1, Worst: 1.5}, // pending counts
-		{ID: "4", Time: t0.Add(-1 * time.Hour), State: Failed, Expected: 9},              // failed doesn't
+		{ID: "4", Time: t0.Add(-1 * time.Hour), State: Failed, Expected: 0.25},           // failed counts (partial writes)
 		{ID: "5", Time: t0.Add(-1 * time.Hour), State: Declined, Expected: 9},            // declined never does
 		{ID: "6", Time: t0.Add(-1 * time.Hour), State: Unknown, Expected: 9},             // cleared
 		{ID: "7", Time: t0.Add(-1 * time.Hour), State: Ran, Expected: 0.5, Session: "s1"},
 	}
 	day, _ := ParseBudget("4/day")
 	s := Spend(es, day[0], t0, "")
-	if s.Expected != 3.5 || s.Worst != 4 || s.Commands != 3 {
+	if s.Expected != 3.75 || s.Worst != 4 || s.Commands != 4 {
 		t.Errorf("day: %+v", s)
 	}
 	week, _ := ParseBudget("10/week")
-	if s := Spend(es, week[0], t0, ""); s.Expected != 6.5 {
+	if s := Spend(es, week[0], t0, ""); s.Expected != 6.75 {
 		t.Errorf("week: %+v", s)
 	}
-	// 3.50 spent today + 0.40 = 3.90: under 4. + 0.60 = 4.10: over.
-	if o := Check(es, day, t0, "", 0.40); len(o) != 0 {
+	// 3.75 spent today + 0.20 = 3.95: under 4. + 0.60 = 4.35: over.
+	if o := Check(es, day, t0, "", 0.20); len(o) != 0 {
 		t.Errorf("under: %v", o)
 	}
 	o := Check(es, day, t0, "", 0.60)
-	if len(o) != 1 || !strings.Contains(o[0].String(), "spent $3.50 in the last 24 hours (worst case $4.00) of the $4/day limit; this adds $0.60") {
+	if len(o) != 1 || !strings.Contains(o[0].String(), "spent $3.75 in the last 24 hours (worst case $4.00) of the $4/day limit; this adds $0.60") {
 		t.Fatalf("over: %v", o)
 	}
 	sess, _ := ParseBudget("1/session")

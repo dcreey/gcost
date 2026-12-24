@@ -1,41 +1,89 @@
-// Package hook is a Claude Code PreToolUse hook: it estimates every `gcloud storage` command in a
-// Bash tool call and asks the person first when the estimate is above the limit (GCOST_MAX,
-// default $1, lab rule 27), when gcost can't estimate it, or when confidence is low with a big gap.
-// Under the limit it stays silent and the command runs as usual. It never allows a command on its own.
+// Package hook is gcost's Claude Code hook on the Bash tool.
+//
+// PreToolUse (gcost hook) estimates every cloud storage command in the call, and:
+//   - denies it when it would break the person's budget (GCOST_BUDGET);
+//   - asks the person first when it's above GCOST_MAX (default $1, lab rule 27), can't be estimated,
+//     has low confidence with a big gap, runs in a loop gcost can't count, or comes after too many
+//     cloud commands in a short time (GCOST_BURST, default 20 in 10 minutes);
+//   - otherwise stays silent, and the command runs as usual. It never allows a command on its own.
+//
+// Whatever it doesn't deny is recorded in the ledger as pending, because it may run.
+// PostToolUse (gcost hook --post) marks those entries ran or failed. Entries never marked count
+// toward spend: over-counting is the safe side.
 package hook
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dcreey/gcost/internal/app"
 	"github.com/dcreey/gcost/internal/estimate"
 	"github.com/dcreey/gcost/internal/facts"
+	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/parse"
 )
 
 // Source lets tests replace the live lookups.
 var Source facts.Source
 
+// Now is the hook's clock (tests replace it).
+var Now = time.Now
+
 type input struct {
-	ToolName  string `json:"tool_name"`
-	ToolInput struct {
+	SessionID    string          `json:"session_id"`
+	ToolUseID    string          `json:"tool_use_id"`
+	Event        string          `json:"hook_event_name"`
+	ToolName     string          `json:"tool_name"`
+	ToolResponse json.RawMessage `json:"tool_response"`
+	ToolInput    struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
 }
 
-// Run reads the hook input and writes a decision. It always exits 0: a broken hook must not block work.
-func Run(stdin io.Reader, stdout, stderr io.Writer) int {
+func read(stdin io.Reader) (input, []parse.Found, bool) {
 	var in input
 	if err := json.NewDecoder(stdin).Decode(&in); err != nil || in.ToolName != "Bash" {
-		return 0
+		return in, nil, false
 	}
-	cmds := parse.FindStorageCommands(in.ToolInput.Command)
-	if len(cmds) == 0 {
+	found := parse.Scan(in.ToolInput.Command)
+	return in, found, len(found) > 0
+}
+
+// callKey ties a PreToolUse record to its PostToolUse: the session and the exact shell line.
+func callKey(session, line string) string {
+	h := sha256.Sum256([]byte(session + "\x00" + line))
+	return hex.EncodeToString(h[:8])
+}
+
+func openLedger() (*ledger.Ledger, error) {
+	l, err := ledger.Open()
+	if err != nil {
+		return nil, err
+	}
+	l.Now = Now
+	return l, nil
+}
+
+// item is one command's share of the decision.
+type item struct {
+	words    []string
+	expected float64 // all runs
+	worst    float64
+	runs     int // 0 when unknown (counted as 1)
+	note     string
+}
+
+// Run is the PreToolUse hook. It always exits 0: a broken hook must not block work.
+func Run(stdin io.Reader, stdout, stderr io.Writer) int {
+	in, found, ok := read(stdin)
+	if !ok {
 		return 0
 	}
 	limit := 1.0
@@ -44,32 +92,214 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 			limit = n
 		}
 	}
-	var reasons []string
-	ask := false
-	for _, words := range cmds {
-		b, _, err := app.Estimate(words, app.DefaultFlags(), Source)
-		if err != nil {
-			reasons = append(reasons, fmt.Sprintf("%s: gcost couldn't read it (%v)", strings.Join(words, " "), err))
-			ask = true
-			continue
-		}
-		switch {
-		case b.Kind == "not-estimated":
-			ask = true
-			reasons = append(reasons, b.Text())
-		case b.Kind == "estimated" && (b.Limit() > limit || b.Confidence == estimate.Low && b.BigGap):
-			ask = true
-			reasons = append(reasons, b.Text())
+	var asks, bills []string
+	var items []item
+	var total, totalWorst float64
+	runs := 0
+	for _, f := range found {
+		it, a, b := price(f, limit)
+		asks = append(asks, a...)
+		bills = append(bills, b...)
+		items = append(items, it)
+		total += it.expected
+		totalWorst += it.worst
+		runs += max(f.Runs, 1)
+	}
+
+	decision, denyReason := "", ""
+	limits, lerr := ledger.LimitsFromEnv()
+	led, err := openLedger()
+	if err == nil {
+		err = lerr
+	}
+	if err == nil {
+		key := callKey(in.SessionID, in.ToolInput.Command)
+		err = led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
+			now := Now()
+			if over := ledger.Check(entries, limits, now, in.SessionID, total); len(over) > 0 {
+				var lines []string
+				for _, o := range over {
+					lines = append(lines, "- "+o.String())
+				}
+				denyReason = fmt.Sprintf("gcost: over budget. This command is expected to cost %s (worst %s).\n%s\n\n%s",
+					estimate.Money(total), estimate.Money(totalWorst), strings.Join(lines, "\n"), ledger.RaiseHint)
+				decision = "deny"
+				return nil // a denied command doesn't run, so it isn't recorded
+			}
+			if b := ledger.BurstFromEnv(); b.N > 0 {
+				if n, t := ledger.BurstCount(entries, b, now); n+runs > b.N {
+					asks = append(asks, fmt.Sprintf("%d cloud storage commands in the last %s (expected %s, worst %s), and this adds %d: more than GCOST_BURST=%s. "+
+						"An agent may be running them one at a time; one recursive command (gcloud storage cp -r or rsync -r) is usually far cheaper.",
+						n, b.Window, estimate.Money(t.Expected), estimate.Money(t.Worst), runs, b))
+				}
+			}
+			for _, it := range items {
+				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Pending, Command: ledger.Redact(strings.Join(it.words, " ")),
+					Bucket: app.BucketsIn(it.words), Expected: it.expected, Worst: it.worst, Runs: it.runs,
+					Session: in.SessionID, Call: key, ToolUse: in.ToolUseID, Note: it.note})
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost hook: ledger:", err)
+		if len(limits) > 0 || lerr != nil {
+			asks = append(asks, "gcost can't check your budget: "+err.Error())
 		}
 	}
-	if !ask {
+	if decision == "" && len(asks) > 0 {
+		decision = "ask"
+	}
+	if decision == "" {
 		return 0
+	}
+	reason := denyReason
+	if decision == "ask" {
+		reason = "gcost: " + asks[0]
+		if len(asks) > 1 {
+			reason = "gcost:\n- " + strings.Join(asks, "\n- ")
+		}
+		if len(bills) > 0 {
+			reason += "\n\n" + strings.Join(bills, "\n")
+		}
 	}
 	out := map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":            "PreToolUse",
-		"permissionDecision":       "ask",
-		"permissionDecisionReason": fmt.Sprintf("gcost: this may cost more than %s, or it can't be estimated.\n\n%s", estimate.Money(limit), strings.Join(reasons, "\n")),
+		"permissionDecision":       decision,
+		"permissionDecisionReason": reason,
 	}}
 	_ = json.NewEncoder(stdout).Encode(out)
 	return 0
+}
+
+// price estimates one found command over all its runs, and says why the person should be asked.
+func price(f parse.Found, limit float64) (it item, asks, bills []string) {
+	it = item{words: f.Words, runs: f.Runs}
+	n := max(f.Runs, 1)
+	cmd := strings.Join(f.Words, " ")
+	switch {
+	case f.Tool == "gsutil":
+		u := ledger.UnknownCost()
+		it.expected, it.worst = u*float64(n), u*float64(n)
+		it.note = "gsutil isn't estimated; counts as " + estimate.Money(u) + " a run (GCOST_UNKNOWN_COST)"
+		asks = append(asks, fmt.Sprintf("`%s` runs gsutil in a %s loop, which gcost doesn't estimate.", cmd, f.Loop))
+	default:
+		words := f.Words
+		if f.Runs > 0 && f.Var != "" && f.Item != "" {
+			words = substitute(words, f.Var, f.Item) // estimate one run with the list's first item
+		}
+		b, _, err := app.Estimate(words, app.DefaultFlags(), Source)
+		if err != nil {
+			u := ledger.UnknownCost()
+			it.expected, it.worst = u*float64(n), u*float64(n)
+			it.note = "gcost couldn't read it; counts as " + estimate.Money(u)
+			asks = append(asks, fmt.Sprintf("%s: gcost couldn't read it (%v)", cmd, err))
+			break
+		}
+		e, w, note := app.Charge(b)
+		it.expected, it.worst, it.note = e*float64(n), w*float64(n), note
+		switch {
+		case b.Kind == "not-estimated":
+			asks = append(asks, "gcost can't estimate `"+cmd+"`.")
+			bills = append(bills, b.Text())
+		case b.Kind == "estimated" && (b.Limit()*float64(n) > limit || b.Confidence == estimate.Low && b.BigGap):
+			if n > 1 {
+				asks = append(asks, fmt.Sprintf("`%s` runs %d times in a %s loop: about %s in all (worst %s), above %s.",
+					cmd, n, f.Loop, estimate.Money(it.expected), estimate.Money(it.worst), estimate.Money(limit)))
+			} else {
+				asks = append(asks, fmt.Sprintf("this may cost more than %s.", estimate.Money(limit)))
+			}
+			bills = append(bills, b.Text())
+		}
+	}
+	if f.Loop != "" && f.Runs == 0 {
+		asks = append(asks, loopAdvice(f))
+		if it.note != "" {
+			it.note += "; "
+		}
+		it.note += "runs in a " + f.Loop + " loop gcost can't count; counted once"
+	}
+	return it, asks, bills
+}
+
+// substitute puts a loop item in place of $var and ${var}.
+func substitute(words []string, name, val string) []string {
+	out := make([]string, len(words))
+	r := strings.NewReplacer("${"+name+"}", val, "$"+name, val)
+	for i, w := range words {
+		out[i] = r.Replace(w)
+	}
+	return out
+}
+
+func loopAdvice(f parse.Found) string {
+	return fmt.Sprintf("`%s` runs inside a %s loop, and gcost can't tell how many times. Every run is billed separately (in Archive each write costs 10 times Standard). "+
+		"One recursive command does it in one go: `gcloud storage cp -r DIR gs://BUCKET` or `gcloud storage rsync -r DIR gs://BUCKET`. "+
+		"For many small files, pack them into one archive (tar or zip) first and upload that.", strings.Join(f.Words, " "), f.Loop)
+}
+
+// Post is the PostToolUse hook: it marks the pending entries of this Bash call ran or failed.
+// It prints nothing and always exits 0.
+func Post(stdin io.Reader, stdout, stderr io.Writer) int {
+	in, _, ok := read(stdin)
+	if !ok {
+		return 0
+	}
+	state, exit := outcome(in)
+	led, err := openLedger()
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost hook --post:", err)
+		return 0
+	}
+	key := callKey(in.SessionID, in.ToolInput.Command)
+	err = led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
+		byToolUse := false
+		if in.ToolUseID != "" {
+			for _, e := range entries {
+				if e.ToolUse == in.ToolUseID {
+					byToolUse = true
+					break
+				}
+			}
+		}
+		for _, e := range entries {
+			if e.State != ledger.Pending || e.Source != ledger.Hook {
+				continue
+			}
+			if byToolUse && e.ToolUse == in.ToolUseID || !byToolUse && e.Call == key {
+				tx.Set(e.ID, state, exit, "")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost hook --post:", err)
+	}
+	return 0
+}
+
+// outcome reads how the Bash call ended. Claude Code doesn't promise an exit code in
+// tool_response, so this looks for the usual names and otherwise calls it ran, which counts.
+// An interrupted command may have done part of its work, so it counts too.
+func outcome(in input) (ledger.State, *int) {
+	if in.Event == "PostToolUseFailure" {
+		return ledger.Failed, nil
+	}
+	var r map[string]any
+	if json.Unmarshal(in.ToolResponse, &r) != nil {
+		return ledger.Ran, nil
+	}
+	for _, k := range []string{"exit_code", "exitCode", "returnCode", "return_code"} {
+		if v, ok := r[k].(float64); ok {
+			code := int(v)
+			if code != 0 {
+				return ledger.Failed, &code
+			}
+			return ledger.Ran, &code
+		}
+	}
+	if v, ok := r["is_error"].(bool); ok && v {
+		return ledger.Failed, nil
+	}
+	return ledger.Ran, nil
 }

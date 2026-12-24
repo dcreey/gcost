@@ -131,7 +131,7 @@ func top(m map[string]*Totals, n int) []Group {
 func (s Summary) Text(now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "gcost spend (ledger %s)\n", s.Ledger)
-	fmt.Fprintln(&b, "  Counted: commands that ran or are still pending, by expected cost (worst case in brackets).")
+	fmt.Fprintln(&b, "  Counted: commands that ran, failed (they may have written part) or are still pending, by expected cost (worst case in brackets).")
 	for _, w := range s.Windows {
 		label := map[string]string{"hour": "Last hour", "day": "Last 24 hours", "week": "Last 7 days", "month": "Last 30 days", "all": "All time"}[w.Window]
 		if label == "" {
@@ -163,8 +163,11 @@ func (s Summary) Text(now time.Time) string {
 			fmt.Fprintf(&b, "  %s  %s ago  %s  %s  %s\n", e.ID, now.Sub(e.Time).Round(time.Minute), e.Source, money(e.Expected), e.Command)
 		}
 	}
-	if s.Failed > 0 || s.Declined > 0 {
-		fmt.Fprintf(&b, "\nNot counted: %d failed, %d declined.\n", s.Failed, s.Declined)
+	if s.Failed > 0 {
+		fmt.Fprintf(&b, "\n%d failed (counted).\n", s.Failed)
+	}
+	if s.Declined > 0 {
+		fmt.Fprintf(&b, "Not counted: %d declined.\n", s.Declined)
 	}
 	return b.String()
 }

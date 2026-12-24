@@ -135,7 +135,7 @@ func in(e Entry, l Limit, now time.Time, session string) bool {
 	return !e.Time.Before(now.Add(-l.Span))
 }
 
-// Spend sums ran and pending entries in the limit's window.
+// Spend sums ran, failed and pending entries in the limit's window.
 func Spend(entries []Entry, l Limit, now time.Time, session string) Totals {
 	var t Totals
 	for _, e := range entries {
