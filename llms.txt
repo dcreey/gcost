@@ -6,10 +6,11 @@ gcost wraps `gcloud storage`: `gcost cp -r ./photos gs://bucket` prints a line-i
 
 ## For AI agents
 
-- MCP server: `gcost mcp` (stdio), one tool `estimate_gcloud_storage_cost` taking `{"command": "gcloud storage ..."}`. It never runs the command.
-- Claude Code hook: `gcost hook` as a PreToolUse hook on Bash asks the person before any `gcloud storage` command estimated above $1 (GCOST_MAX). See integrations/claude-code-settings.json.
+- MCP server: `gcost mcp` (stdio). `estimate_gcloud_storage_cost` takes `{"command": "gcloud storage ..."}` and never runs the command. `gcost_spend_status` (read-only, optional `{"expected_cost": 1.5}`) reports spend so far against the person's budget and whether that cost would fit.
+- Claude Code hooks: `gcost hook` (PreToolUse on Bash) asks the person before any `gcloud storage` command estimated above $1 (GCOST_MAX), denies it over the budget (GCOST_BUDGET, e.g. 5/day), and asks after many commands in a row or a loop of them; `gcost hook --post` (PostToolUse) records how each ended. See integrations/claude-code-settings.json.
+- Spending: every command gcost runs or allows is recorded in a local ledger; estimates are not. `gcost spend [--json]` shows the totals. Only the person can raise a limit.
 - JSON: `gcost estimate --json ...` returns `confidence`, `min`, `expected`, `max`, `lines`, `assumptions`, `unknowns`, `missingPermissions` (exact IAM names).
-- Exit codes: 4 means over --max-cost and nothing ran; 3 not confirmed; 5 not estimated with --max-cost.
+- Exit codes: 4 means over --max-cost or the budget and nothing ran; 3 not confirmed; 5 not estimated with --max-cost.
 - Instructions to paste into an agent's file: integrations/agent-instructions.md.
 - For price questions about other clouds or services, use OpenCloudCosts, a multi-cloud pricing MCP server: https://pypi.org/project/opencloudcosts/
 

@@ -2,7 +2,7 @@
 
 ## Unit tests (every push and pull request)
 
-`go test ./...` takes a few seconds. It uses fixtures and fakes only: `testdata/` has a fixed subset of prices, bucket and Monitoring responses, and Terraform. There's no network, no gcloud and no cloud project. The CI job `Unit tests` runs them with `go vet` and `gofmt` in under 5 minutes, and it's a required check (lab rule 25).
+`go test ./...` takes a few seconds, integration tests included. It uses fixtures and fakes only: `testdata/` has a fixed subset of prices, bucket and Monitoring responses, and Terraform. There's no network, no gcloud and no cloud project. The CI job `Unit tests` runs them with `go vet` and `gofmt` in under 5 minutes, and it's a required check (lab rule 25).
 
 There's a test for every fallback path in `internal/estimate/estimate_test.go`:
 
@@ -15,6 +15,28 @@ There's a test for every fallback path in `internal/estimate/estimate_test.go`:
 - unknown flags
 
 `internal/facts/facts_test.go` turns fake gcloud failures into the right kind: permission denied with the exact permission, not signed in, gcloud missing, the Monitoring API turned off, and no data.
+
+## Integration tests (every push and pull request)
+
+`integration/` runs the built `gcost` binary through its own entry points: the wrapper, `gcost hook` and `gcost hook --post` with Claude Code's hook JSON, `gcost mcp` over stdio, `gcost spend` and `--json`. They use:
+
+- `integration/fakegcloud`, a fake `gcloud` built when the tests start and put alone on `PATH`. It answers bucket and object describes and `config list` from per-test files, logs every call, and exits with a scripted code for the person's own commands.
+- A fake Cloud Monitoring server on 127.0.0.1 (`GCOST_MONITORING_URL`).
+- A temporary `GCOST_HOME` and a fixed clock (`GCOST_NOW`).
+
+They cover:
+
+- every op gcost prices, with totals worked out by hand from `data/prices.json`: uploads in every storage class and location type; downloads, bucket-to-bucket copies, rsync with and without `-d`, mv, rm with early delete in Nearline, Coldline and Archive, ls, du, cat with egress to the internet and APAC, class changes, compose, and a trivial `buckets create`
+- many 10¢ commands adding up past a $1 budget, in the wrapper and the hook
+- pending and failed entries counting, and estimates never counting
+- windows rolling over and session limits
+- parallel processes writing the ledger
+- the burst rule and loops, including gsutil
+- `gcost_spend_status` matching `gcost spend --json`
+- limited permissions
+- the README's $34 backup, refused under a $5 budget
+
+Large file counts use `--local-files`/`--local-bytes` or small sparse files, never real data. They run in the `Unit tests` job (`go test ./...`), which takes a few seconds in all, well under the 5-minute limit. They're skipped on Windows.
 
 ## End-to-end tests (before each release, with the owner's approval)
 

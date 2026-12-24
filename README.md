@@ -56,6 +56,7 @@ gcost cp -r ./photos gs://my-bucket            # estimate, ask, then run
 gcost estimate rsync -r ./site gs://my-bucket  # estimate only, never runs
 gcost --max-cost 1 rm -r gs://my-bucket/old    # run only if it costs $1 or less (exit 4 if not)
 gcost estimate --json du gs://my-bucket        # a bill for programs and agents
+gcost spend                                    # what gcost let run, against your budget (GCOST_BUDGET)
 gcost update                                   # fetch the latest prices
 ```
 
@@ -71,12 +72,59 @@ When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-cent
 
 ### For AI agents
 
-- **MCP:** add `gcost mcp` as a stdio server. It has one tool, `estimate_gcloud_storage_cost`, which never runs anything.
-- **Claude Code:** add the hook in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any `gcloud storage` command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first. Cheaper commands run as usual.
+- **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything.
+- **MCP spend check:** its second tool, `gcost_spend_status`, is read-only. It shows what's been spent in each budget window, your limits and what's left. Given an `expected_cost`, it says whether a command or batch of that cost would be allowed, so an agent can check before planning many commands. It records nothing.
+- **Claude Code:** add both hooks in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any `gcloud storage` command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first, and over your budget it refuses (see [Spending limits](#spending-limits)). Cheaper commands run as usual.
 - **Any agent:** paste [`integrations/agent-instructions.md`](integrations/agent-instructions.md) into its instructions.
 - `--json` gives `confidence`, `min`, `expected`, `max`, every line with its SKU and source, `assumptions`, `unknowns` and `missingPermissions`.
 
 For price questions about other services or clouds, try [OpenCloudCosts](https://pypi.org/project/opencloudcosts/), a multi-cloud pricing MCP server.
+
+## Spending limits
+
+gcost used to judge each command alone. An AI agent that runs 10,000 commands at 10¢ each passes `--max-cost 1` every time, and spends $1,000. So gcost keeps a running total and a budget you set.
+
+```sh
+export GCOST_BUDGET=5/day,20/week,50/month   # or 10/session (per Claude Code session), 1/hour
+gcost spend                                  # totals per window, top commands and buckets, pending entries
+gcost spend --json --since 2026-12-01
+```
+
+**The ledger.** Every command gcost runs, or lets run, is recorded in a local file: `$GCOST_HOME/ledger.jsonl`, by default `gcost/ledger.jsonl` in your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS). Each line holds the time, the command (anything that looks like a token or key, and query strings, are removed), the bucket, the expected and worst cost, where it came from (`wrapper`, `hook` or `mcp`), its state and its exit code. The file is only appended to, under a lock, so agents running at once don't corrupt it. Nothing leaves your machine.
+
+**What counts.**
+
+| Counts toward spend | Doesn't |
+| --- | --- |
+| A command that ran (`ran`) | `gcost estimate ...`, `--dry-run`, `--json` with `estimate` |
+| A command that failed (`failed`): it may have written part of its files first | The MCP tools (they never run anything) |
+| A command allowed but with no word yet on how it ended (`pending`) | A prompt you answered no (recorded as `declined`, for the repetition count only) |
+| A command gcost can't price: its worst case, or `GCOST_UNKNOWN_COST` (default $0.10), and it says so | A command gcost refused, and non-storage gcloud commands |
+
+Spend is counted by expected cost. `gcost spend` also shows the worst case. Windows are rolling, so "day" means the last 24 hours, not since midnight.
+
+**Over budget.** Before running or allowing a command, gcost adds its expected cost to what's been spent in each window. If that's over a limit, the wrapper refuses with exit code 4 (like `--max-cost`), and the Claude Code hook denies the command with the spend so far, the limit, the command's cost, and how to raise it. `--budget 5/day` adds a limit for one command: it can make the budget stricter, never looser.
+
+**Only you can raise it.** gcost reads the budget only from its own environment (`GCOST_BUDGET`), never from the command line it's checking. Set it in your shell profile, or under `"env"` in your *user* Claude Code settings (`~/.claude/settings.json`). Don't let an agent edit that file, your shell profile or gcost's folder: add `Edit` and `Write` deny rules for them in Claude Code's permissions. The hook is the enforcement point for agents. With the wrapper alone, an agent controls its own environment and could change `GCOST_BUDGET` or `GCOST_HOME`, so the wrapper's budget stops runaway scripts and careless agents, not a determined one.
+
+**Claude Code: the two hooks.** Both are in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json):
+
+```json
+{
+  "hooks": {
+    "PreToolUse":  [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook", "timeout": 60 }] }],
+    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }]
+  }
+}
+```
+
+- `gcost hook` (before a Bash command) estimates every `gcloud storage` command in it. It denies the command if it's over budget, asks you if it's expensive, and otherwise stays silent. Whatever it doesn't deny is recorded as `pending`, because it may run.
+- `gcost hook --post` (after the command) marks those entries `ran` or `failed`. It matches by Claude Code's tool call id, or by the session and the exact command. A pending entry that never gets a post (you said no at the prompt, or the post hook isn't installed) keeps counting, because over-counting is the safe side. `gcost spend --clear-pending` stops counting pending entries more than a day old. That's for you to run, not the hook.
+
+**Repetition and loops.** The hook also asks you first:
+
+- after more than 20 cloud commands in 10 minutes (`GCOST_BURST=20/10m`; `GCOST_BURST=off` turns it off), declined ones included. Once over, every command asks until the window rolls on.
+- when `gcloud storage` (or `gsutil`) runs inside a `for`, `while` or `until` loop, `xargs`, `parallel` or `find -exec`, and gcost can't tell how many times. It suggests one recursive `gcloud storage cp -r` or `rsync -r`, or packing small files into one archive first. Over a literal list (`for f in a b c`), gcost multiplies the cost by the number of items instead.
 
 ## Works with limited permissions
 

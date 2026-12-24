@@ -18,6 +18,16 @@ gcost puts the price in front of the command: `gcost <gcloud storage args>` prin
 - MIT licence. No servers, no paid APIs, no AI in CI.
 - Prices are data (`data/prices.json`) and rules are data (`data/ops.yaml`), both embedded with go:embed, so the binary works offline and every number can be traced.
 - `ops.yaml` is written in JSON syntax. JSON is valid YAML, so people can read it as YAML, and gcost reads it with `encoding/json`. A YAML parser would be a dependency.
+- **A running total (December 2026).** Judging each command alone let an agent spend $1,000 in 10,000 commands of 10¢, each under `--max-cost 1`. gcost now keeps a ledger and a budget:
+  - The ledger is a local JSON-lines file, append-only. A change of state (`ran`, `failed`) is a new line with the same id, never a rewrite, so a crash loses at most a line, and the history can be audited.
+  - Locking is a lock file created with `O_EXCL`, with a bounded wait and a stale-lock break after 30 seconds. `flock` would be more robust after a crash, but the standard library has none on Windows, and gcost ships for Windows.
+  - Only what runs, or is allowed to run, is recorded. Pure estimates never are: every path that runs a command goes through one guard, and the estimate paths never reach it.
+  - Pending (allowed, no word on how it ended) and failed count toward spend, as well as ran. A failed `cp` may have written 9,000 of 10,000 files, and those writes were billed. Over-counting is the safe side; the person clears stale pending entries with `gcost spend --clear-pending`.
+  - Spend is counted by expected cost, as the budget is stated; the worst case is shown beside it. With low confidence, `--max-cost` still compares the worst case per command.
+  - Windows are rolling (24 hours, 7 days, 30 days), not calendar periods, so nothing resets at midnight and lets twice the limit through.
+  - The budget comes only from gcost's own environment. `--budget` can only add limits, so it can tighten but never loosen. The Claude Code hook reads its environment from Claude Code, not from the command it's checking, which makes it the enforcement point for agents; the README says not to let an agent edit the settings that hold it. A budget that doesn't parse refuses (wrapper) or asks (hook) rather than running unchecked; a ledger that can't be read only blocks when a budget is set.
+  - The hook's post step can't count on an exit code from Claude Code, so a call with none is marked `ran`, which counts.
+  - Two variables exist for the integration tests: `GCOST_NOW` fixes the clock, and `GCOST_MONITORING_URL` points Monitoring lookups at a server on 127.0.0.1 or localhost (nothing else is accepted, so the access token never leaves the machine).
 - gcost never lists a bucket and never reads or writes an object to make an estimate. Its own lookups are one `buckets.get` (Class B) per bucket, one `objects.get` for a single named object, and Cloud Monitoring reads, which are free up to 1 million time series a month. They show on the bill as "gcost's lookup".
 
 ## How an estimate is made
@@ -107,8 +117,8 @@ A **big gap** is a worst case more than 5× the expected total, or more than $1 
 
 ## AI integration
 
-- `gcost mcp`: a stdio MCP server, standard library JSON-RPC, with one tool, `estimate_gcloud_storage_cost`. It never runs anything.
-- `gcost hook`: a Claude Code PreToolUse hook on Bash. It finds `gcloud storage` commands in compound shell lines and asks the person first when one is estimated above `GCOST_MAX` (default $1), can't be estimated, or has low confidence with a big gap. Otherwise it stays silent, and it never approves anything itself. See `integrations/claude-code-settings.json`.
+- `gcost mcp`: a stdio MCP server, standard library JSON-RPC, with two read-only tools: `estimate_gcloud_storage_cost`, and `gcost_spend_status` (spend against the budget, and whether a planned cost fits). Neither runs anything or writes to the ledger, so there's no MCP source in it yet; a run tool would record its runs like the wrapper.
+- `gcost hook`: a Claude Code PreToolUse hook on Bash. It finds `gcloud storage` commands in compound shell lines, loops, `xargs`, `parallel` and `find -exec`. It denies one over the budget, and asks the person first when one is estimated above `GCOST_MAX` (default $1), can't be estimated, has low confidence with a big gap, runs in a loop it can't count, or comes after too many commands in a row (`GCOST_BURST`). Otherwise it stays silent, and it never approves anything itself. `gcost hook --post` (PostToolUse) records how each command ended. See `integrations/claude-code-settings.json` and the README's "Spending limits".
 - `integrations/agent-instructions.md`: rules to paste into an agent's instruction file.
 - `llms.txt`.
 

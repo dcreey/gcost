@@ -13,3 +13,8 @@ Every write, read, list and early delete in Google Cloud Storage is billed. Befo
 4. Never list a bucket (`ls -r`, `du`, a full `rsync`) to find out what's in it; listing is billed.
    Keep a local manifest of what was uploaded instead, and pack many small files into one archive.
 5. Never retry a costly command "to see if it works"; test on a few files first.
+6. Before planning many commands, check what's left of the person's budget: `gcost spend` (or the
+   `gcost_spend_status` MCP tool with the batch's expected cost). Don't run cloud commands one file
+   at a time in a loop: one recursive `gcloud storage cp -r` or `rsync -r` is far cheaper.
+7. If gcost refuses a command as over budget, stop and tell the person. Never change `GCOST_BUDGET`,
+   `GCOST_HOME` or gcost's settings yourself: only the person raises a limit.
