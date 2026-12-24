@@ -144,7 +144,7 @@ func (e *Estimator) Estimate(c *parse.Command) *Bill {
 	main.Min, main.Worst = lo, hi
 	main.lower(Low)
 	main.Confidence = Low
-	main.BigGap = main.Worst > 5*main.Expected || main.Worst-main.Expected > 1
+	main.BigGap = bigGap(main.Expected, main.Worst)
 	msg := fmt.Sprintf("Storage class unknown: this could cost %s to %s (%s). The expected total assumes Standard, the default for new buckets. Run with --class, or grant storage.buckets.get.",
 		Money(lo), Money(hi), strings.Join(parts, ", "))
 	main.Warnings = append([]string{msg}, main.Warnings...)

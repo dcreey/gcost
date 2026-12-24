@@ -88,7 +88,7 @@ gcost never stops you because it couldn't look something up, and it never lists 
 - **gcloud.** Without gcloud, or without a login, gcost estimates from the command and your files alone.
 - **Unknown flags** are listed as "not estimated", and the rest is priced.
 
-Every bill says **high**, **medium** or **low** confidence. When the worst case is far above the expected total (5× or $1 more), gcost warns loudly. With low confidence, `--max-cost` checks the worst case.
+Every bill says **high**, **medium** or **low** confidence. When the worst case is far above the expected total (more than 5×, or more than $1 above it and more than 1.5×), gcost warns loudly. With low confidence, `--max-cost` checks the worst case.
 
 ## How accurate is it?
 

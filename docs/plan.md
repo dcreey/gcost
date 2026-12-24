@@ -101,7 +101,7 @@ gcost never crashes or blocks because a lookup failed, never quietly assumes the
 - **Medium** means some came from flags or Terraform, a metric was more than a day old, or a flag was unknown.
 - **Low** means the class or an object count needed for the estimate is unknown.
 
-A **big gap** is a worst case more than 5× the expected total, or more than $1 above it, and it gets a loud warning. With low confidence, `--max-cost` and the hook compare the worst case.
+A **big gap** is a worst case more than 5× the expected total, or more than $1 above it while also more than 1.5× it, and it gets a loud warning. (A $1 gap alone was too eager: the README's backup, $35.10 expected and $39.34 worst, is only 12% apart.) With low confidence, `--max-cost` and the hook compare the worst case.
 
 `--json` carries `confidence`, `min`, `expected`, `max`, `assumptions`, `unknowns`, `warnings`, `notEstimated` and `missingPermissions` (each with its exact IAM permission name).
 

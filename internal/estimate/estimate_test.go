@@ -355,3 +355,22 @@ func TestLookupsHappenOnceWhenClassIsUnknown(t *testing.T) {
 		t.Error(b.Confidence)
 	}
 }
+
+func TestBigGap(t *testing.T) {
+	for _, c := range []struct {
+		exp, worst float64
+		want       bool
+	}{
+		{35.10, 39.34, false}, // $4 above, but only 12%: the README's photo backup
+		{2, 3.2, true},        // $1.20 above and 1.6×
+		{2, 2.9, false},       // under $1 above
+		{10, 14, false},       // $4 above, 1.4×
+		{0.10, 0.60, true},    // 6×
+		{0, 0.005, false},     // 5× but under a cent
+		{0, 0.02, true},
+	} {
+		if got := bigGap(c.exp, c.worst); got != c.want {
+			t.Errorf("bigGap(%v, %v) = %v, want %v", c.exp, c.worst, got, c.want)
+		}
+	}
+}

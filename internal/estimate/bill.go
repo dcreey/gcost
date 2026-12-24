@@ -56,7 +56,7 @@ type Bill struct {
 	Expected           float64         `json:"expected"`       // Now + Committed
 	Worst              float64         `json:"max"`            // the worst case gcost can see
 	MonthlyStorage     float64         `json:"monthlyStorage"` // what the written data costs per month while kept
-	BigGap             bool            `json:"bigGap"`         // max > 5× expected, or more than $1 above it
+	BigGap             bool            `json:"bigGap"`         // see bigGap
 	Unknowns           []string        `json:"unknowns"`
 	Assumptions        []string        `json:"assumptions"`
 	Warnings           []string        `json:"warnings,omitempty"`
@@ -108,6 +108,13 @@ func (b *Bill) total() {
 	}
 }
 
+// bigGap reports a worst case far above the expected total: more than 5 times it (and above a
+// cent), or more than $1 above it while also more than 1.5 times it. A $1 gap alone isn't enough:
+// $35.10 expected with a $39.34 worst case is 12% apart, not a surprise worth shouting about.
+func bigGap(expected, worst float64) bool {
+	return worst > 5*expected+1e-9 && worst > 0.01 || worst-expected > 1 && worst > 1.5*expected
+}
+
 // lower lowers the bill's confidence (never raises it).
 func (b *Bill) lower(c string) {
 	rank := map[string]int{"": 0, High: 1, Medium: 2, Low: 3}
@@ -123,7 +130,7 @@ func (b *Bill) finish() {
 		b.conf = High
 	}
 	b.Confidence = b.conf
-	b.BigGap = b.Worst > 5*b.Expected+1e-9 && b.Worst > 0.01 || b.Worst-b.Expected > 1
+	b.BigGap = bigGap(b.Expected, b.Worst)
 	if b.BigGap {
 		b.warn(fmt.Sprintf("BIG GAP: the worst case (%s) is far above the expected total (%s). Read the assumptions below before running this.", Money(b.Worst), Money(b.Expected)))
 	}
