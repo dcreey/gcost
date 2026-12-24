@@ -9,15 +9,16 @@ import (
 
 // Summary is what `gcost spend` prints.
 type Summary struct {
-	Ledger   string        `json:"ledger"`
-	Since    *time.Time    `json:"since,omitempty"`
-	Windows  []WindowSpend `json:"windows"`
-	Limits   []LimitSpend  `json:"limits"`
-	Top      []Group       `json:"topCommands"`
-	Buckets  []Group       `json:"topBuckets"`
-	Pending  []Entry       `json:"pending"`
-	Failed   int           `json:"failed"`
-	Declined int           `json:"declined"`
+	Ledger      string        `json:"ledger"`
+	Since       *time.Time    `json:"since,omitempty"`
+	Windows     []WindowSpend `json:"windows"`
+	Limits      []LimitSpend  `json:"limits"`
+	Top         []Group       `json:"topCommands"`
+	Buckets     []Group       `json:"topBuckets"`
+	Holds       []Entry       `json:"holds"`       // live holds: counted until confirmed, cancelled or expired
+	Unconfirmed []Entry       `json:"unconfirmed"` // holds that expired unconfirmed (not counted)
+	Failed      int           `json:"failed"`
+	Declined    int           `json:"declined"`
 }
 
 // WindowSpend is spend in one window.
@@ -51,7 +52,7 @@ func Summarize(path string, entries []Entry, limits []Limit, now time.Time, sinc
 		}
 		entries = kept
 	}
-	s := Summary{Ledger: path, Since: since, Pending: []Entry{}, Limits: []LimitSpend{}}
+	s := Summary{Ledger: path, Since: since, Holds: []Entry{}, Unconfirmed: []Entry{}, Limits: []LimitSpend{}}
 	for _, w := range []string{"hour", "day", "week", "month"} {
 		s.Windows = append(s.Windows, WindowSpend{Window: w, Totals: Spend(entries, Limit{Window: w, Span: spans[w]}, now, "")})
 	}
@@ -63,10 +64,14 @@ func Summarize(path string, entries []Entry, limits []Limit, now time.Time, sinc
 			s.Failed++
 		case Declined:
 			s.Declined++
-		case Pending:
-			s.Pending = append(s.Pending, e)
+		case Held:
+			if e.Live(now) {
+				s.Holds = append(s.Holds, e)
+			} else {
+				s.Unconfirmed = append(s.Unconfirmed, e)
+			}
 		}
-		if !e.Counts() {
+		if !e.Counts(now) {
 			continue
 		}
 		all.Expected += e.Expected
@@ -157,9 +162,15 @@ func (s Summary) Text(now time.Time) string {
 			fmt.Fprintf(&b, "  %10s  ×%-4d gs://%s\n", money(g.Expected), g.Commands, g.Name)
 		}
 	}
-	if len(s.Pending) > 0 {
-		fmt.Fprintf(&b, "\nPending (%d; counted until they finish; `gcost spend --clear-pending` drops those over a day old):\n", len(s.Pending))
-		for _, e := range s.Pending {
+	if len(s.Holds) > 0 {
+		fmt.Fprintf(&b, "\nHolds (%d; counted until confirmed with `gcost confirmed <id>`, cancelled with `gcost cancel <id>`, or expired):\n", len(s.Holds))
+		for _, e := range s.Holds {
+			fmt.Fprintf(&b, "  %s  %s ago  %s  %s  %s\n", e.ID, now.Sub(e.Time).Round(time.Minute), e.Source, money(e.Expected), e.Command)
+		}
+	}
+	if len(s.Unconfirmed) > 0 {
+		fmt.Fprintf(&b, "\nUnconfirmed (%d; holds that expired without being confirmed, so not counted: denied, never run, or run without `gcost confirmed`):\n", len(s.Unconfirmed))
+		for _, e := range s.Unconfirmed {
 			fmt.Fprintf(&b, "  %s  %s ago  %s  %s  %s\n", e.ID, now.Sub(e.Time).Round(time.Minute), e.Source, money(e.Expected), e.Command)
 		}
 	}

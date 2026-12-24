@@ -112,7 +112,7 @@ func TestHook(t *testing.T) {
 	}
 }
 
-func TestPreRecordsPendingAndPostMarksIt(t *testing.T) {
+func TestPreHoldsAndPostConfirms(t *testing.T) {
 	setup(t)
 	t.Setenv("GCOST_MAX", "100")
 	line := "gcloud storage cp -r ./photos gs://big && gcloud storage ls gs://small"
@@ -120,14 +120,14 @@ func TestPreRecordsPendingAndPostMarksIt(t *testing.T) {
 		t.Fatalf("under the limit stays silent: %s", out)
 	}
 	es := ledgerEntries(t)
-	if len(es) != 2 || es[0].State != ledger.Pending || es[0].Source != ledger.Hook || es[0].Session != "s1" || es[0].Bucket != "big" || es[0].Expected < 4 {
+	if len(es) != 2 || es[0].State != ledger.Held || es[0].Expires == nil || es[0].Source != ledger.Hook || es[0].Session != "s1" || es[0].Bucket != "big" || es[0].Expected < 4 {
 		t.Fatalf("%+v", es)
 	}
-	// Another session's identical line, and a post for a different line, leave them pending.
+	// Another session's identical line, and a post for a different line, leave them held.
 	runPost(t, `{"tool_name":"Bash","session_id":"s2","tool_input":{"command":`+quote(line)+`}}`)
 	runPost(t, `{"tool_name":"Bash","session_id":"s1","tool_input":{"command":"gcloud storage ls gs://other"}}`)
 	for _, e := range ledgerEntries(t) {
-		if e.State != ledger.Pending {
+		if e.State != ledger.Held {
 			t.Fatalf("wrong match: %+v", e)
 		}
 	}
@@ -142,7 +142,7 @@ func TestPreRecordsPendingAndPostMarksIt(t *testing.T) {
 	runHookIn(t, `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu2","tool_input":{"command":"gcloud storage ls gs://small"}}`)
 	runPost(t, `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu2","tool_input":{"command":"gcloud storage ls gs://small"},"tool_response":{"exitCode":1}}`)
 	es = ledgerEntries(t)
-	if es[2].ToolUse != "tu1" || es[2].State != ledger.Pending || es[3].State != ledger.Failed || *es[3].Exit != 1 {
+	if es[2].ToolUse != "tu1" || es[2].State != ledger.Held || es[3].State != ledger.Failed || *es[3].Exit != 1 {
 		t.Fatalf("%+v\n%+v", es[2], es[3])
 	}
 	// PostToolUseFailure carries the exit code in its error text.
@@ -166,7 +166,7 @@ func TestOverBudget(t *testing.T) {
 	if out := runHook(t, cp); out != "" {
 		t.Fatalf("first is under $6: %s", out)
 	}
-	// The first never got a post: pending still counts. Over budget asks the person, with the totals.
+	// The first never got a post: its hold is live, so it still counts. Over budget asks the person, with the totals.
 	d, r := decision(t, runHook(t, cp))
 	if d != "ask" || !strings.Contains(r, "over budget") || !strings.Contains(r, "of the $6/day limit") || !strings.Contains(r, "for a total of $8.52") ||
 		!strings.Contains(r, "GCOST_BUDGET") || !strings.Contains(r, "An agent must not change it") {
@@ -203,54 +203,99 @@ func TestOverBudget(t *testing.T) {
 	}
 }
 
-func TestApprovalIsUsedOnceAndExpires(t *testing.T) {
+// A hold gcost mcp placed (and the person approved there) is adopted by the hook: no second hold,
+// no second ask, and the post hook confirms it.
+func TestAdoptsMCPHold(t *testing.T) {
 	now := setup(t)
-	t.Setenv("GCOST_MAX", "100")
+	t.Setenv("GCOST_MAX", "1")
 	t.Setenv("GCOST_BUDGET", "1/day")
 	t.Setenv("GCOST_OVER_BUDGET", "deny") // so "not approved" shows as a deny
 	cp := "gcloud storage cp -r ./photos gs://big"
 	l, _ := ledger.Open()
 	l.Now = func() time.Time { return *now }
-	exp := now.Add(time.Hour)
-	// What gcost mcp writes when the person approves this command (about $4.26, worst $4.61).
-	a, _ := l.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Approved, Command: "gcloud storage cp -r ./photos gs://big", Expected: 4.3, Worst: 4.7, Expires: &exp})
-	if d, r := decision(t, runHook(t, cp)); d != "" {
-		t.Fatalf("approved command: %s %s", d, r)
+	// What gcost mcp places when the person approves this command (about $4.26).
+	lim, _ := ledger.ParseBudget("1/day")
+	h, _, err := l.PlaceHold(ledger.Entry{Source: ledger.MCP, Command: cp, Expected: 4.3, Worst: 4.7}, lim, true)
+	if err != nil || !h.OverOK {
+		t.Fatal(h, err)
+	}
+	in := `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu9","tool_input":{"command":` + quote(cp) + `}}`
+	if d, r := decision(t, runHookIn(t, in)); d != "" {
+		t.Fatalf("approved MCP hold: %s %s", d, r)
 	}
 	es := ledgerEntries(t)
-	var got ledger.Entry
-	for _, e := range es {
-		if e.ID == a.ID {
-			got = e
+	if len(es) != 1 || es[0].ID != h.ID || es[0].ToolUse != "tu9" || es[0].Session != "s1" || es[0].State != ledger.Held {
+		t.Fatalf("adopted, not held twice: %+v", es)
+	}
+	if s := ledger.Spend(es, lim[0], *now, ""); s.Expected != 4.3 || s.Commands != 1 {
+		t.Fatalf("counted once: %+v", s)
+	}
+	runPost(t, `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu9","tool_input":{"command":`+quote(cp)+`},"tool_response":{"exit_code":0}}`)
+	if es := ledgerEntries(t); es[0].State != ledger.Ran {
+		t.Fatalf("confirmed: %+v", es[0])
+	}
+	// Taken once: the same command again is over budget again.
+	if d, _ := decision(t, runHook(t, cp)); d != "deny" {
+		t.Fatal("a hold is adopted once")
+	}
+	// A hold for another command doesn't cover this one.
+	t.Setenv("GCOST_BUDGET", "100/day")
+	lim, _ = ledger.ParseBudget("100/day")
+	l.PlaceHold(ledger.Entry{Source: ledger.MCP, Command: "gcloud storage cp -r ./other gs://big", Expected: 5}, lim, false)
+	runHook(t, cp)
+	if es := ledgerEntries(t); len(es) != 3 || es[2].Source != ledger.Hook {
+		t.Fatalf("%+v", es)
+	}
+	// An MCP hold the person didn't approve (it fit the budget) is adopted too, but the $1 ask stays.
+	h2, _, _ := l.PlaceHold(ledger.Entry{Source: ledger.MCP, Command: cp, Expected: 4.3}, lim, false)
+	d, _ := decision(t, runHook(t, cp))
+	es = ledgerEntries(t)
+	if d != "ask" || len(es) != 4 || es[3].ID != h2.ID || es[3].Call == "" {
+		t.Fatalf("%s %+v", d, es)
+	}
+	// An expired MCP hold isn't adopted.
+	l.PlaceHold(ledger.Entry{Source: ledger.MCP, Command: "gcloud storage ls gs://small"}, lim, false)
+	*now = now.Add(16 * time.Minute)
+	runHook(t, "gcloud storage ls gs://small")
+	if es := ledgerEntries(t); len(es) != 6 {
+		t.Fatalf("%d entries", len(es))
+	}
+}
+
+// The person denies the command at Claude Code's prompt: no post hook fires. The hold counts for
+// 15 minutes, then expires; after 3 such holds in a session the hook asks before placing more.
+func TestDeniedCommandsExpire(t *testing.T) {
+	now := setup(t)
+	t.Setenv("GCOST_MAX", "100")
+	lim, _ := ledger.ParseBudget("100/day")
+	cp := "gcloud storage cp -r ./photos gs://big"
+	runHook(t, cp)
+	spent := func() float64 { return ledger.Spend(ledgerEntries(t), lim[0], *now, "").Expected }
+	if spent() < 4 {
+		t.Fatal("the hold counts at once")
+	}
+	*now = now.Add(15 * time.Minute)
+	if spent() != 0 {
+		t.Fatal("expired after 15 minutes")
+	}
+	for i := 0; i < 2; i++ {
+		if out := runHook(t, cp); out != "" {
+			t.Fatalf("%d unconfirmed: %s", i+1, out)
 		}
+		*now = now.Add(16 * time.Minute)
 	}
-	if got.State != ledger.Used {
-		t.Fatalf("approval not used up: %+v", got)
+	// Another session isn't affected.
+	if out := runHookIn(t, `{"tool_name":"Bash","session_id":"s2","tool_input":{"command":`+quote(cp)+`}}`); out != "" {
+		t.Fatalf("other session: %s", out)
 	}
-	var last ledger.Entry
-	for _, e := range es {
-		if e.Source == ledger.Hook {
-			last = e
-		}
+	d, r := decision(t, runHook(t, cp))
+	if d != "ask" || !strings.Contains(r, "3 cloud storage commands in this session") || !strings.Contains(r, "never confirmed") {
+		t.Fatalf("%s %s", d, r)
 	}
-	if last.State != ledger.Pending || !last.Counts() || !strings.Contains(last.Note, "approved by the person") {
-		t.Fatalf("the approved command still counts: %+v", last)
-	}
-	// Used once: the same command again is over budget again.
-	if d, _ := decision(t, runHook(t, cp)); d != "deny" {
-		t.Fatal("an approval works once")
-	}
-	// It doesn't cover another command either.
-	exp2 := now.Add(time.Hour)
-	l.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Approved, Command: "gcloud storage cp -r ./other gs://big", Expected: 5, Worst: 5, Expires: &exp2})
-	if d, _ := decision(t, runHook(t, cp)); d != "deny" {
-		t.Fatal("an approval for another command must not raise the budget for this one")
-	}
-	// And it lapses.
-	l.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Approved, Command: "gcloud storage cp -r ./photos gs://big", Expected: 5, Worst: 5, Expires: &exp2})
-	*now = now.Add(61 * time.Minute)
-	if d, _ := decision(t, runHook(t, cp)); d != "deny" {
-		t.Fatal("an expired approval")
+	// A day later they've aged out.
+	*now = now.Add(25 * time.Hour)
+	if out := runHook(t, cp); out != "" {
+		t.Fatalf("a day later: %s", out)
 	}
 }
 

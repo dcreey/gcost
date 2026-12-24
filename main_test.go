@@ -33,8 +33,10 @@ func runCLI(args ...string) (int, string, string) {
 var photo = []string{"--offline", "--class", "ARCHIVE", "--location", "us-central1", "--local-files", "70000", "--local-bytes", "56GB"}
 
 func TestEstimateCommand(t *testing.T) {
+	c := fakeGcloud(t, 0)
 	code, out, _ := runCLI(append(append([]string{"estimate"}, photo...), "gcloud", "storage", "cp", "-r", "./photos", "gs://bucket")...)
-	if code != 0 || !strings.Contains(out, "Uploads, 1 per file") || !strings.Contains(out, "Expected total") {
+	if code != 0 || !strings.Contains(out, "Uploads, 1 per file") || !strings.Contains(out, "Expected total") || !strings.Contains(out, "gcost: hold ") ||
+		!strings.Contains(out, "gcost confirmed ") || !strings.Contains(out, "--exit $?") {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	code, out, _ = runCLI(append(append([]string{"estimate", "--json"}, photo...), "cp", "-r", "./photos", "gs://bucket")...)
@@ -49,6 +51,100 @@ func TestEstimateCommand(t *testing.T) {
 	}
 	if e := b["expected"].(float64); e < 4 || e > 4.6 {
 		t.Errorf("expected %v", e)
+	}
+	es := entries(t)
+	if id, _ := b["hold_id"].(string); len(es) != 2 || id != es[1].ID || es[1].State != ledger.Held || es[1].Source != ledger.CLI || len(calls(c)) != 0 {
+		t.Fatalf("each estimate places a hold and runs nothing: %v %+v", b["hold_id"], es)
+	}
+}
+
+// estimate, run, confirmed: the agent flow without hooks.
+func TestConfirmedAndCancel(t *testing.T) {
+	fakeGcloud(t, 0)
+	t.Setenv("GCOST_NOW", "2026-12-24T12:00:00Z")
+	t.Setenv("GCOST_BUDGET", "100/day")
+	hold := func() string {
+		t.Helper()
+		code, out, errs := runCLI(append([]string{"estimate", "--json"}, photoCp...)...)
+		var b struct {
+			HoldID string `json:"hold_id"`
+		}
+		if code != 0 || json.Unmarshal([]byte(out), &b) != nil || b.HoldID == "" {
+			t.Fatalf("%d %s %s", code, out, errs)
+		}
+		return b.HoldID
+	}
+	id := hold()
+	code, out, errs := runCLI("confirmed", id, "--exit", "3", "--command", "gcloud storage cp -r ./other gs://bucket")
+	if code != 0 || !strings.Contains(out, "confirmed: failed") || !strings.Contains(errs, "differs from the held one") {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+	if code, out, _ := runCLI("confirmed", id); code != 0 || !strings.Contains(out, "already confirmed (failed); nothing changed") {
+		t.Fatalf("twice: %d %s", code, out)
+	}
+	if code, _, errs := runCLI("confirmed", "abcdef"); code != 1 || !strings.Contains(errs, `no hold "abcdef"`) {
+		t.Fatalf("unknown: %d %s", code, errs)
+	}
+	if code, _, _ := runCLI("confirmed"); code != exitUsage {
+		t.Error("no id")
+	}
+	if code, _, _ := runCLI("confirmed", id, "--exit", "x"); code != exitUsage {
+		t.Error("bad exit code")
+	}
+	// The command written as gcost runs it matches the held one.
+	id2 := hold()
+	if code, _, errs := runCLI("confirmed", id2, "--exit=0", "--command", "gcost --yes cp -r ./photos gs://bucket"); code != 0 || errs != "" {
+		t.Fatalf("%d %s", code, errs)
+	}
+	id3 := hold()
+	if code, out, _ := runCLI("cancel", id3); code != 0 || !strings.Contains(out, "released") {
+		t.Fatalf("cancel: %d %s", code, out)
+	}
+	if code, _, errs := runCLI("cancel", id); code != 1 || !strings.Contains(errs, "already confirmed") {
+		t.Fatalf("cancel a confirmed one: %d %s", code, errs)
+	}
+	if code, _, errs := runCLI("confirmed", id3); code != 1 || !strings.Contains(errs, "cancelled") {
+		t.Fatalf("confirm a cancelled one: %d %s", code, errs)
+	}
+	// Expired: an error, but what ran is still recorded.
+	id4 := hold()
+	t.Setenv("GCOST_NOW", "2026-12-24T12:20:00Z")
+	if code, _, errs := runCLI("confirmed", id4); code != 1 || !strings.Contains(errs, "had expired") || !strings.Contains(errs, "Recorded as ran anyway") {
+		t.Fatalf("expired: %d %s", code, errs)
+	}
+	es := entries(t)
+	if len(es) != 4 || es[0].State != ledger.Failed || es[1].State != ledger.Ran || es[2].State != ledger.Cancelled || es[3].State != ledger.Ran {
+		t.Fatalf("%+v", es)
+	}
+}
+
+// gcost estimate checks the budget when it places the hold.
+func TestEstimateOverBudget(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	t.Setenv("GCOST_BUDGET", "1/day")
+	code, out, errs := runCLI(append([]string{"estimate"}, photoCp...)...)
+	if code != exitOverMax || !strings.Contains(errs, "over budget") || !strings.Contains(out, "Expected total") || strings.Contains(out, "hold") || len(entries(t)) != 0 {
+		t.Fatalf("no terminal: %d %s %s", code, out, errs)
+	}
+	// A pure estimate isn't checked or recorded.
+	if code, _, _ := runCLI(append([]string{"estimate", "--no-hold"}, photoCp...)...); code != 0 || len(entries(t)) != 0 {
+		t.Fatal("--no-hold")
+	}
+	defer func(f func(io.Reader) bool) { isTerminal = f }(isTerminal)
+	isTerminal = func(io.Reader) bool { return true }
+	var o, e bytes.Buffer
+	if code := run(append([]string{"estimate"}, photoCp...), strings.NewReader("y\n"), &o, &e); code != 0 || !strings.Contains(o.String(), "gcost: hold") {
+		t.Fatalf("approved at the terminal: %d %s", code, e.String())
+	}
+	if es := entries(t); len(es) != 1 || es[0].State != ledger.Held || !es[0].OverOK || len(calls(c)) != 0 {
+		t.Fatalf("%+v", es)
+	}
+	if code := run(append([]string{"estimate"}, photoCp...), strings.NewReader("n\n"), &o, &e); code != exitDeclined {
+		t.Fatal("declined")
+	}
+	t.Setenv("GCOST_OVER_BUDGET", "deny")
+	if code := run(append([]string{"estimate"}, photoCp...), strings.NewReader("y\n"), &o, &e); code != exitOverMax {
+		t.Fatal("deny mode")
 	}
 }
 
@@ -169,15 +265,15 @@ func TestWrapperRecordsWhatRuns(t *testing.T) {
 	if code, _, _ := runCLI(append([]string{"--yes"}, photoCp...)...); code != 7 {
 		t.Fatalf("gcloud's exit code: %d", code)
 	}
-	if es := entries(t); len(es) != 1 || es[0].State != ledger.Failed || *es[0].Exit != 7 || !es[0].Counts() {
+	if es := entries(t); len(es) != 1 || es[0].State != ledger.Failed || *es[0].Exit != 7 || !es[0].Counts(time.Now()) {
 		t.Fatalf("%+v", es)
 	}
 }
 
-func TestEstimatesAreNeverRecorded(t *testing.T) {
+func TestPureEstimatesAreNeverRecorded(t *testing.T) {
 	c := fakeGcloud(t, 0)
-	runCLI(append([]string{"estimate"}, photoCp...)...)
-	runCLI(append([]string{"estimate", "--json"}, photoCp...)...)
+	runCLI(append([]string{"estimate", "--no-hold"}, photoCp...)...)
+	runCLI(append([]string{"estimate", "--json", "--dry-run"}, photoCp...)...)
 	if code, out, _ := runCLI(append([]string{"--dry-run"}, photoCp...)...); code != 0 || !strings.Contains(out, "Expected total") {
 		t.Errorf("--dry-run prints the bill: %d %s", code, out)
 	}
@@ -229,7 +325,7 @@ func TestDeclinedPromptIsRecordedButNotSpent(t *testing.T) {
 		t.Fatalf("%d %s", code, errb.String())
 	}
 	es := entries(t)
-	if len(es) != 1 || es[0].State != ledger.Declined || es[0].Counts() || len(calls(c)) != 0 {
+	if len(es) != 1 || es[0].State != ledger.Declined || es[0].Counts(time.Now()) || len(calls(c)) != 0 {
 		t.Fatalf("%+v", es)
 	}
 	if code := run(photoCp, strings.NewReader("y\n"), &out, &errb); code != 0 || len(calls(c)) != 1 {
@@ -261,8 +357,8 @@ func TestSpendCommand(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(out), &s) != nil || len(s.Top) != 1 {
 		t.Fatalf("json: %d %s", code, out)
 	}
-	if code, out, _ := runCLI("spend", "--clear-pending"); code != 0 || !strings.Contains(out, "Marked 0") {
-		t.Fatalf("%d %s", code, out)
+	if code, _, _ := runCLI("spend", "--clear-pending"); code != exitUsage {
+		t.Fatal("--clear-pending is gone: holds expire on their own")
 	}
 	if code, _, _ := runCLI("spend", "--since", "yesterday"); code != exitUsage {
 		t.Error("bad date")
@@ -298,15 +394,20 @@ func TestOverBudgetAtTheTerminal(t *testing.T) {
 	}
 }
 
-func TestApprovalFromMCPIsUsedOnce(t *testing.T) {
+// A hold gcost mcp placed for the same command (approved there by the person) is taken over by the
+// wrapper: run and confirmed, not held twice.
+func TestWrapperAdoptsMCPHold(t *testing.T) {
 	c := fakeGcloud(t, 0)
 	t.Setenv("GCOST_BUDGET", "1/day")
 	l, _ := ledger.Open()
-	exp := time.Now().Add(time.Hour)
-	l.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Approved, Command: "gcloud storage cp -r ./photos gs://bucket", Expected: 4.5, Worst: 5.5, Expires: &exp})
-	// No terminal, --yes: --yes alone never approves going over, but the person's approval does, once.
-	if code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...); code != 0 || !strings.Contains(errs, "approved this command through gcost mcp") {
+	lim, _ := ledger.ParseBudget("1/day")
+	h, _, _ := l.PlaceHold(ledger.Entry{Source: ledger.MCP, Command: "gcloud storage cp -r ./photos gs://bucket", Expected: 4.5, Worst: 5.5}, lim, true)
+	// No terminal, --yes: --yes alone never approves going over, but the person's approved hold does, once.
+	if code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...); code != 0 || !strings.Contains(errs, "using hold "+h.ID) {
 		t.Fatalf("%d %s", code, errs)
+	}
+	if es := entries(t); len(es) != 1 || es[0].ID != h.ID || es[0].State != ledger.Ran {
+		t.Fatalf("one entry, confirmed: %+v", es)
 	}
 	code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...)
 	if code != exitOverMax || !strings.Contains(errs, "--yes doesn't approve it") || len(calls(c)) != 1 {

@@ -136,11 +136,11 @@ func in(e Entry, l Limit, now time.Time, session string) bool {
 	return !e.Time.Before(now.Add(-l.Span))
 }
 
-// Spend sums ran, failed and pending entries in the limit's window.
+// Spend sums confirmed runs (ran, failed) and live holds in the limit's window.
 func Spend(entries []Entry, l Limit, now time.Time, session string) Totals {
 	var t Totals
 	for _, e := range entries {
-		if e.Counts() && in(e, l, now, session) {
+		if e.Counts(now) && in(e, l, now, session) {
 			t.Expected += e.Expected
 			t.Worst += e.Worst
 			t.Commands += e.N()
@@ -199,16 +199,16 @@ func Check(entries []Entry, limits []Limit, now time.Time, session string, adds 
 	return out
 }
 
-// BurstCount counts commands in the burst window, in every state, declined included: an agent
-// that keeps asking is repeating itself too.
+// BurstCount counts commands in the burst window, in every state, declined and expired holds
+// included: an agent that keeps asking is repeating itself too. Cancelled holds aren't counted.
 func BurstCount(entries []Entry, b Burst, now time.Time) (n int, t Totals) {
 	cut := now.Add(-b.Window)
 	for _, e := range entries {
-		if e.Time.Before(cut) || e.State == Approved || e.State == Used {
+		if e.Time.Before(cut) || e.State == Cancelled {
 			continue
 		}
 		n += e.N()
-		if e.Counts() {
+		if e.Counts(now) {
 			t.Expected += e.Expected
 			t.Worst += e.Worst
 		}

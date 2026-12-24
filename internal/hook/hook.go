@@ -8,13 +8,17 @@
 //     cloud commands in a short time (GCOST_BURST, default 20 in 10 minutes);
 //   - otherwise stays silent, and the command runs as usual. It never allows a command on its own.
 //
-// An approval the person gave through the MCP server (gcost mcp) lets one matching command over
-// the budget without asking again. Only the person can approve: the agent can't answer Claude
-// Code's prompt or an elicitation for them.
+// Whatever it doesn't deny gets a hold in the ledger, keyed to the tool call (tool_use_id): it
+// counts toward the budget at once, because the command may run. PostToolUse and
+// PostToolUseFailure (gcost hook --post) confirm the hold, ran or failed. When the person denies
+// the command at Claude Code's prompt, no post hook fires, and the hold simply expires after
+// GCOST_HOLD_TTL (15 minutes). After 3 holds in a session expired unconfirmed in a day, it asks
+// before placing more, and says why.
 //
-// Whatever it doesn't deny is recorded in the ledger as pending, because it may run.
-// PostToolUse and PostToolUseFailure (gcost hook --post) mark those entries ran or failed. Entries never marked count
-// toward spend: over-counting is the safe side.
+// A live hold the MCP server (gcost mcp) placed for the same command, not yet taken by another
+// call, is adopted instead of placing a second one, so it isn't counted twice. If the person
+// approved it (through MCP elicitation), the hook doesn't ask again. Only the person can approve:
+// the agent can't answer Claude Code's prompt or an elicitation for them.
 package hook
 
 import (
@@ -125,34 +129,33 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		key := callKey(in.SessionID, in.ToolInput.Command)
 		err = led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
 			now := Now()
-			overAll := len(ledger.Check(entries, limits, now, in.SessionID, total)) > 0
-			// Approvals the person gave through the MCP server, each good for one command.
-			approvedCost := 0.0
-			used := map[string]string{} // item index -> approval id
+			// Holds the MCP server placed for these commands: adopted, not placed again.
+			adopted := map[int]ledger.Entry{}
 			taken := map[string]bool{}
+			heldCost, heldRuns := 0.0, 0
 			for i := range items {
 				it := &items[i]
-				if !overAll && it.costAsk == "" {
-					continue // nothing to approve
-				}
 				var rest []ledger.Entry
 				for _, e := range entries {
 					if !taken[e.ID] {
 						rest = append(rest, e)
 					}
 				}
-				if a, ok := ledger.FindApproval(rest, canonical(it.words), it.expected, now); ok {
-					taken[a.ID] = true
-					used[strconv.Itoa(i)] = a.ID
-					approvedCost += it.expected
-					it.costAsk, it.bill = "", ""
-					it.note = strings.TrimPrefix(it.note+"; approved by the person (gcost mcp, approval "+a.ID+")", "; ")
+				h, ok := ledger.FindAdoptable(rest, canonical(it.words), now)
+				if !ok {
+					continue
+				}
+				taken[h.ID] = true
+				adopted[i] = h
+				heldCost += it.expected
+				heldRuns += max(it.runs, 1)
+				if h.OverOK {
+					it.costAsk, it.bill = "", "" // the person already approved it through gcost mcp
 				}
 			}
-			// Approved commands go through even if the budget is already spent; anything else in the
-			// call is checked on its own.
+			// What the adopted holds cover is already counted; anything else is checked now.
 			var over []ledger.Over
-			if rest := total - approvedCost; len(used) == 0 || rest > 1e-12 {
+			if rest := total - heldCost; len(adopted) == 0 || rest > 1e-12 {
 				over = ledger.Check(entries, limits, now, in.SessionID, rest)
 			}
 			if len(over) > 0 {
@@ -164,22 +167,28 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 					estimate.Money(total), estimate.Money(totalWorst), strings.Join(lines, "\n"), ledger.RaiseHint)
 				if ledger.OverBudgetMode() == "deny" {
 					denyReason, decision = "gcost: "+msg, "deny"
-					return nil // a denied command doesn't run: nothing recorded, no approval used
+					return nil // a denied command doesn't run: no hold
 				}
 				budgetAsk = msg + " Approve only if you mean to go over."
 			}
+			if n := ledger.UnconfirmedCount(entries, now, in.SessionID, ledger.Hook); n >= ledger.UnconfirmedLimit {
+				asks = append(asks, fmt.Sprintf("%d cloud storage commands in this session in the last 24 hours were held but never confirmed: "+
+					"they were denied, or ran without gcost seeing them end, so gcost can't tell what they cost (`gcost spend` lists them). "+
+					"Approve only if you expect this one to run.", n))
+			}
 			if b := ledger.BurstFromEnv(); b.N > 0 {
-				if n, t := ledger.BurstCount(entries, b, now); n+runs > b.N {
+				if n, t := ledger.BurstCount(entries, b, now); n+runs-heldRuns > b.N {
 					asks = append(asks, fmt.Sprintf("%d cloud storage commands in the last %s (expected %s, worst %s), and this adds %d: more than GCOST_BURST=%s. "+
 						"An agent may be running them one at a time; one recursive command (gcloud storage cp -r or rsync -r) is usually far cheaper.",
 						n, b.Window, estimate.Money(t.Expected), estimate.Money(t.Worst), runs, b))
 				}
 			}
 			for i, it := range items {
-				if id, ok := used[strconv.Itoa(i)]; ok {
-					tx.Set(id, ledger.Used, nil, "used by: "+canonical(it.words))
+				if h, ok := adopted[i]; ok {
+					tx.Adopt(h.ID, in.ToolUseID, in.SessionID, key)
+					continue
 				}
-				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Pending, Command: canonical(it.words),
+				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Held, Command: canonical(it.words),
 					Bucket: app.BucketsIn(it.words), Expected: it.expected, Worst: it.worst, Runs: it.runs,
 					Session: in.SessionID, Call: key, ToolUse: in.ToolUseID, Note: it.note})
 			}
@@ -301,8 +310,8 @@ func loopAdvice(f parse.Found) string {
 		"For many small files, pack them into one archive (tar or zip) first and upload that.", strings.Join(f.Words, " "), f.Loop)
 }
 
-// Post is the PostToolUse hook: it marks the pending entries of this Bash call ran or failed.
-// It prints nothing and always exits 0.
+// Post is the PostToolUse (and PostToolUseFailure) hook: it confirms the holds of this Bash call,
+// ran or failed, even ones that expired while it ran. It prints nothing and always exits 0.
 func Post(stdin io.Reader, stdout, stderr io.Writer) int {
 	in, _, ok := read(stdin)
 	if !ok {
@@ -326,7 +335,7 @@ func Post(stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 		for _, e := range entries {
-			if e.State != ledger.Pending || e.Source != ledger.Hook {
+			if e.State != ledger.Held {
 				continue
 			}
 			if byToolUse && e.ToolUse == in.ToolUseID || !byToolUse && e.Call == key {

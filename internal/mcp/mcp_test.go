@@ -44,15 +44,22 @@ func TestServe(t *testing.T) {
 	if r[0]["result"].(map[string]any)["protocolVersion"] != "2025-06-18" {
 		t.Error("initialize")
 	}
-	if l, _ := ledger.Open(); fileExists(l.Path) {
-		t.Error("the estimate tool must record nothing")
+	l, _ := ledger.Open()
+	es, _ := l.Read()
+	if len(es) != 1 || es[0].State != ledger.Held || es[0].Source != ledger.MCP || es[0].Command != "gcloud storage cp -r ./x gs://b" {
+		t.Errorf("the estimate tool places one hold: %+v", es)
 	}
-	if !strings.Contains(lines[1], ToolName) || !strings.Contains(lines[1], SpendName) {
+	for _, n := range []string{ToolName, SpendName, ConfirmName, CancelName} {
+		if !strings.Contains(lines[1], n) {
+			t.Error("tools/list lacks", n)
+		}
+	}
+	if !strings.Contains(lines[1], SpendName) {
 		t.Error("tools/list")
 	}
 	res := r[2]["result"].(map[string]any)
 	sc := res["structuredContent"].(map[string]any)
-	if sc["kind"] != "estimated" || sc["confidence"] == nil || !strings.Contains(lines[2], "storage.buckets.get") {
+	if sc["kind"] != "estimated" || sc["confidence"] == nil || !strings.Contains(lines[2], "storage.buckets.get") || sc["hold_id"] != es[0].ID {
 		t.Errorf("call: %s", lines[2])
 	}
 	if r[3]["result"].(map[string]any)["isError"] != true {
@@ -64,6 +71,78 @@ func TestServe(t *testing.T) {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// The estimate tool's no_hold records nothing.
+func TestNoHold(t *testing.T) {
+	t.Setenv("GCOST_HOME", t.TempDir())
+	Source = &facts.Fake{BucketErr: map[string]error{"b": facts.ErrDenied("storage.buckets.get")}, LocalSet: &facts.Local{Files: 10, Bytes: 10, Sizes: make([]int64, 10)}}
+	defer func() { Source = nil }()
+	r := call(t, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"gcloud storage cp -r ./x gs://b","class":"ARCHIVE","location":"us-central1","no_hold":true}}}`)
+	if sc := r["structuredContent"].(map[string]any); sc["hold_id"] != nil || sc["kind"] != "estimated" {
+		t.Errorf("%v", sc)
+	}
+	if l, _ := ledger.Open(); fileExists(l.Path) {
+		t.Error("no_hold must record nothing")
+	}
+}
+
+func text(r map[string]any) string { return r["content"].([]any)[0].(map[string]any)["text"].(string) }
+
+// Estimate, then confirm or cancel through the tools.
+func TestConfirmAndCancel(t *testing.T) {
+	l := elicitSetup(t)
+	t.Setenv("GCOST_BUDGET", "100/day")
+	r := serve(t, initNoElicit, estimateCall, estimateCall)
+	id1 := r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["hold_id"].(string)
+	id2 := r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)["hold_id"].(string)
+	if id1 == "" || id1 == id2 || !strings.Contains(text(r[1]["result"].(map[string]any)), ConfirmName) {
+		t.Fatalf("%s %s %v", id1, id2, r[1])
+	}
+	tool := func(name, args string) map[string]any {
+		return call(t, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`)
+	}
+	res := tool(ConfirmName, `{"hold_id":"`+id1+`","exit_code":1,"command":"gcloud storage cp -r ./y gs://b"}`)
+	if res["isError"] == true || !strings.Contains(text(res), "failed") || !strings.Contains(text(res), "differs") {
+		t.Errorf("confirm: %v", res)
+	}
+	if res := tool(ConfirmName, `{"hold_id":"`+id1+`","exit_code":0}`); !strings.Contains(text(res), "already confirmed") {
+		t.Errorf("twice: %v", res)
+	}
+	if res := tool(ConfirmName, `{"hold_id":"zzz"}`); res["isError"] != true || !strings.Contains(text(res), "No hold") {
+		t.Errorf("unknown: %v", res)
+	}
+	if res := tool(CancelName, `{"hold_id":"`+id2+`"}`); res["isError"] == true || !strings.Contains(text(res), "released") {
+		t.Errorf("cancel: %v", res)
+	}
+	if res := tool(CancelName, `{"hold_id":"`+id1+`"}`); res["isError"] != true {
+		t.Errorf("cancel a confirmed one: %v", res)
+	}
+	es, _ := l.Read()
+	if len(es) != 2 || es[0].State != ledger.Failed || es[1].State != ledger.Cancelled {
+		t.Fatalf("%+v", es)
+	}
+}
+
+// After 3 holds expired unconfirmed, the server asks the person before placing more.
+func TestUnconfirmedHoldsAsk(t *testing.T) {
+	l := elicitSetup(t)
+	t.Setenv("GCOST_BUDGET", "100/day")
+	for i := 0; i < 3; i++ {
+		l.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Held, Command: "c", Time: time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)})
+	}
+	r := serve(t, initNoElicit, estimateCall)
+	h := r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["hold"].(map[string]any)
+	if h["needs_approval"] != true || h["hold_id"] != nil || !strings.Contains(h["message"].(string), "without being confirmed") {
+		t.Fatalf("%v", h)
+	}
+	accept := `{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`
+	r = serve(t, initElicit, estimateCall, accept)
+	msg := r[1]["params"].(map[string]any)["message"].(string)
+	h = r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)["hold"].(map[string]any)
+	if !strings.Contains(msg, "3 earlier holds") || h["approved"] != true || h["hold_id"] == "" {
+		t.Fatalf("%s %v", msg, h)
+	}
+}
 
 func call(t *testing.T, line string) map[string]any {
 	t.Helper()
@@ -96,13 +175,13 @@ func TestSpendStatus(t *testing.T) {
 		t.Fatalf("limits: %v", limits)
 	}
 	c := sc["check"].(map[string]any)
-	if c["allowed"] != true || c["wouldAsk"] != true {
+	if c["fits"] != true || c["wouldAsk"] != true {
 		t.Errorf("1.50 fits ($2 left today) but is above the $1 ask limit: %v", c)
 	}
 	res = call(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gcost_spend_status","arguments":{"expected_cost":2.5}}}`)
 	c = res["structuredContent"].(map[string]any)["check"].(map[string]any)
 	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
-	if c["allowed"] != false || c["needs_approval"] != true || len(c["over"].([]any)) != 1 || !strings.Contains(text, "Stop and ask the person") || !strings.Contains(text, "Never change the budget yourself") {
+	if c["fits"] != false || len(c["over"].([]any)) != 1 || !strings.Contains(text, "would go over the budget") || !strings.Contains(text, "only they can approve") {
 		t.Errorf("2.50 is over today's $5: %v\n%s", c, text)
 	}
 	if res := call(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gcost_spend_status","arguments":{}}}`); res["structuredContent"].(map[string]any)["check"] != nil {
@@ -143,7 +222,7 @@ func elicitSetup(t *testing.T) *ledger.Ledger {
 	t.Setenv("GCOST_BUDGET", "0.99/day")
 	t.Setenv("GCOST_OVER_BUDGET", "")
 	t.Setenv("GCOST_NOW", "2026-12-24T12:00:00Z")
-	t.Setenv("GCOST_APPROVAL_TTL", "")
+	t.Setenv("GCOST_HOLD_TTL", "")
 	// 20,000 one-shot uploads into Archive: $1 of writes, over a $0.99 budget.
 	sizes := make([]int64, 20000)
 	Source = &facts.Fake{BucketErr: map[string]error{"b": facts.ErrDenied("storage.buckets.get")}, LocalSet: &facts.Local{Files: 20000, Bytes: 20000, Sizes: sizes}}
@@ -152,12 +231,12 @@ func elicitSetup(t *testing.T) *ledger.Ledger {
 	return l
 }
 
-func approvals(t *testing.T, l *ledger.Ledger) []ledger.Entry {
+func holds(t *testing.T, l *ledger.Ledger) []ledger.Entry {
 	t.Helper()
 	es, _ := l.Read()
 	var out []ledger.Entry
 	for _, e := range es {
-		if e.State == ledger.Approved {
+		if e.State == ledger.Held {
 			out = append(out, e)
 		}
 	}
@@ -173,20 +252,24 @@ func TestElicitationAccepted(t *testing.T) {
 		t.Fatalf("%v", r)
 	}
 	msg := r[1]["params"].(map[string]any)["message"].(string)
-	if !strings.Contains(msg, "over your Cloud Storage budget") || !strings.Contains(msg, "gcloud storage cp -r ./x gs://b") || !strings.Contains(msg, "works once") {
-		t.Errorf("message: %s", msg)
+	sc := r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)
+	b := sc["hold"].(map[string]any)
+	id, _ := sc["hold_id"].(string)
+	if !strings.Contains(msg, "over your Cloud Storage budget") || !strings.Contains(msg, "gcloud storage cp -r ./x gs://b") || !strings.Contains(msg, "Approve hold "+id+" ") {
+		t.Errorf("the approval names the hold: %s", msg)
 	}
-	b := r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)["budget"].(map[string]any)
-	if b["approved"] != true || b["allowed"] != true || b["approvalId"] == "" {
-		t.Fatalf("budget: %v", b)
+	if b["approved"] != true || b["allowed"] != true || id == "" {
+		t.Fatalf("hold: %v", b)
 	}
-	a := approvals(t, l)
-	if len(a) != 1 || a[0].Command != "gcloud storage cp -r ./x gs://b" || a[0].Source != ledger.MCP || !a[0].Expires.Equal(time.Date(2026, 12, 24, 13, 0, 0, 0, time.UTC)) || a[0].Counts() {
-		t.Fatalf("approval: %+v", a)
+	a := holds(t, l)
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	if len(a) != 1 || a[0].ID != id || a[0].Command != "gcloud storage cp -r ./x gs://b" || a[0].Source != ledger.MCP || !a[0].OverOK ||
+		!a[0].Expires.Equal(now.Add(15*time.Minute)) || !a[0].Counts(now) {
+		t.Fatalf("hold: %+v", a)
 	}
-	// Asking again finds the same approval and doesn't ask the person twice.
-	r = serve(t, initElicit, estimateCall)
-	if len(r) != 2 || r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["budget"].(map[string]any)["approvalId"] != a[0].ID {
+	// The approval was for that hold, not an amount: the next estimate asks again.
+	r = serve(t, initElicit, estimateCall, `{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"decline"}}`)
+	if len(r) != 3 || r[1]["method"] != "elicitation/create" || len(holds(t, l)) != 1 {
 		t.Fatalf("%v", r)
 	}
 }
@@ -200,13 +283,13 @@ func TestElicitationDeclined(t *testing.T) {
 		`{"jsonrpc":"2.0","id":"gcost-elicit-1","error":{"code":-32601,"message":"no"}}`,
 	} {
 		r := serve(t, initElicit, estimateCall, answer)
-		b := r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)["budget"].(map[string]any)
-		if b["approved"] != false || b["allowed"] != false || !strings.Contains(b["message"].(string), "did not approve") {
+		b := r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)["hold"].(map[string]any)
+		if b["approved"] != false || b["allowed"] != false || b["hold_id"] != nil || !strings.Contains(b["message"].(string), "did not approve") {
 			t.Errorf("%s: %v", answer, b)
 		}
 	}
-	if len(approvals(t, l)) != 0 {
-		t.Fatal("nothing approved")
+	if len(holds(t, l)) != 0 {
+		t.Fatal("no hold placed")
 	}
 }
 
@@ -216,28 +299,31 @@ func TestNoElicitationNeedsApproval(t *testing.T) {
 	if len(r) != 2 {
 		t.Fatalf("no elicitation request without the capability: %v", r)
 	}
-	b := r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["budget"].(map[string]any)
-	if b["needs_approval"] != true || b["approved"] != false || len(approvals(t, l)) != 0 {
+	b := r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["hold"].(map[string]any)
+	if b["needs_approval"] != true || b["approved"] != false || len(holds(t, l)) != 0 {
 		t.Fatalf("%v", b)
 	}
 	// Under the budget: no budget fuss at all.
 	t.Setenv("GCOST_BUDGET", "100/day")
 	r = serve(t, initNoElicit, estimateCall)
-	if b := r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["budget"].(map[string]any); b["allowed"] != true || b["needs_approval"] != false {
+	if b := r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["hold"].(map[string]any); b["allowed"] != true || b["needs_approval"] != false || len(holds(t, l)) != 1 {
 		t.Fatalf("%v", b)
 	}
 }
 
-func TestSpendStatusElicitsForAPlannedAmount(t *testing.T) {
+// gcost_spend_status is read-only: a planned amount over the budget asks nobody and approves nothing.
+func TestSpendStatusNeverElicits(t *testing.T) {
 	l := elicitSetup(t)
 	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gcost_spend_status","arguments":{"expected_cost":3}}}`
-	accept := `{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`
-	r := serve(t, initElicit, call, accept)
-	c := r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)["check"].(map[string]any)
-	if c["approved"] != true {
+	r := serve(t, initElicit, call)
+	if len(r) != 2 {
+		t.Fatalf("%v", r)
+	}
+	if c := r[1]["result"].(map[string]any)["structuredContent"].(map[string]any)["check"].(map[string]any); c["fits"] != false {
 		t.Fatalf("%v", c)
 	}
-	if a := approvals(t, l); len(a) != 1 || a[0].Command != "" || a[0].Expected != 3 {
-		t.Fatalf("an amount approval: %+v", a)
+	if l, _ := ledger.Open(); fileExists(l.Path) {
+		t.Fatal("recorded something")
 	}
+	_ = l
 }

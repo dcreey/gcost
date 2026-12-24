@@ -55,7 +55,7 @@ type Flags struct {
 	Yes     bool
 	JSON    bool
 	MaxCost float64        // negative: not set
-	DryRun  bool           // estimate only, like `gcost estimate`
+	DryRun  bool           // estimate only: runs nothing, records nothing (--dry-run, --no-hold)
 	Budget  []ledger.Limit // from --budget: added to GCOST_BUDGET's limits, so it can only tighten them
 	Ov      estimate.Overrides
 }
@@ -109,7 +109,7 @@ func ParseFlags(args []string, f *Flags) ([]string, error) {
 			f.JSON = true
 		case "--offline":
 			f.Ov.NoLookup = true
-		case "--dry-run":
+		case "--dry-run", "--no-hold":
 			f.DryRun = true
 		case "--budget":
 			var v string

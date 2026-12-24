@@ -1,7 +1,12 @@
 // Package ledger keeps a running total of what gcost let run, so many cheap commands can't add up
 // to a large bill unseen. It is a local append-only JSON-lines file: each command is one record,
-// and each later change of state (ran, failed) is another record with the same id. Nothing is
-// ever rewritten. Pure estimates are never recorded.
+// and each later change of state is another record with the same id. Nothing is ever rewritten.
+//
+// It works like a card authorisation. Before a command runs, gcost places a hold for its cost,
+// which counts toward the budget at once. When the command has run, the hold is confirmed (ran or
+// failed, both count). A hold that is never confirmed (the person denied the command, or it never
+// ran) expires after GCOST_HOLD_TTL (15 minutes) and stops counting. Pure estimates (--no-hold)
+// are never recorded.
 package ledger
 
 import (
@@ -16,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -23,20 +29,21 @@ import (
 type State string
 
 const (
-	Pending  State = "pending"  // allowed to run; no word yet on how it ended (counts toward spend)
-	Ran      State = "ran"      // ran and exited 0 (counts)
-	Failed   State = "failed"   // ran and exited non-zero (counts: it may have written part of its files)
-	Declined State = "declined" // a person said no at the prompt (counts for repetition, never for spend)
-	Unknown  State = "unknown"  // a stale pending entry the person cleared (no longer counts)
-	Approved State = "approved" // the person approved going over the budget for one command (never counts)
-	Used     State = "used"     // an approval that a command has used up
+	Held      State = "held"      // a hold: counts until it's confirmed, cancelled or expires
+	Ran       State = "ran"       // confirmed: ran and exited 0 (counts)
+	Failed    State = "failed"    // confirmed: ran and exited non-zero (counts: it may have written part of its files)
+	Cancelled State = "cancelled" // the hold was released (doesn't count)
+	Declined  State = "declined"  // a person said no at gcost's prompt (counts for repetition, never for spend)
+
+	pending State = "pending" // older ledgers: read as a hold placed at its time
 )
 
 // Sources.
 const (
-	Wrapper = "wrapper"
-	Hook    = "hook"
-	MCP     = "mcp"
+	Wrapper = "wrapper" // gcost cp ... (hold, run, confirm in one process)
+	Hook    = "hook"    // the Claude Code hook
+	MCP     = "mcp"     // gcost mcp
+	CLI     = "cli"     // gcost estimate (an agent without hooks confirms with gcost confirmed)
 )
 
 // Entry is one command and its latest state.
@@ -55,14 +62,33 @@ type Entry struct {
 	Call     string     `json:"call,omitempty"`    // hash of session and shell line, to match the post hook
 	ToolUse  string     `json:"toolUse,omitempty"` // Claude Code's tool_use_id, when it sends one
 	Note     string     `json:"note,omitempty"`
-	Expires  *time.Time `json:"expires,omitempty"` // when an approval lapses
+	Expires  *time.Time `json:"expires,omitempty"` // when a hold lapses
+	OverOK   bool       `json:"overOK,omitempty"`  // the person approved going over the budget for this hold
 
 	Updated time.Time `json:"-"` // time of the latest state record
 }
 
-// Counts reports whether the entry counts toward spend. A failed command counts too: gcloud may
-// have copied 9,000 of 10,000 files before it failed, and those writes are billed.
-func (e Entry) Counts() bool { return e.State == Pending || e.State == Ran || e.State == Failed }
+// Live reports a hold that still counts: placed, not confirmed or cancelled, not expired.
+func (e Entry) Live(now time.Time) bool {
+	return e.State == Held && e.Expires != nil && now.Before(*e.Expires)
+}
+
+// Unconfirmed reports a hold that expired without being confirmed or cancelled.
+func (e Entry) Unconfirmed(now time.Time) bool { return e.State == Held && !e.Live(now) }
+
+// Counts reports whether the entry counts toward spend at now: a live hold, or a confirmed run.
+// A failed command counts too: gcloud may have copied 9,000 of 10,000 files before it failed, and
+// those writes are billed.
+func (e Entry) Counts(now time.Time) bool { return e.State == Ran || e.State == Failed || e.Live(now) }
+
+// HoldTTL is how long an unconfirmed hold counts: GCOST_HOLD_TTL (a duration), default 15
+// minutes, longer than Claude Code's 10-minute limit on a Bash command.
+func HoldTTL() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("GCOST_HOLD_TTL")); err == nil && d > 0 {
+		return d
+	}
+	return 15 * time.Minute
+}
 
 // N is how many command runs the entry stands for.
 func (e Entry) N() int {
@@ -110,11 +136,29 @@ func Clock() time.Time {
 	return time.Now()
 }
 
-// NewID returns a random id.
-func NewID() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+// NewHoldID returns a short random id not used in entries: 6 hex characters, 8 if 6 keep
+// colliding. It's random, not a hash of the command, so the same command twice gets two holds.
+func NewHoldID(entries []Entry) string {
+	taken := map[string]bool{}
+	for _, e := range entries {
+		taken[e.ID] = true
+	}
+	return newID(taken)
+}
+
+func newID(taken map[string]bool) string {
+	for i := 0; ; i++ {
+		n := 3
+		if i >= 10 {
+			n = 4
+		}
+		b := make([]byte, n)
+		_, _ = rand.Read(b)
+		if id := hex.EncodeToString(b); !taken[id] {
+			taken[id] = true
+			return id
+		}
+	}
 }
 
 // Read returns every entry with its latest state, oldest first. A missing file is an empty ledger;
@@ -140,6 +184,13 @@ func fold(data []byte) []Entry {
 		if json.Unmarshal(sc.Bytes(), &r) != nil || r.ID == "" {
 			continue
 		}
+		if r.State == pending {
+			r.State = Held // an older ledger's pending entry: a hold placed at its time
+			if r.Source != "" && r.Expires == nil {
+				exp := r.Time.Add(HoldTTL())
+				r.Expires = &exp
+			}
+		}
 		e, ok := byID[r.ID]
 		if !ok {
 			if r.Source == "" {
@@ -160,6 +211,12 @@ func fold(data []byte) []Entry {
 		if r.Note != "" {
 			e.Note = r.Note
 		}
+		if r.ToolUse != "" || r.Call != "" { // a hook adopting a hold the MCP server placed
+			e.ToolUse, e.Session, e.Call = r.ToolUse, r.Session, r.Call
+		}
+		if r.OverOK {
+			e.OverOK = true
+		}
 	}
 	out := make([]Entry, 0, len(order))
 	for _, id := range order {
@@ -173,15 +230,22 @@ func fold(data []byte) []Entry {
 type Tx struct {
 	now     time.Time
 	records []Entry
+	ids     map[string]bool
 }
 
-// Add queues a new entry. It fills in the id and time when they're empty, and returns the entry.
+// Add queues a new entry. It fills in the id and time when they're empty, gives a hold its
+// expiry, and returns the entry.
 func (t *Tx) Add(e Entry) Entry {
-	if e.ID == "" {
-		e.ID = NewID()
+	if e.ID == "" || t.ids[e.ID] {
+		e.ID = newID(t.ids) // a new entry never reuses an id: that would merge it into another
 	}
+	t.ids[e.ID] = true
 	if e.Time.IsZero() {
 		e.Time = t.now
+	}
+	if e.State == Held && e.Expires == nil {
+		exp := e.Time.Add(HoldTTL())
+		e.Expires = &exp
 	}
 	if e.Source == "" {
 		e.Source = Wrapper
@@ -196,6 +260,12 @@ func (t *Tx) Now() time.Time { return t.now }
 // Set queues a change of state for an existing entry.
 func (t *Tx) Set(id string, s State, exit *int, note string) {
 	t.records = append(t.records, Entry{ID: id, Time: t.now, State: s, Exit: exit, Note: note})
+}
+
+// Adopt ties a hold placed elsewhere (by gcost mcp) to a Claude Code tool call, so the post hook
+// confirms it.
+func (t *Tx) Adopt(id, toolUse, session, call string) {
+	t.records = append(t.records, Entry{ID: id, Time: t.now, State: Held, ToolUse: toolUse, Session: session, Call: call, Note: "adopted by the hook"})
 }
 
 // Update reads the ledger and lets fn queue records, all under the lock, then appends them in one
@@ -214,7 +284,10 @@ func (l *Ledger) Update(fn func(entries []Entry, tx *Tx) error) error {
 	if err != nil {
 		return err
 	}
-	tx := &Tx{now: l.now()}
+	tx := &Tx{now: l.now(), ids: map[string]bool{}}
+	for _, e := range entries {
+		tx.ids[e.ID] = true
+	}
 	if err := fn(entries, tx); err != nil {
 		return err
 	}
@@ -248,18 +321,18 @@ func (l *Ledger) Add(e Entry) (Entry, error) {
 	return out, err
 }
 
-// Set records a change of state.
-func (l *Ledger) Set(id string, s State, exit *int) error {
-	return l.Update(func(_ []Entry, tx *Tx) error { tx.Set(id, s, exit, ""); return nil })
+// Finish confirms a hold the caller placed itself (the wrapper, the post hook): ran for exit 0,
+// failed otherwise. Unlike Confirm, it doesn't mind an expired hold: the command did run.
+func (l *Ledger) Finish(id string, exit int) error {
+	return l.Update(func(_ []Entry, tx *Tx) error { tx.Set(id, Outcome(exit), &exit, ""); return nil })
 }
 
-// Finish records how a command that ran ended: ran for exit 0, failed otherwise.
-func (l *Ledger) Finish(id string, exit int) error {
-	s := Ran
+// Outcome is ran for exit 0, failed otherwise.
+func Outcome(exit int) State {
 	if exit != 0 {
-		s = Failed
+		return Failed
 	}
-	return l.Set(id, s, &exit)
+	return Ran
 }
 
 func (l *Ledger) now() time.Time {
@@ -269,54 +342,127 @@ func (l *Ledger) now() time.Time {
 	return l.Now()
 }
 
-// ClearPending marks pending entries older than age as unknown, so they stop counting. It's for
-// the person (gcost spend --clear-pending), never the hook. It returns how many it marked.
-func (l *Ledger) ClearPending(age time.Duration) (int, error) {
-	n := 0
-	err := l.Update(func(entries []Entry, tx *Tx) error {
-		cut := tx.now.Add(-age)
-		for _, e := range entries {
-			if e.State == Pending && e.Time.Before(cut) {
-				tx.Set(e.ID, Unknown, nil, "pending for over "+age.String()+"; cleared by the person")
-				n++
+// Errors from Confirm and Cancel.
+var (
+	ErrUnknownHold = errors.New("no hold with that id")
+	ErrExpiredHold = errors.New("hold expired")
+	ErrConfirmed   = errors.New("already confirmed")
+)
+
+// Confirm turns hold id into ran (exit 0 or none) or failed. command, if given, is compared with
+// the held command: a mismatch is returned as a warning and still recorded. Confirming a hold a
+// second time does nothing (done is false). An expired hold is still confirmed, since the command
+// did run, and ErrExpiredHold is returned so the caller can say so.
+func (l *Ledger) Confirm(id string, exit *int, command string) (e Entry, done bool, warning string, err error) {
+	expired := false
+	err = l.Update(func(entries []Entry, tx *Tx) error {
+		var ok bool
+		for _, x := range entries {
+			if x.ID == id {
+				e, ok = x, true
 			}
+		}
+		if !ok {
+			return ErrUnknownHold
+		}
+		if e.State != Held {
+			return nil // confirmed or cancelled already: nothing to do
+		}
+		if command != "" && command != e.Command {
+			warning = fmt.Sprintf("the command differs from the held one (held: %s; given: %s); recorded anyway", e.Command, command)
+		}
+		s := Ran
+		if exit != nil {
+			s = Outcome(*exit)
+		}
+		note := warning
+		expired = !e.Live(tx.now)
+		if expired {
+			note = strings.TrimPrefix(note+"; confirmed after the hold expired", "; ")
+		}
+		tx.Set(id, s, exit, note)
+		e.State, done = s, true
+		return nil
+	})
+	if err == nil && done && expired {
+		err = ErrExpiredHold
+	}
+	return e, done, warning, err
+}
+
+// Cancel releases a hold. Cancelling a confirmed one is an error; cancelling twice does nothing.
+func (l *Ledger) Cancel(id string) (Entry, error) {
+	var e Entry
+	err := l.Update(func(entries []Entry, tx *Tx) error {
+		var ok bool
+		for _, x := range entries {
+			if x.ID == id {
+				e, ok = x, true
+			}
+		}
+		switch {
+		case !ok:
+			return ErrUnknownHold
+		case e.State == Ran || e.State == Failed:
+			return ErrConfirmed
+		case e.State == Held:
+			tx.Set(id, Cancelled, nil, "released")
+			e.State = Cancelled
 		}
 		return nil
 	})
-	return n, err
+	return e, err
 }
 
-// ApprovalTTL is how long an approval lasts: GCOST_APPROVAL_TTL (a duration such as 30m), default 1 hour.
-func ApprovalTTL() time.Duration {
-	if d, err := time.ParseDuration(os.Getenv("GCOST_APPROVAL_TTL")); err == nil && d > 0 {
-		return d
+// PlaceHold checks the budget and places a hold for e in one locked step, so two processes can
+// never both take the last cent. Over the budget, and without overOK (the person approved going
+// over), it places nothing and returns what's over. e.ID may be preset (an id the person was shown
+// when asked); it's replaced if it's taken by then.
+func (l *Ledger) PlaceHold(e Entry, limits []Limit, overOK bool) (Entry, []Over, error) {
+	var out Entry
+	var over []Over
+	err := l.Update(func(entries []Entry, tx *Tx) error {
+		over = Check(entries, limits, tx.now, e.Session, e.Expected)
+		if len(over) > 0 && !overOK {
+			return nil
+		}
+		e.State, e.OverOK = Held, overOK && len(over) > 0 || e.OverOK
+		out = tx.Add(e)
+		return nil
+	})
+	if out.ID == "" {
+		return out, over, err
 	}
-	return time.Hour
+	return out, nil, err
 }
 
-// FindApproval returns an approval the person gave (through the MCP server) that covers command
-// at this cost: not used, not expired, for this command (or for any one command, when it was given
-// for a planned amount), and at least this cost. Each approval covers one command, once.
-func FindApproval(entries []Entry, command string, cost float64, now time.Time) (Entry, bool) {
-	var best Entry
-	found := false
+// UnconfirmedCount counts holds that expired unconfirmed in the last 24 hours, in this Claude Code
+// session (when there is one) or else from this source. Several mean commands are being denied,
+// or run without being confirmed, and gcost can't tell what they cost.
+func UnconfirmedCount(entries []Entry, now time.Time, session, source string) int {
+	n := 0
 	for _, e := range entries {
-		if e.State != Approved || e.Expires == nil || !now.Before(*e.Expires) {
+		if !e.Unconfirmed(now) || e.Time.Before(now.Add(-24*time.Hour)) {
 			continue
 		}
-		if e.Command != "" && e.Command != command {
-			continue
-		}
-		limit := e.Worst
-		if limit < e.Expected {
-			limit = e.Expected
-		}
-		if cost > limit+1e-9 {
-			continue
-		}
-		if !found || e.Expires.Before(*best.Expires) {
-			best, found = e, true
+		if session != "" && e.Session == session || session == "" && e.Source == source {
+			n++
 		}
 	}
-	return best, found
+	return n
+}
+
+// UnconfirmedLimit is how many expired, unconfirmed holds make the hook and the MCP server ask
+// the person before placing more.
+const UnconfirmedLimit = 3
+
+// FindAdoptable returns a live hold the MCP server placed for this command that no tool call has
+// adopted yet (the oldest), so the hook or wrapper uses it instead of placing a second hold.
+func FindAdoptable(entries []Entry, command string, now time.Time) (Entry, bool) {
+	for _, e := range entries {
+		if e.Source == MCP && e.Live(now) && e.ToolUse == "" && e.Call == "" && e.Command == command {
+			return e, true
+		}
+	}
+	return Entry{}, false
 }

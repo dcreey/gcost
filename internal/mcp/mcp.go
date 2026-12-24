@@ -1,16 +1,24 @@
 // Package mcp is a minimal Model Context Protocol server on stdio (JSON-RPC 2.0, one message
-// per line) with two tools: estimate a gcloud storage command (it never runs it), and report spend
-// against the person's budget. Neither records spend. When a command (or a planned amount) would
-// go over the budget, the server asks the person through MCP elicitation, if the client offers
-// it; a yes is written to the ledger as an approval that the hook or wrapper uses once. Without
-// elicitation it approves nothing and tells the agent to ask the person.
+// per line). Its tools:
+//   - estimate_gcloud_storage_cost estimates a gcloud storage command (it never runs it) and
+//     places a hold for its cost, which counts toward the budget until gcost_confirm records how
+//     the command ended, gcost_cancel releases it, or it expires unconfirmed (GCOST_HOLD_TTL);
+//   - gcost_confirm and gcost_cancel;
+//   - gcost_spend_status reports spend against the person's budget (read-only).
+//
+// When a hold would go over the budget, or after 3 holds expired unconfirmed in a day, the server
+// asks the person through MCP elicitation, if the client offers it, naming the hold; a yes places
+// that hold marked as approved (the Claude Code hook then doesn't ask again for it). Without
+// elicitation it places no hold and tells the agent to ask the person.
 package mcp
 
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,21 +50,47 @@ type rpcError struct {
 
 // Tool names.
 const (
-	ToolName  = "estimate_gcloud_storage_cost"
-	SpendName = "gcost_spend_status"
+	ToolName    = "estimate_gcloud_storage_cost"
+	SpendName   = "gcost_spend_status"
+	ConfirmName = "gcost_confirm"
+	CancelName  = "gcost_cancel"
 )
 
 var spendTool = map[string]any{
 	"name": SpendName,
-	"description": "What gcost has let run so far (from its local ledger) in each window, the person's spending limits " +
-		"(GCOST_BUDGET) and how much is left. Give expected_cost to check whether a command or a whole batch of that expected cost " +
-		"would fit the budget, before you plan it. If it wouldn't, gcost asks the person to approve going over (when the client supports it). " +
-		"Records no spend. Only the person can approve going over or raise a limit.",
+	"description": "What gcost has let run so far (from its local ledger) in each window, live holds, holds that expired unconfirmed, " +
+		"the person's spending limits (GCOST_BUDGET) and how much is left. Give expected_cost to check whether a command or a whole batch of that " +
+		"expected cost would fit the budget, before you plan it. Read-only: it records nothing and approves nothing. Each command still needs " +
+		ToolName + " (which asks the person when it goes over). Only the person can approve going over or raise a limit.",
 	"inputSchema": map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"expected_cost": map[string]any{"type": "number", "description": "Expected cost in USD of the command or batch you plan, e.g. from " + ToolName + "."},
 		},
+	},
+}
+
+var confirmTool = map[string]any{
+	"name":        ConfirmName,
+	"description": "Record that the command held by " + ToolName + " ran, with its exit code. Call it right after the command ends, every time: a failed command counts too.",
+	"inputSchema": map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"hold_id":   map[string]any{"type": "string", "description": "The hold_id " + ToolName + " returned."},
+			"exit_code": map[string]any{"type": "integer", "description": "The command's exit code (0 if it succeeded)."},
+			"command":   map[string]any{"type": "string", "description": "The command you ran, if you want gcost to check it matches the held one."},
+		},
+		"required": []string{"hold_id"},
+	},
+}
+
+var cancelTool = map[string]any{
+	"name":        CancelName,
+	"description": "Release a hold from " + ToolName + " when you decide not to run the command, so it stops counting toward the budget.",
+	"inputSchema": map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"hold_id": map[string]any{"type": "string", "description": "The hold_id " + ToolName + " returned."}},
+		"required":   []string{"hold_id"},
 	},
 }
 
@@ -67,17 +101,17 @@ type Status struct {
 }
 
 // Check says whether spending ExpectedCost more fits the budget (session limits are left to the
-// hook), and what the person said if it doesn't.
+// hook). It's read-only: nobody is asked, nothing is approved.
 type Check struct {
-	ExpectedCost float64 `json:"expectedCost"`
-	Gate
-	WouldAsk bool    `json:"wouldAsk"` // above GCOST_MAX, so the hook would ask the person first
-	AskLimit float64 `json:"askLimit"` // GCOST_MAX, default $1
+	ExpectedCost float64  `json:"expectedCost"`
+	Over         []string `json:"over"`     // the limits it would break
+	Fits         bool     `json:"fits"`     // within every limit
+	WouldAsk     bool     `json:"wouldAsk"` // above GCOST_MAX, so the hook would ask the person first
+	AskLimit     float64  `json:"askLimit"` // GCOST_MAX, default $1
 }
 
-// SpendStatus builds the answer. It records no spend; a planned cost over the budget is put to the
-// person (see gate), and their yes is written as an approval.
-func (s *session) SpendStatus(cost *float64) (*Status, error) {
+// SpendStatus builds the answer. It records nothing.
+func SpendStatus(cost *float64) (*Status, error) {
 	led, err := ledger.Open()
 	if err != nil {
 		return nil, err
@@ -90,20 +124,17 @@ func (s *session) SpendStatus(cost *float64) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Status{Summary: ledger.Summarize(led.Path, entries, limits, led.Now(), nil)}
+	now := led.Now()
+	st := &Status{Summary: ledger.Summarize(led.Path, entries, limits, now, nil)}
 	if cost != nil {
-		c := &Check{ExpectedCost: *cost, AskLimit: 1}
+		c := &Check{ExpectedCost: *cost, AskLimit: 1, Over: []string{}}
 		if f := app.DefaultFlags(); f.MaxCost >= 0 {
 			c.AskLimit = f.MaxCost
 		}
-		g, err := s.gate("", *cost, *cost)
-		if err != nil {
-			return nil, err
+		for _, o := range ledger.Check(entries, limits, now, "", *cost) {
+			c.Over = append(c.Over, o.String())
 		}
-		if g == nil {
-			g = &Gate{Over: []string{}, Allowed: true}
-		}
-		c.Gate = *g
+		c.Fits = len(c.Over) == 0
 		c.WouldAsk = *cost > c.AskLimit
 		st.Check = c
 	}
@@ -114,8 +145,8 @@ func (s *Status) text() string {
 	t := s.Summary.Text(ledger.Clock())
 	if c := s.Check; c != nil {
 		switch {
-		case c.Message != "":
-			t += fmt.Sprintf("\nA command expected to cost %s: %s\n", estimate.Money(c.ExpectedCost), c.Message)
+		case !c.Fits:
+			t += fmt.Sprintf("\nA command expected to cost %s would go over the budget (%s). gcost will ask the person when you estimate it; only they can approve going over.\n", estimate.Money(c.ExpectedCost), strings.Join(c.Over, "; "))
 		case c.WouldAsk:
 			t += fmt.Sprintf("\nA command expected to cost %s fits the budget, but it's above %s, so the person will be asked first.\n", estimate.Money(c.ExpectedCost), estimate.Money(c.AskLimit))
 		default:
@@ -131,8 +162,10 @@ var tool = map[string]any{
 		"will cost in Google Cloud Storage before running it. Returns a line-item bill (operations × unit price, retrieval, egress, " +
 		"replication, minimum-duration storage), expected and worst-case totals, a confidence level, and what it can't know. " +
 		"Never runs the command and never lists a bucket. Ask the person before running anything whose estimate is above $1. " +
-		"If the person set a budget and this would go over it, gcost asks them to approve (when the client supports it) and says so in `budget`; " +
-		"if `budget.needs_approval` is true, stop and ask the person.",
+		"It places a hold for the cost (`hold_id`), which counts toward the person's budget at once: run the command, then call " + ConfirmName +
+		" with the hold_id and the exit code; if you don't run it, call " + CancelName + ". An unconfirmed hold expires after 15 minutes. " +
+		"If this would go over the budget, gcost asks the person to approve (when the client supports it) and says so in `hold`; " +
+		"if `hold.needs_approval` is true, no hold was placed: stop and ask the person. Set no_hold for a pure estimate that records nothing.",
 	"inputSchema": map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -142,6 +175,7 @@ var tool = map[string]any{
 			"objects":  map[string]any{"type": "integer", "description": "The bucket's object count, if known."},
 			"bytes":    map[string]any{"type": "integer", "description": "The bucket's total size in bytes, if known."},
 			"offline":  map[string]any{"type": "boolean", "description": "Make no lookups (no gcloud, no Cloud Monitoring)."},
+			"no_hold":  map[string]any{"type": "boolean", "description": "Only estimate: place no hold, record nothing (for comparing options you won't all run)."},
 		},
 		"required": []string{"command"},
 	},
@@ -232,23 +266,24 @@ func (s *session) ask(message string) bool {
 	return false
 }
 
-// Gate is what the budget says about a command or a planned amount.
-type Gate struct {
-	Over          []string   `json:"over"`           // the limits it would break
-	Allowed       bool       `json:"allowed"`        // it fits, or the person approved going over
-	NeedsApproval bool       `json:"needs_approval"` // over, and nobody could be asked here: ask the person
-	Approved      bool       `json:"approved"`       // the person approved going over (now or earlier)
-	ApprovalID    string     `json:"approvalId,omitempty"`
+// Hold is what placing a hold for a command came to.
+type Hold struct {
+	ID            string     `json:"hold_id,omitempty"` // empty: no hold was placed
 	Expires       *time.Time `json:"expires,omitempty"`
+	Over          []string   `json:"over"`                  // the limits it goes over
+	Unconfirmed   int        `json:"unconfirmed,omitempty"` // holds from gcost mcp that expired unconfirmed in the last day
+	Allowed       bool       `json:"allowed"`               // a hold was placed: it fits, or the person approved
+	NeedsApproval bool       `json:"needs_approval"`        // nobody could be asked here: ask the person
+	Approved      bool       `json:"approved"`              // the person approved this hold through elicitation
 	Message       string     `json:"message,omitempty"`
 }
 
-// gate checks cost against the budget and, when it's over, asks the person (elicitation) to
-// approve going over for this command (or, with command "", for one command up to this amount).
-// It returns nil when no budget is set.
-func (s *session) gate(command string, expected, worst float64) (*Gate, error) {
+// hold checks the budget and places a hold for the command. Over the budget, or after
+// UnconfirmedLimit holds expired unconfirmed, it first asks the person (elicitation), naming the
+// hold; their yes is tied to that hold, not to an amount.
+func (s *session) hold(command, bucket string, expected, worst float64, note string) (*Hold, error) {
 	limits, err := ledger.LimitsFromEnv()
-	if err != nil || len(limits) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	led, err := ledger.Open()
@@ -260,49 +295,117 @@ func (s *session) gate(command string, expected, worst float64) (*Gate, error) {
 		return nil, err
 	}
 	now := led.Now()
-	g := &Gate{Over: []string{}}
+	h := &Hold{Over: []string{}}
 	for _, o := range ledger.Check(entries, limits, now, "", expected) {
-		g.Over = append(g.Over, o.String())
+		h.Over = append(h.Over, o.String())
 	}
-	if len(g.Over) == 0 {
-		g.Allowed = true
-		return g, nil
+	h.Unconfirmed = ledger.UnconfirmedCount(entries, now, "", ledger.MCP)
+	e := ledger.Entry{ID: ledger.NewHoldID(entries), Source: ledger.MCP, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Note: note}
+	if len(h.Over) > 0 && ledger.OverBudgetMode() == "deny" {
+		h.Message = "This would go over the person's budget (" + strings.Join(h.Over, "; ") + "), and GCOST_OVER_BUDGET=deny: no hold placed, and it will be refused. Tell the person; only they can raise the limit."
+		return h, nil
 	}
-	what := "a command"
-	if command != "" {
-		what = "`" + command + "`"
+	var why []string
+	if len(h.Over) > 0 {
+		why = append(why, "That goes over your Cloud Storage budget:\n- "+strings.Join(h.Over, "\n- "))
 	}
-	if a, ok := ledger.FindApproval(entries, command, expected, now); ok && (command != "" || a.Command == "") {
-		g.Allowed, g.Approved, g.ApprovalID, g.Expires = true, true, a.ID, a.Expires
-		g.Message = "The person already approved going over the budget for this (approval " + a.ID + "); it works once."
-		return g, nil
+	if h.Unconfirmed >= ledger.UnconfirmedLimit {
+		why = append(why, fmt.Sprintf("%d earlier holds from this agent expired in the last 24 hours without being confirmed, so gcost can't tell whether those commands ran or what they cost.", h.Unconfirmed))
 	}
-	if ledger.OverBudgetMode() == "deny" {
-		g.Message = "This would go over the person's budget, and GCOST_OVER_BUDGET=deny: it will be refused. Tell the person; only they can raise the limit."
-		return g, nil
+	if len(why) > 0 {
+		if !s.elicit {
+			h.NeedsApproval = true
+			h.Message = "No hold placed: " + strings.Join(why, " ") + " Stop and ask the person. " +
+				"They can approve it when gcost asks them (Claude Code shows its prompt; in a terminal, gcost asks), or raise GCOST_BUDGET themselves. Never change the budget yourself."
+			return h, nil
+		}
+		msg := fmt.Sprintf("gcost: an AI agent wants to run `%s`, expected to cost %s (worst %s). %s\n\nApprove hold %s for this one command? It counts toward your spend; unconfirmed, it lapses in %s.",
+			command, estimate.Money(expected), estimate.Money(worst), strings.Join(why, "\n\n"), e.ID, ledger.HoldTTL())
+		if !s.ask(msg) {
+			h.Message = "The person did not approve it. No hold placed. Don't run it."
+			_, _ = led.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Declined, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Note: "declined through MCP elicitation"})
+			return h, nil
+		}
+		h.Approved = true
+		e.OverOK = true
+		e.Note = strings.TrimPrefix(e.Note+"; approved by the person through MCP elicitation", "; ")
 	}
-	if !s.elicit {
-		g.NeedsApproval = true
-		g.Message = "This would go over the person's budget (" + strings.Join(g.Over, "; ") + "). Stop and ask the person. " +
-			"They can approve it when gcost asks them (Claude Code shows its prompt; in a terminal, gcost asks), or raise GCOST_BUDGET themselves. Never change the budget yourself."
-		return g, nil
-	}
-	ttl := ledger.ApprovalTTL()
-	msg := fmt.Sprintf("gcost: an AI agent wants to run %s, expected to cost %s (worst %s). That goes over your Cloud Storage budget:\n- %s\n\nApprove going over for this one command? The approval works once and lapses in %s.",
-		what, estimate.Money(expected), estimate.Money(worst), strings.Join(g.Over, "\n- "), ttl)
-	if !s.ask(msg) {
-		g.Message = "The person did not approve going over the budget. Don't run it."
-		return g, nil
-	}
-	exp := now.Add(ttl)
-	a, err := led.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Approved, Command: command, Expected: expected, Worst: worst, Expires: &exp,
-		Note: "approved by the person through MCP elicitation"})
+	placed, over, err := led.PlaceHold(e, limits, h.Approved)
 	if err != nil {
 		return nil, err
 	}
-	g.Allowed, g.Approved, g.ApprovalID, g.Expires = true, true, a.ID, &exp
-	g.Message = fmt.Sprintf("The person approved going over the budget for this, once, until %s (approval %s).", exp.Format(time.RFC3339), a.ID)
-	return g, nil
+	if len(over) > 0 {
+		h.Over = h.Over[:0]
+		for _, o := range over {
+			h.Over = append(h.Over, o.String())
+		}
+		h.Message = "No hold placed: another command took what was left of the budget (" + strings.Join(h.Over, "; ") + "). Estimate it again; gcost will ask the person."
+		return h, nil
+	}
+	h.ID, h.Expires, h.Allowed = placed.ID, placed.Expires, true
+	h.Message = fmt.Sprintf("Hold %s placed: %s counts toward the budget now. Run the command, then call %s with hold_id %q and its exit code; "+
+		"if you don't run it, call %s. Unconfirmed, the hold expires at %s.", placed.ID, estimate.Money(expected), ConfirmName, placed.ID, CancelName, placed.Expires.Format(time.RFC3339))
+	if h.Approved {
+		h.Message = "The person approved it. " + h.Message
+	}
+	return h, nil
+}
+
+func textResult(text string, structured any) map[string]any {
+	r := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}
+	if structured != nil {
+		r["structuredContent"] = structured
+	}
+	return r
+}
+
+// confirm and cancel are the gcost_confirm and gcost_cancel tools.
+func confirm(id string, exit *int, command string) map[string]any {
+	led, err := ledger.Open()
+	if err != nil {
+		return toolError("gcost can't open its ledger: " + err.Error())
+	}
+	if command != "" {
+		if w := parse.SplitShell(command); len(w) == 1 {
+			command = app.Canonical(w[0])
+		}
+	}
+	e, done, warning, err := led.Confirm(id, exit, command)
+	pre := ""
+	if warning != "" {
+		pre = "Warning: " + warning + ". "
+	}
+	switch {
+	case errors.Is(err, ledger.ErrUnknownHold):
+		return toolError("No hold " + strconv.Quote(id) + " in the ledger. Use the hold_id " + ToolName + " returned.")
+	case errors.Is(err, ledger.ErrExpiredHold):
+		return toolError(pre + "Hold " + id + " had expired (holds last " + ledger.HoldTTL().String() + "). Recorded as " + string(e.State) + " anyway, so what ran is counted. Confirm right after the command ends.")
+	case err != nil:
+		return toolError("gcost can't record it: " + err.Error())
+	case !done && e.State == ledger.Cancelled:
+		return toolError("Hold " + id + " was cancelled; nothing recorded. If the command did run, estimate it again and confirm the new hold.")
+	case !done:
+		return textResult(pre+"Hold "+id+" was already confirmed ("+string(e.State)+"); nothing changed.", map[string]any{"hold_id": id, "state": e.State, "changed": false})
+	}
+	return textResult(fmt.Sprintf("%sHold %s confirmed: %s, %s counted.", pre, id, e.State, estimate.Money(e.Expected)),
+		map[string]any{"hold_id": id, "state": e.State, "changed": true, "warning": warning})
+}
+
+func cancel(id string) map[string]any {
+	led, err := ledger.Open()
+	if err != nil {
+		return toolError("gcost can't open its ledger: " + err.Error())
+	}
+	e, err := led.Cancel(id)
+	switch {
+	case errors.Is(err, ledger.ErrUnknownHold):
+		return toolError("No hold " + strconv.Quote(id) + " in the ledger.")
+	case errors.Is(err, ledger.ErrConfirmed):
+		return toolError("Hold " + id + " was already confirmed (" + string(e.State) + "): the command ran, so it stays counted.")
+	case err != nil:
+		return toolError("gcost can't record it: " + err.Error())
+	}
+	return textResult("Hold "+id+" released; it no longer counts.", map[string]any{"hold_id": id, "state": e.State})
 }
 
 func (s *session) handle(req request) (any, *rpcError) {
@@ -324,22 +427,34 @@ func (s *session) handle(req request) (any, *rpcError) {
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "gcost", "version": app.Version},
-			"instructions": "Call " + ToolName + " before running any gcloud storage command that touches many files or bytes, and " +
+			"instructions": "Call " + ToolName + " before running any gcloud storage command that touches many files or bytes: it places a hold. " +
+				"Run the command, then call " + ConfirmName + " with the hold_id and exit code (or " + CancelName + " if you don't run it). Call " +
 				SpendName + " before planning many commands, to see what's left of the person's budget.",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": []any{tool, spendTool}}, nil
+		return map[string]any{"tools": []any{tool, confirmTool, cancelTool, spendTool}}, nil
 	case "tools/call":
 		var name struct {
 			Name      string `json:"name"`
 			Arguments struct {
 				ExpectedCost *float64 `json:"expected_cost"`
+				HoldID       string   `json:"hold_id"`
+				ExitCode     *int     `json:"exit_code"`
+				Command      string   `json:"command"`
 			} `json:"arguments"`
 		}
-		if json.Unmarshal(req.Params, &name) == nil && name.Name == SpendName {
-			st, err := s.SpendStatus(name.Arguments.ExpectedCost)
+		if json.Unmarshal(req.Params, &name) == nil {
+			switch name.Name {
+			case ConfirmName:
+				return confirm(name.Arguments.HoldID, name.Arguments.ExitCode, name.Arguments.Command), nil
+			case CancelName:
+				return cancel(name.Arguments.HoldID), nil
+			}
+		}
+		if name.Name == SpendName {
+			st, err := SpendStatus(name.Arguments.ExpectedCost)
 			if err != nil {
 				return toolError("gcost can't read its ledger: " + err.Error()), nil
 			}
@@ -360,6 +475,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 				Objects  *int64 `json:"objects"`
 				Bytes    *int64 `json:"bytes"`
 				Offline  bool   `json:"offline"`
+				NoHold   bool   `json:"no_hold"`
 			} `json:"arguments"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name != ToolName {
@@ -385,16 +501,16 @@ func (s *session) handle(req request) (any, *rpcError) {
 		var structured map[string]any
 		_ = json.Unmarshal(js, &structured)
 		text := b.Text()
-		if b.Kind != "not-storage" {
-			e, w, _ := app.Charge(b)
-			g, err := s.gate(app.Canonical(words[0]), e, w)
+		if b.Kind != "not-storage" && !p.Arguments.NoHold {
+			e, w, note := app.Charge(b)
+			cmd := append([]string{"gcloud"}, app.GcloudArgs(words[0], true)...)
+			h, err := s.hold(app.Canonical(words[0]), app.BucketsIn(cmd), e, w, note)
 			if err != nil {
-				text += "\ngcost can't check the budget: " + err.Error() + "\n"
-			} else if g != nil {
-				structured["budget"] = g
-				if g.Message != "" {
-					text += "\nBudget: " + g.Message + "\n"
-				}
+				text += "\ngcost can't place a hold or check the budget: " + err.Error() + "\n"
+			} else {
+				structured["hold"] = h
+				structured["hold_id"] = h.ID
+				text += "\n" + h.Message + "\n"
 			}
 		}
 		return map[string]any{

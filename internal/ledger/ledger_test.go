@@ -36,7 +36,7 @@ func newLedger(t *testing.T) (*Ledger, *clock) {
 
 func TestAppendAndStateUpdates(t *testing.T) {
 	l, c := newLedger(t)
-	e, err := l.Add(Entry{Command: "gcloud storage cp a gs://b", Bucket: "b", Expected: 0.1, Worst: 0.2, State: Pending})
+	e, err := l.Add(Entry{Command: "gcloud storage cp a gs://b", Bucket: "b", Expected: 0.1, Worst: 0.2, State: Held})
 	if err != nil || e.ID == "" || !e.Time.Equal(t0) || e.Source != Wrapper {
 		t.Fatalf("%+v %v", e, err)
 	}
@@ -44,7 +44,7 @@ func TestAppendAndStateUpdates(t *testing.T) {
 	if err := l.Finish(e.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-	e2, _ := l.Add(Entry{Command: "x", Source: Hook, State: Pending})
+	e2, _ := l.Add(Entry{Command: "x", Source: Hook, State: Held})
 	_ = l.Finish(e2.ID, 3)
 	got, err := l.Read()
 	if err != nil || len(got) != 2 {
@@ -53,13 +53,13 @@ func TestAppendAndStateUpdates(t *testing.T) {
 	if got[0].State != Ran || *got[0].Exit != 0 || got[0].Command != "gcloud storage cp a gs://b" || !got[0].Updated.Equal(t0.Add(time.Minute)) {
 		t.Errorf("first: %+v", got[0])
 	}
-	if got[1].State != Failed || *got[1].Exit != 3 || !got[1].Counts() {
+	if got[1].State != Failed || *got[1].Exit != 3 || !got[1].Counts(c.t) {
 		t.Errorf("second: %+v", got[1])
 	}
 	// Append-only: four lines, the first never rewritten.
 	data, _ := os.ReadFile(l.Path)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 4 || !strings.Contains(lines[0], `"state":"pending"`) {
+	if len(lines) != 4 || !strings.Contains(lines[0], `"state":"held"`) {
 		t.Errorf("lines: %q", lines)
 	}
 	if st, _ := os.Stat(l.Path); st.Mode().Perm() != 0o600 {
@@ -93,7 +93,7 @@ func TestParallelWritersDontCorrupt(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			mine := &Ledger{Path: l.Path, Now: l.Now} // its own handle, like another process
-			e, err := mine.Add(Entry{Command: strings.Repeat("x", 3000), State: Pending, Expected: 0.1})
+			e, err := mine.Add(Entry{Command: strings.Repeat("x", 3000), State: Held, Expected: 0.1})
 			if err != nil {
 				t.Error(err)
 				return
@@ -134,40 +134,185 @@ func TestStaleLockIsBroken(t *testing.T) {
 	os.WriteFile(lp, []byte("1"), 0o600)
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(lp, old, old)
-	if _, err := l.Add(Entry{State: Pending}); err != nil {
+	if _, err := l.Add(Entry{State: Held}); err != nil {
 		t.Fatalf("stale lock not broken: %v", err)
 	}
 	// A fresh lock held by someone else makes us wait, then give up with a clear error.
 	os.WriteFile(lp, []byte("1"), 0o600)
 	defer func(w time.Duration) { lockWait = w }(lockWait)
 	lockWait = 50 * time.Millisecond
-	if _, err := l.Add(Entry{State: Pending}); err == nil || !strings.Contains(err.Error(), "locked") {
+	if _, err := l.Add(Entry{State: Held}); err == nil || !strings.Contains(err.Error(), "locked") {
 		t.Fatalf("want a lock error, got %v", err)
 	}
 }
 
-func TestClearPending(t *testing.T) {
+func TestHolds(t *testing.T) {
+	t.Setenv("GCOST_HOLD_TTL", "")
+	if HoldTTL() != 15*time.Minute {
+		t.Fatal("default TTL")
+	}
 	l, c := newLedger(t)
-	old, _ := l.Add(Entry{State: Pending, Expected: 1})
-	c.t = t0.Add(20 * time.Hour)
-	fresh, _ := l.Add(Entry{State: Pending, Expected: 1})
-	c.t = t0.Add(25 * time.Hour)
-	n, err := l.ClearPending(24 * time.Hour)
-	if err != nil || n != 1 {
-		t.Fatal(n, err)
+	lim, _ := ParseBudget("1/day")
+	cmd := "gcloud storage cp a gs://b"
+	spent := func() float64 {
+		es, _ := l.Read()
+		return Spend(es, lim[0], c.t, "").Expected
+	}
+	h, over, err := l.PlaceHold(Entry{Command: cmd, Expected: 0.25, Worst: 0.5, Source: CLI}, lim, false)
+	if err != nil || len(over) != 0 || len(h.ID) != 6 || h.State != Held || !h.Expires.Equal(t0.Add(15*time.Minute)) {
+		t.Fatalf("%+v %v %v", h, over, err)
+	}
+	if spent() != 0.25 {
+		t.Fatal("a hold counts at once")
+	}
+	// Confirmed with a different command: warns, still records.
+	c.t = t0.Add(time.Minute)
+	e, done, warning, err := l.Confirm(h.ID, nil, "gcloud storage cp z gs://b")
+	if err != nil || !done || e.State != Ran || !strings.Contains(warning, "differs") {
+		t.Fatalf("%+v %v %q %v", e, done, warning, err)
+	}
+	// Confirming twice does nothing.
+	exit := 1
+	if e, done, _, err := l.Confirm(h.ID, &exit, cmd); err != nil || done || e.State != Ran {
+		t.Errorf("twice: %+v %v %v", e, done, err)
+	}
+	if _, _, _, err := l.Confirm("nope", nil, ""); err != ErrUnknownHold {
+		t.Errorf("unknown: %v", err)
+	}
+	// Failed counts too.
+	f, _, _ := l.PlaceHold(Entry{Command: cmd, Expected: 0.25}, lim, false)
+	if e, _, _, err := l.Confirm(f.ID, &exit, ""); err != nil || e.State != Failed {
+		t.Errorf("failed: %+v %v", e, err)
+	}
+	// Cancel releases.
+	x, _, _ := l.PlaceHold(Entry{Command: cmd, Expected: 0.25}, lim, false)
+	if spent() != 0.75 {
+		t.Fatalf("three holds: %v", spent())
+	}
+	if e, err := l.Cancel(x.ID); err != nil || e.State != Cancelled || spent() != 0.5 {
+		t.Errorf("cancel: %+v %v %v", e, err, spent())
+	}
+	if _, err := l.Cancel(h.ID); err != ErrConfirmed {
+		t.Errorf("cancel a confirmed one: %v", err)
+	}
+	if e, _, _, _ := l.Confirm(x.ID, nil, ""); e.State != Cancelled {
+		t.Error("confirming a cancelled hold changes nothing")
+	}
+	// Over the budget: no hold, unless the person approved it.
+	if h, over, _ := l.PlaceHold(Entry{Command: cmd, Expected: 0.75}, lim, false); h.ID != "" || len(over) != 1 {
+		t.Errorf("over: %+v %v", h, over)
+	}
+	a, over, _ := l.PlaceHold(Entry{Command: cmd, Expected: 0.75, Source: MCP}, lim, true)
+	if a.ID == "" || len(over) != 0 || !a.OverOK {
+		t.Errorf("approved: %+v %v", a, over)
+	}
+	// Expiry: an unconfirmed hold stops counting after 15 minutes, and is counted as unconfirmed.
+	c.t = t0.Add(time.Minute + 15*time.Minute - time.Second)
+	if spent() != 1.25 {
+		t.Errorf("before expiry %v", spent())
+	}
+	c.t = t0.Add(16 * time.Minute)
+	if spent() != 0.5 {
+		t.Errorf("after expiry %v", spent())
+	}
+	es, _ := l.Read()
+	if n := UnconfirmedCount(es, c.t, "", MCP); n != 1 {
+		t.Errorf("unconfirmed %d", n)
+	}
+	if n := UnconfirmedCount(es, c.t.Add(25*time.Hour), "", MCP); n != 0 {
+		t.Error("only the last 24 hours")
+	}
+	// Confirming an expired hold records it (the command ran) and says it had expired.
+	if e, done, _, err := l.Confirm(a.ID, nil, ""); err != ErrExpiredHold || !done || e.State != Ran || spent() != 1.25 {
+		t.Errorf("expired: %+v %v %v %v", e, done, err, spent())
+	}
+}
+
+func TestAdoptableAndUniqueIDs(t *testing.T) {
+	exp, gone := t0.Add(time.Minute), t0.Add(-time.Minute)
+	es := []Entry{
+		{ID: "a", Source: MCP, State: Held, Command: "c", Expires: &exp},
+		{ID: "b", Source: MCP, State: Held, Command: "c", Expires: &exp, ToolUse: "tu1"}, // taken
+		{ID: "d", Source: MCP, State: Held, Command: "c", Expires: &gone},                // expired
+		{ID: "e", Source: Hook, State: Held, Command: "c", Expires: &exp},                // not MCP
+	}
+	if h, ok := FindAdoptable(es, "c", t0); !ok || h.ID != "a" {
+		t.Errorf("%v %v", h.ID, ok)
+	}
+	if _, ok := FindAdoptable(es[1:], "c", t0); ok {
+		t.Error("only live, untaken MCP holds")
+	}
+	// Adopt ties the hold to a tool call.
+	l, _ := newLedger(t)
+	h, _ := l.Add(Entry{Source: MCP, State: Held, Command: "c"})
+	_ = l.Update(func(_ []Entry, tx *Tx) error { tx.Adopt(h.ID, "tu", "s", "k"); return nil })
+	got, _ := l.Read()
+	if len(got) != 1 || got[0].ToolUse != "tu" || got[0].Session != "s" || got[0].Source != MCP || got[0].State != Held {
+		t.Errorf("adopted %+v", got)
+	}
+	// Ids are unique: a preset id that's taken is replaced.
+	seen := map[string]bool{h.ID: true}
+	for i := 0; i < 300; i++ {
+		e, _ := l.Add(Entry{ID: h.ID, State: Held})
+		if seen[e.ID] || len(e.ID) < 6 || len(e.ID) > 8 {
+			t.Fatalf("id %q", e.ID)
+		}
+		seen[e.ID] = true
+	}
+}
+
+// An older ledger's pending records read as holds placed at their time.
+func TestPendingMigratesToHolds(t *testing.T) {
+	l, c := newLedger(t)
+	old := `{"id":"0123456789abcdef","time":"2026-12-24T12:00:00Z","state":"pending","source":"hook","command":"x","expected":0.5,"toolUse":"tu"}` + "\n"
+	if err := os.WriteFile(l.Path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	got, _ := l.Read()
-	for _, e := range got {
-		switch e.ID {
-		case old.ID:
-			if e.State != Unknown || e.Counts() {
-				t.Errorf("old: %+v", e)
+	if len(got) != 1 || got[0].State != Held || !got[0].Expires.Equal(t0.Add(15*time.Minute)) || !got[0].Counts(t0) {
+		t.Fatalf("%+v", got)
+	}
+	if got[0].Counts(t0.Add(15 * time.Minute)) {
+		t.Error("it expires like any hold")
+	}
+	if _, _, _, err := l.Confirm(got[0].ID, nil, ""); err != nil {
+		t.Error(err)
+	}
+	c.t = t0.Add(time.Hour)
+	got, _ = l.Read()
+	if got[0].State != Ran || !got[0].Counts(c.t) {
+		t.Errorf("confirmed %+v", got[0])
+	}
+}
+
+// Parallel holds near the limit: the check and the hold are one locked step, so two processes
+// never both take the last cent.
+func TestParallelHoldsNeverOverspend(t *testing.T) {
+	l, _ := newLedger(t)
+	lim, _ := ParseBudget("0.10/day")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	placed := 0
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mine := &Ledger{Path: l.Path, Now: l.Now}
+			h, _, err := mine.PlaceHold(Entry{Command: "c", Expected: 0.01}, lim, false)
+			if err != nil {
+				t.Error(err)
 			}
-		case fresh.ID:
-			if e.State != Pending {
-				t.Errorf("fresh: %+v", e)
+			if h.ID != "" {
+				mu.Lock()
+				placed++
+				mu.Unlock()
 			}
-		}
+		}()
+	}
+	wg.Wait()
+	es, _ := l.Read()
+	if s := Spend(es, lim[0], t0, ""); placed != 10 || s.Commands != 10 {
+		t.Fatalf("placed %d, spend %+v", placed, s)
 	}
 }
 
@@ -194,14 +339,16 @@ func TestParseBudget(t *testing.T) {
 	}
 }
 
-func TestBudgetWindowsAndPendingCount(t *testing.T) {
+func TestBudgetWindowsAndHoldsCount(t *testing.T) {
+	live, gone := t0.Add(time.Minute), t0.Add(-45*time.Minute)
 	es := []Entry{
-		{ID: "1", Time: t0.Add(-48 * time.Hour), State: Ran, Expected: 3, Worst: 4},      // outside the day, inside the week
-		{ID: "2", Time: t0.Add(-2 * time.Hour), State: Ran, Expected: 2, Worst: 2.5},     // inside the day
-		{ID: "3", Time: t0.Add(-1 * time.Hour), State: Pending, Expected: 1, Worst: 1.5}, // pending counts
-		{ID: "4", Time: t0.Add(-1 * time.Hour), State: Failed, Expected: 0.25},           // failed counts (partial writes)
-		{ID: "5", Time: t0.Add(-1 * time.Hour), State: Declined, Expected: 9},            // declined never does
-		{ID: "6", Time: t0.Add(-1 * time.Hour), State: Unknown, Expected: 9},             // cleared
+		{ID: "1", Time: t0.Add(-48 * time.Hour), State: Ran, Expected: 3, Worst: 4},                   // outside the day, inside the week
+		{ID: "2", Time: t0.Add(-2 * time.Hour), State: Ran, Expected: 2, Worst: 2.5},                  // inside the day
+		{ID: "3", Time: t0.Add(-1 * time.Hour), State: Held, Expected: 1, Worst: 1.5, Expires: &live}, // a live hold counts
+		{ID: "4", Time: t0.Add(-1 * time.Hour), State: Failed, Expected: 0.25},                        // failed counts (partial writes)
+		{ID: "5", Time: t0.Add(-1 * time.Hour), State: Declined, Expected: 9},                         // declined never does
+		{ID: "6", Time: t0.Add(-1 * time.Hour), State: Held, Expected: 9, Expires: &gone},             // expired unconfirmed
+		{ID: "8", Time: t0.Add(-1 * time.Hour), State: Cancelled, Expected: 9},                        // released
 		{ID: "7", Time: t0.Add(-1 * time.Hour), State: Ran, Expected: 0.5, Session: "s1"},
 	}
 	day, _ := ParseBudget("4/day")
@@ -234,6 +381,7 @@ func TestBudgetWindowsAndPendingCount(t *testing.T) {
 }
 
 func TestBurst(t *testing.T) {
+	live := t0.Add(time.Minute)
 	t.Setenv("GCOST_BURST", "")
 	if b := BurstFromEnv(); b.N != 20 || b.Window != 10*time.Minute || b.String() != "20/10m" {
 		t.Errorf("default %+v %s", b, b)
@@ -250,7 +398,8 @@ func TestBurst(t *testing.T) {
 		{Time: t0.Add(-20 * time.Minute), State: Ran, Expected: 5},
 		{Time: t0.Add(-5 * time.Minute), State: Ran, Expected: 0.1},
 		{Time: t0.Add(-4 * time.Minute), State: Declined, Expected: 7},
-		{Time: t0.Add(-3 * time.Minute), State: Pending, Expected: 0.1, Runs: 3},
+		{Time: t0.Add(-3 * time.Minute), State: Held, Expected: 0.1, Runs: 3, Expires: &live},
+		{Time: t0.Add(-3 * time.Minute), State: Cancelled, Expected: 0.1},
 	}
 	n, tot := BurstCount(es, Burst{N: 3, Window: 10 * time.Minute}, t0)
 	if n != 5 || tot.Expected != 0.2 {
@@ -294,11 +443,13 @@ func TestRedact(t *testing.T) {
 }
 
 func TestSummary(t *testing.T) {
+	live, gone := t0.Add(5*time.Minute), t0.Add(-5*time.Minute)
 	es := []Entry{
 		{ID: "1", Time: t0.Add(-40 * 24 * time.Hour), State: Ran, Expected: 100, Command: "old", Bucket: "a"},
 		{ID: "2", Time: t0.Add(-2 * time.Hour), State: Ran, Expected: 2, Worst: 3, Command: "cp x gs://a", Bucket: "a"},
 		{ID: "3", Time: t0.Add(-30 * time.Hour), State: Ran, Expected: 1, Command: "cp x gs://a", Bucket: "a"},
-		{ID: "4", Time: t0.Add(-10 * time.Minute), State: Pending, Expected: 0.5, Command: "ls gs://b", Bucket: "b", Source: Hook},
+		{ID: "4", Time: t0.Add(-10 * time.Minute), State: Held, Expected: 0.5, Command: "ls gs://b", Bucket: "b", Source: Hook, Expires: &live},
+		{ID: "6", Time: t0.Add(-20 * time.Minute), State: Held, Expected: 7, Command: "rm gs://c/x", Source: Hook, Expires: &gone},
 		{ID: "5", Time: t0, State: Declined, Expected: 9},
 	}
 	lim, _ := ParseBudget("5/day,10/session")
@@ -312,11 +463,11 @@ func TestSummary(t *testing.T) {
 	if s.Top[0].Name != "old" || s.Top[1].Name != "cp x gs://a" || s.Top[1].Commands != 2 || s.Buckets[0].Name != "a" {
 		t.Errorf("top %+v %+v", s.Top, s.Buckets)
 	}
-	if len(s.Pending) != 1 || s.Declined != 1 {
-		t.Errorf("pending %v declined %d", s.Pending, s.Declined)
+	if len(s.Holds) != 1 || len(s.Unconfirmed) != 1 || s.Declined != 1 {
+		t.Errorf("holds %v unconfirmed %v declined %d", s.Holds, s.Unconfirmed, s.Declined)
 	}
 	txt := s.Text(t0)
-	for _, want := range []string{"Last 24 hours:", "$2.50", "$5/day", "Top buckets", "gs://a", "Pending (1", "1 declined"} {
+	for _, want := range []string{"Last 24 hours:", "$2.50", "$5/day", "Top buckets", "gs://a", "Holds (1", "Unconfirmed (1", "rm gs://c/x", "1 declined"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("text lacks %q:\n%s", want, txt)
 		}
@@ -328,39 +479,7 @@ func TestSummary(t *testing.T) {
 	}
 }
 
-func TestApprovals(t *testing.T) {
-	exp := t0.Add(time.Hour)
-	es := []Entry{
-		{ID: "a", State: Approved, Command: "gcloud storage cp a gs://b", Expected: 2, Worst: 2.5, Expires: &exp},
-		{ID: "any", State: Approved, Expected: 1, Expires: &exp},
-		{ID: "u", State: Used, Command: "gcloud storage cp a gs://b", Expected: 99, Expires: &exp},
-	}
-	if a, ok := FindApproval(es, "gcloud storage cp a gs://b", 2.4, t0); !ok || a.ID != "a" {
-		t.Errorf("covered up to its worst case: %v %v", a.ID, ok)
-	}
-	if _, ok := FindApproval(es, "gcloud storage cp a gs://b", 3, t0); ok {
-		t.Error("more than approved")
-	}
-	if a, ok := FindApproval(es, "gcloud storage ls gs://b", 0.5, t0); !ok || a.ID != "any" {
-		t.Error("an amount approval covers any one command up to it")
-	}
-	if _, ok := FindApproval(es, "gcloud storage ls gs://b", 1.5, t0); ok {
-		t.Error("another command, over the amount")
-	}
-	if _, ok := FindApproval(es, "gcloud storage cp a gs://b", 1, exp); ok {
-		t.Error("expired")
-	}
-	if n, _ := BurstCount(es, Burst{N: 1, Window: time.Hour}, t0); n != 0 {
-		t.Error("approvals aren't commands")
-	}
-	t.Setenv("GCOST_APPROVAL_TTL", "")
-	if ApprovalTTL() != time.Hour {
-		t.Error("default TTL")
-	}
-	t.Setenv("GCOST_APPROVAL_TTL", "5m")
-	if ApprovalTTL() != 5*time.Minute {
-		t.Error("TTL")
-	}
+func TestOverBudgetMode(t *testing.T) {
 	t.Setenv("GCOST_OVER_BUDGET", "")
 	if OverBudgetMode() != "ask" {
 		t.Error("default ask")

@@ -3,7 +3,10 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +106,7 @@ func TestHookManyDimesHitTheBudget(t *testing.T) {
 		t.Fatalf("deny mode: %s", d)
 	}
 	es := e.entries()
-	if len(es) != n+1 { // the asked one is pending: it may run
+	if len(es) != n+1 { // the asked one is held: it may run
 		t.Fatalf("%d entries", len(es))
 	}
 	es = es[:n]
@@ -117,7 +120,7 @@ func TestHookManyDimesHitTheBudget(t *testing.T) {
 	}
 }
 
-func TestPendingAndFailedCount(t *testing.T) {
+func TestHoldsAndFailedCount(t *testing.T) {
 	e, each := dimeEnv(t)
 	e.files("photos", 2000, 1000)
 	e.hook(false, "s", "t1", "gcloud storage cp -r ./photos gs://arch", nil) // no post ever comes
@@ -127,26 +130,27 @@ func TestPendingAndFailedCount(t *testing.T) {
 	}
 	s := spendJSON(t, e)
 	day := window(s, "day")
-	if day.Commands != 2 || day.Expected < 2*each*0.99 || len(s.Pending) != 1 || s.Failed != 1 {
-		t.Fatalf("pending and failed both count: %+v pending %d failed %d", day, len(s.Pending), s.Failed)
+	if day.Commands != 2 || day.Expected < 2*each*0.99 || len(s.Holds) != 1 || s.Failed != 1 {
+		t.Fatalf("a live hold and a failed run both count: %+v holds %d failed %d", day, len(s.Holds), s.Failed)
 	}
-	// The person clears stale pending entries; a day later it stops counting.
-	e.now = T0.Add(25 * time.Hour)
-	if code, out, _ := e.gcost("", "spend", "--clear-pending"); code != 0 || !strings.Contains(out, "Marked 1") {
-		t.Fatalf("%d %s", code, out)
-	}
-	if s := spendJSON(t, e); len(s.Pending) != 0 || window(s, "all").Commands != 1 {
+	// 15 minutes on, the unconfirmed hold has expired: listed as unconfirmed, no longer counted.
+	e.now = T0.Add(15 * time.Minute)
+	s = spendJSON(t, e)
+	if len(s.Holds) != 0 || len(s.Unconfirmed) != 1 || window(s, "day").Commands != 1 {
 		t.Fatalf("%+v", s)
+	}
+	if _, out, _ := e.gcost("", "spend"); !strings.Contains(out, "Unconfirmed (1") {
+		t.Errorf("spend text: %s", out)
 	}
 }
 
-func TestEstimatesNeverAddToSpend(t *testing.T) {
+func TestPureEstimatesNeverAddToSpend(t *testing.T) {
 	e, _ := dimeEnv(t)
-	e.gcost("", append([]string{"estimate"}, dime...)...)
-	e.gcost("", append([]string{"estimate", "--json"}, dime...)...)
+	e.gcost("", append([]string{"estimate", "--no-hold"}, dime...)...)
+	e.gcost("", append([]string{"estimate", "--json", "--no-hold"}, dime...)...)
 	e.gcost("", append([]string{"--dry-run"}, dime...)...)
 	e.gcost("", dime...) // no terminal and no --yes: nobody to ask, not run
-	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"gcloud storage cp -r ./photos gs://arch"}}}` + "\n"
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"gcloud storage cp -r ./photos gs://arch","no_hold":true}}}` + "\n"
 	if code, out, _ := e.gcost(req, "mcp"); code != 0 || !strings.Contains(out, "Expected total") {
 		t.Fatalf("mcp: %d %s", code, out)
 	}
@@ -303,7 +307,7 @@ func TestMCPSpendStatusMatchesSpendJSON(t *testing.T) {
 	if !reflect.DeepEqual(resp.Result.Structured, want) {
 		t.Errorf("mcp:\n%v\nspend --json:\n%v", resp.Result.Structured, want)
 	}
-	if check["allowed"] != false {
+	if check["fits"] != false {
 		t.Errorf("a cent over what's left must not be allowed: %v", check)
 	}
 	if len(e.entries()) != 2 {
@@ -314,68 +318,116 @@ func TestMCPSpendStatusMatchesSpendJSON(t *testing.T) {
 func TestWrapperJSONStillRunsAndRecords(t *testing.T) {
 	e, _ := dimeEnv(t)
 	code, out, errs := e.gcost("", append([]string{"--json", "--yes"}, dime...)...)
-	if code != 0 || out != "" || !strings.Contains(errs, `"expected"`) || len(e.entries()) != 1 || len(e.ran()) != 1 {
+	if code != 0 || out != "" || !strings.Contains(errs, `"expected"`) || strings.Contains(errs, "hold") || len(e.entries()) != 1 || len(e.ran()) != 1 {
 		t.Fatalf("%d %q %s", code, out, errs)
 	}
 }
 
-// The person approves an overage through MCP elicitation; the hook and the wrapper honour it once.
-func TestMCPApprovalUsedOnceByHookAndWrapper(t *testing.T) {
-	e, _ := dimeEnv(t)
+// mcpEstimate runs the MCP estimate tool for cmd, answering an elicitation with answer (if any),
+// and returns the tool result's structured content.
+func mcpEstimate(t *testing.T, e *env, cmd, answer string) map[string]any {
+	t.Helper()
+	lines := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"` + cmd + `"}}}` + "\n" + answer + "\n"
+	code, out, errs := e.gcost(lines, "mcp")
+	if code != 0 {
+		t.Fatal(code, errs)
+	}
+	var last map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		var m map[string]any
+		json.Unmarshal([]byte(l), &m)
+		if m["id"] == 2.0 {
+			last = m
+		}
+	}
+	return last["result"].(map[string]any)["structuredContent"].(map[string]any)
+}
+
+const (
+	accept  = `{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`
+	decline = `{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"decline"}}`
+)
+
+// The person approves a hold through MCP elicitation; the hook and the wrapper adopt it once,
+// without counting it twice.
+func TestMCPHoldAdoptedByHookAndWrapper(t *testing.T) {
+	e, each := dimeEnv(t)
 	e.files("photos", 2000, 1000)
 	e.vars["GCOST_BUDGET"] = "0.05/day"
 	cmd := "gcloud storage cp -r ./photos gs://arch"
-	if d, _ := e.hook(false, "s", "", cmd, nil); d != "ask" {
+	if d, _ := e.hook(false, "s", "t0", cmd, nil); d != "ask" {
 		t.Fatalf("over $0.05 without approval: %s", d)
 	}
-	mcp := func(answer string) map[string]any {
-		lines := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}` + "\n" +
-			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"` + cmd + `"}}}` + "\n" + answer + "\n"
-		code, out, errs := e.gcost(lines, "mcp")
-		if code != 0 {
-			t.Fatal(code, errs)
-		}
-		var last map[string]any
-		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
-			var m map[string]any
-			json.Unmarshal([]byte(l), &m)
-			if m["id"] == 2.0 {
-				last = m
-			}
-		}
-		return last["result"].(map[string]any)["structuredContent"].(map[string]any)["budget"].(map[string]any)
+	e.hook(true, "s", "t0", cmd, map[string]any{"stdout": ""}) // say the person let it run
+	// Declined: no hold.
+	if sc := mcpEstimate(t, e, cmd, decline); sc["hold_id"] != "" || sc["hold"].(map[string]any)["approved"] != false {
+		t.Fatalf("%v", sc)
 	}
-	// Declined: nothing approved, still denied.
-	if b := mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"decline"}}`); b["approved"] != false {
-		t.Fatalf("%v", b)
-	}
-	if d, _ := e.hook(false, "s", "", cmd, nil); d != "ask" {
+	if d, _ := e.hook(false, "s", "t1", cmd, nil); d != "ask" {
 		t.Fatal("declined, still over")
 	}
-	// Accepted: the next matching command goes through once.
-	if b := mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`); b["approved"] != true {
-		t.Fatalf("%v", b)
+	e.hook(true, "s", "t1", cmd, map[string]any{"stdout": ""})
+	// Accepted: a hold tied to that approval; the next matching command adopts it.
+	sc := mcpEstimate(t, e, cmd, accept)
+	id, _ := sc["hold_id"].(string)
+	if id == "" || sc["hold"].(map[string]any)["approved"] != true {
+		t.Fatalf("%v", sc)
 	}
-	if d, r := e.hook(false, "s", "", cmd, nil); d != "" {
+	n := len(e.entries())
+	if d, r := e.hook(false, "s", "t2", cmd, nil); d != "" {
 		t.Fatalf("approved: %s %s", d, r)
 	}
-	if d, _ := e.hook(false, "s", "", cmd, nil); d != "ask" {
-		t.Fatal("used once")
+	es := e.entries()
+	if len(es) != n || es[len(es)-1].ID != id || es[len(es)-1].ToolUse != "t2" {
+		t.Fatalf("adopted, not held again: %+v", es[len(es)-1])
+	}
+	e.hook(true, "s", "t2", cmd, map[string]any{"stdout": ""})
+	s := spendJSON(t, e)
+	if day := window(s, "day"); day.Commands != 3 || day.Expected > 3*each*1.01 {
+		t.Fatalf("three dimes, each counted once: %+v", day)
+	}
+	if d, _ := e.hook(false, "s", "t3", cmd, nil); d != "ask" {
+		t.Fatal("adopted once")
 	}
 	// The wrapper too: approve again, then `gcost --yes` without a terminal runs it once.
-	mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`)
-	if code, _, errs := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch"); code != 0 {
+	mcpEstimate(t, e, cmd, accept)
+	n = len(e.entries())
+	if code, _, errs := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch"); code != 0 || !strings.Contains(errs, "using hold") || len(e.entries()) != n {
 		t.Fatalf("wrapper with approval: %d %s", code, errs)
 	}
 	code, _, errs := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch")
 	if code != 4 || !strings.Contains(errs, "--yes doesn't approve it") {
-		t.Fatalf("wrapper, approval used: %d %s", code, errs)
+		t.Fatalf("wrapper, hold used: %d %s", code, errs)
 	}
-	// Expired approvals don't count.
-	mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`)
-	e.now = e.now.Add(2 * time.Hour)
+	// Expired holds aren't adopted.
+	mcpEstimate(t, e, cmd, accept)
+	e.now = e.now.Add(16 * time.Minute)
 	if code, _, _ := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch"); code != 4 {
-		t.Fatal("expired approval used")
+		t.Fatal("expired hold used")
+	}
+}
+
+// MCP: estimate places a hold, gcost_confirm records it, gcost_cancel releases one.
+func TestMCPEstimateConfirmCancel(t *testing.T) {
+	e, each := dimeEnv(t)
+	cmd := "gcloud storage cp -r ./photos gs://arch"
+	id1, _ := mcpEstimate(t, e, cmd, "")["hold_id"].(string)
+	id2, _ := mcpEstimate(t, e, cmd, "")["hold_id"].(string)
+	if id1 == "" || id2 == "" || id1 == id2 {
+		t.Fatal(id1, id2)
+	}
+	if day := window(spendJSON(t, e), "day"); day.Commands != 2 {
+		t.Fatalf("holds count at once: %+v", day)
+	}
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gcost_confirm","arguments":{"hold_id":"` + id1 + `","exit_code":0}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gcost_cancel","arguments":{"hold_id":"` + id2 + `"}}}` + "\n"
+	if code, out, _ := e.gcost(req, "mcp"); code != 0 || !strings.Contains(out, "confirmed: ran") || !strings.Contains(out, "released") {
+		t.Fatalf("%d %s", code, out)
+	}
+	e.now = T0.Add(time.Hour)
+	if day := window(spendJSON(t, e), "day"); day.Commands != 1 || day.Expected > each*1.01 {
+		t.Fatalf("one confirmed, one released: %+v", day)
 	}
 }
 
@@ -413,5 +465,112 @@ func TestNoTerminalOverBudgetDevNull(t *testing.T) {
 	}
 	if es := e.entries(); len(es) != 0 || len(e.ran()) != 0 {
 		t.Fatalf("recorded %+v, ran %v", es, e.ran())
+	}
+}
+
+// The 2¢ case with holds: estimate, run, confirm a cent twice; the third estimate is over.
+func TestTwoCentWithHolds(t *testing.T) {
+	e := newEnv(t)
+	e.bucket("lab-test", "STANDARD", "us-central1", "region", 7)
+	e.objects("lab-test", 0, 0)
+	e.vars["GCOST_BUDGET"] = "0.02/day"
+	cent := []string{"--local-files", "2000", "--local-bytes", "2MB", "cp", "-r", "./photos", "gs://lab-test"}
+	for i := 1; i <= 2; i++ {
+		code, out, errs := e.gcostDevNull(append([]string{"estimate"}, cent...)...)
+		m := regexp.MustCompile(`gcost: hold ([0-9a-f]{6,8}) `).FindStringSubmatch(out)
+		if code != 0 || m == nil {
+			t.Fatalf("estimate %d: %d %s %s", i, code, out, errs)
+		}
+		if code, out, errs := e.gcost("", "confirmed", m[1], "--exit", "0", "--command", "gcloud storage cp -r ./photos gs://lab-test"); code != 0 || errs != "" {
+			t.Fatalf("confirmed %d: %d %s %s", i, code, out, errs)
+		}
+	}
+	code, out, errs := e.gcostDevNull(append([]string{"estimate"}, cent...)...)
+	if code != 4 || strings.Contains(out, "gcost: hold") || !strings.Contains(errs, "for a total of $0.03") {
+		t.Fatalf("third: %d %s %s", code, out, errs)
+	}
+	e.files("photos", 2000, 1000)
+	if d, r := e.hook(false, "s", "t", "gcloud storage cp -r ./photos gs://lab-test", nil); d != "ask" || !strings.Contains(r, "for a total of $0.03") {
+		t.Fatalf("hook: %s %s", d, r)
+	}
+	if es := e.entries(); len(es) != 3 || es[0].State != ledger.Ran || es[1].State != ledger.Ran || es[2].State != ledger.Held {
+		t.Fatalf("%+v", es)
+	}
+}
+
+// Parallel holds near the limit: 16 processes estimate a dime each against $0.50; only as many
+// as fit get a hold. The lock covers the check and the hold together.
+func TestParallelHoldsNearTheLimit(t *testing.T) {
+	e, each := dimeEnv(t)
+	e.vars["GCOST_BUDGET"] = "0.5/day"
+	fit := int(0.5 / each)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	held, refused := 0, 0
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, _, errs := e.gcostDevNull(append([]string{"estimate"}, dime...)...)
+			mu.Lock()
+			defer mu.Unlock()
+			switch code {
+			case 0:
+				held++
+			case 4:
+				refused++
+			default:
+				t.Errorf("%d %s", code, errs)
+			}
+		}()
+	}
+	wg.Wait()
+	s := spendJSON(t, e)
+	if held != fit || refused != 16-fit || len(s.Holds) != fit || window(s, "day").Expected > 0.5 {
+		t.Fatalf("held %d refused %d, want %d: %+v", held, refused, fit, window(s, "day"))
+	}
+}
+
+// The person denies the command at Claude Code's prompt, so no post hook fires: the hold expires
+// after 15 minutes. After 3 of those in a session, the hook asks before placing more.
+func TestDeniedCommandsExpireAndThenAsk(t *testing.T) {
+	e, _ := dimeEnv(t)
+	e.files("photos", 2000, 1000)
+	cmd := "gcloud storage cp -r ./photos gs://arch"
+	for i := 0; i < 3; i++ {
+		e.now = T0.Add(time.Duration(i) * 20 * time.Minute)
+		if d, r := e.hook(false, "s", fmt.Sprintf("t%d", i), cmd, nil); d != "" {
+			t.Fatalf("%d: %s %s", i, d, r)
+		}
+		if i == 0 && window(spendJSON(t, e), "day").Commands != 1 {
+			t.Fatal("a hold counts at once")
+		}
+	}
+	e.now = T0.Add(time.Hour)
+	s := spendJSON(t, e)
+	if window(s, "day").Commands != 0 || len(s.Unconfirmed) != 3 {
+		t.Fatalf("expired: %+v %d", window(s, "day"), len(s.Unconfirmed))
+	}
+	d, r := e.hook(false, "s", "t9", cmd, nil)
+	if d != "ask" || !strings.Contains(r, "never confirmed") {
+		t.Fatalf("%s %s", d, r)
+	}
+}
+
+// An older ledger's pending record (from the pre-holds hook) becomes a hold placed at its time,
+// and the post hook still confirms it.
+func TestOldPendingRecordsMigrate(t *testing.T) {
+	e, _ := dimeEnv(t)
+	old := fmt.Sprintf(`{"id":"00112233445566aa","time":%q,"state":"pending","source":"hook","command":"gcloud storage cp -r ./photos gs://arch","expected":0.1,"worst":0.1,"session":"s","toolUse":"told"}`+"\n", T0.Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(e.home, "ledger.jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := spendJSON(t, e); len(s.Holds) != 1 || window(s, "day").Commands != 1 {
+		t.Fatalf("a live hold: %+v", s)
+	}
+	e.hook(true, "s", "told", "gcloud storage cp -r ./photos gs://arch", map[string]any{"stdout": ""})
+	e.now = T0.Add(time.Hour)
+	if es := e.entries(); len(es) != 1 || es[0].State != ledger.Ran || window(spendJSON(t, e), "day").Commands != 1 {
+		t.Fatalf("%+v", es)
 	}
 }

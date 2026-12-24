@@ -1,11 +1,13 @@
 // Command gcost estimates what a `gcloud storage` command will cost before it runs.
 //
 //	gcost [gcost flags] [gcloud] [storage] <command> [args]   estimate, confirm, then run
-//	gcost estimate [gcost flags] <command> [args]             estimate only, never runs
+//	gcost estimate [gcost flags] <command> [args]             estimate and place a hold, never runs
+//	gcost confirmed <hold> [--exit N] [--command "..."]       the held command ran
+//	gcost cancel <hold>                                       release a hold
 //	gcost update                                              refresh prices
 //	gcost mcp                                                 MCP server (stdio) for AI agents
 //	gcost hook [--post]                                       Claude Code PreToolUse (PostToolUse) hook
-//	gcost spend [--json] [--since DATE] [--clear-pending]     what the ledger says was spent
+//	gcost spend [--json] [--since DATE]                       what the ledger says was spent
 package main
 
 import (
@@ -43,13 +45,15 @@ const usage = `gcost: estimate what a gcloud storage command costs before it run
 
 Usage:
   gcost [flags] [gcloud] [storage] <command> [args]   estimate, confirm, then run it
-  gcost estimate [flags] <command> [args]             estimate only (never runs anything)
+  gcost estimate [flags] <command> [args]             estimate it and place a hold (never runs anything)
+  gcost estimate --no-hold <command> [args]           estimate only: records nothing
+  gcost confirmed <hold> [--exit N] [--command "..."] the held command ran (exit N; default 0)
+  gcost cancel <hold>                                 release a hold: the command won't run
   gcost update                                        refresh prices (Catalog API or the published copy)
   gcost mcp                                           MCP server on stdio for AI agents
   gcost hook                                          Claude Code PreToolUse hook (reads the hook's JSON)
   gcost hook --post                                   Claude Code PostToolUse hook: marks what ran
   gcost spend [--json] [--since 2026-12-01]           what gcost let run, against your budget
-  gcost spend --clear-pending                         stop counting pending entries over a day old
   gcost version
 
 Flags (before the command):
@@ -57,7 +61,7 @@ Flags (before the command):
   --max-cost USD           run only if the estimate is at most USD; otherwise exit 4 (also GCOST_MAX)
                            compares the expected total, or the worst case when confidence is low
   --json                   print the bill as JSON (to stdout with "estimate", stderr otherwise)
-  --dry-run                estimate only, like "gcost estimate"
+  --dry-run, --no-hold     estimate only: runs nothing, records nothing
   --budget LIMITS          spending limits such as 5/day,20/week,50/month (also GCOST_BUDGET);
                            added to GCOST_BUDGET's, so it can only make them stricter
   --class CLASS            the bucket's storage class, if gcost can't read it
@@ -70,7 +74,10 @@ Flags (before the command):
   --offline                make no lookups at all (no gcloud, no Cloud Monitoring)
 
 Every command gcost runs is recorded in a local ledger (GCOST_HOME, default the user config
-folder's gcost/ledger.jsonl); estimates are not. See "Spending limits" in the README.
+folder's gcost/ledger.jsonl). "gcost estimate" places a hold: it counts toward the budget at
+once, until "gcost confirmed <hold> --exit $?" records how the command ended, "gcost cancel
+<hold>" releases it, or it expires unconfirmed after 15 minutes (GCOST_HOLD_TTL). See
+"Spending limits" in the README.
 
 Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-cost or the budget;
 5 not estimated with --max-cost; 127 gcloud missing.
@@ -106,19 +113,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "spend":
 		return spend(args[1:], stdout, stderr)
 	case "estimate":
-		f := app.DefaultFlags()
-		rest, err := app.ParseFlags(args[1:], &f)
-		if err != nil || len(rest) == 0 {
-			fmt.Fprintln(stderr, "gcost estimate:", orUsage(err))
-			return exitUsage
-		}
-		b, _, err := app.Estimate(rest, f, nil)
-		if err != nil {
-			fmt.Fprintln(stderr, "gcost:", err)
-			return exitUsage
-		}
-		print(b, f.JSON, stdout)
-		return 0
+		return estimateCmd(args[1:], stdin, stdout, stderr)
+	case "confirmed", "confirm":
+		return confirmed(args[1:], stdout, stderr)
+	case "cancel":
+		return cancel(args[1:], stdout, stderr)
 	}
 	return wrap(args, stdin, stdout, stderr)
 }
@@ -215,11 +214,12 @@ type guard struct {
 	expected float64
 	worst    float64
 	note     string
-	overOK   bool // the person approved going over the budget at the terminal
+	overOK   bool   // the person approved going over the budget at the terminal
+	src      string // ledger.Wrapper, or ledger.CLI for gcost estimate
 }
 
 func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *guard {
-	g := &guard{b: b, rest: rest, stderr: stderr, session: os.Getenv("GCOST_SESSION")}
+	g := &guard{b: b, rest: rest, stderr: stderr, session: os.Getenv("GCOST_SESSION"), src: ledger.Wrapper}
 	g.expected, g.worst, g.note = app.Charge(b)
 	limits, err := ledger.LimitsFromEnv()
 	if err != nil {
@@ -235,7 +235,7 @@ func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *g
 
 func (g *guard) entry(s ledger.State) ledger.Entry {
 	words := append([]string{"gcloud"}, gcloudArgs(g.rest, true)...)
-	return ledger.Entry{Source: ledger.Wrapper, State: s, Command: g.canonical(),
+	return ledger.Entry{Source: g.src, State: s, Command: g.canonical(),
 		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note}
 }
 
@@ -270,31 +270,20 @@ func (g *guard) check(stdin io.Reader) (int, bool) {
 	if err != nil {
 		return g.broken(err), false
 	}
+	if h, ok := ledger.FindAdoptable(entries, g.canonical(), g.led.Now()); ok {
+		fmt.Fprintf(g.stderr, "gcost: using hold %s, placed through gcost mcp (already counted).\n", h.ID)
+		return 0, false // run() takes the hold over
+	}
 	o := g.over(entries)
 	if len(o) == 0 {
 		return 0, false
 	}
-	if a, ok := ledger.FindApproval(entries, g.canonical(), g.expected, g.led.Now()); ok {
-		fmt.Fprintf(g.stderr, "gcost: over budget, but the person approved this command through gcost mcp (approval %s, until %s).\n", a.ID, a.Expires.Local().Format("15:04"))
-		return 0, false // run() uses the approval up
-	}
 	if ledger.OverBudgetMode() == "deny" || !isTerminal(stdin) {
 		return g.refuse(o), false
 	}
-	fmt.Fprintln(g.stderr, "gcost: OVER BUDGET:")
-	for _, x := range o {
-		fmt.Fprintln(g.stderr, "  "+x.String())
+	if code := g.askOver(o, stdin, "run it"); code != 0 {
+		return code, false
 	}
-	fmt.Fprintf(g.stderr, "Go over the budget and run it? Expected %s, worst case %s. [y/N] ", estimate.Money(g.expected), estimate.Money(g.worst))
-	var ans string
-	fmt.Fscanln(stdin, &ans)
-	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
-		fmt.Fprintln(g.stderr, "gcost: not run.")
-		_, _ = g.led.Add(g.entry(ledger.Declined))
-		return exitDeclined, false
-	}
-	g.overOK = true
-	g.note = strings.TrimPrefix(g.note+"; over budget, approved by the person at the terminal", "; ")
 	return 0, true
 }
 
@@ -314,8 +303,9 @@ func (g *guard) refuse(o []ledger.Over) int {
 	return exitOverMax
 }
 
-// run checks the budget again and records the command as pending in one locked step (using up an
-// approval if it needs one), runs it, then records how it ended.
+// run places a hold (checking the budget again in the same locked step), runs the command, then
+// confirms the hold with its exit code: hold, run, confirm in one process. A live hold the MCP
+// server placed for the same command is taken over instead, so it isn't counted twice.
 func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	if g.ledErr != nil {
 		if code := g.broken(g.ledErr); code != 0 {
@@ -326,16 +316,18 @@ func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	var id string
 	var o []ledger.Over
 	err := g.led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
+		if h, ok := ledger.FindAdoptable(entries, g.canonical(), tx.Now()); ok {
+			tx.Adopt(h.ID, "wrapper", g.session, "")
+			id = h.ID
+			return nil
+		}
 		if o = g.over(entries); len(o) > 0 && !g.overOK {
-			a, ok := ledger.FindApproval(entries, g.canonical(), g.expected, tx.Now())
-			if !ok {
-				return nil
-			}
-			tx.Set(a.ID, ledger.Used, nil, "used by: "+g.canonical())
-			g.note = strings.TrimPrefix(g.note+"; over budget, approved by the person (gcost mcp, approval "+a.ID+")", "; ")
+			return nil
 		}
 		o = nil
-		id = tx.Add(g.entry(ledger.Pending)).ID
+		e := g.entry(ledger.Held)
+		e.OverOK = g.overOK
+		id = tx.Add(e).ID
 		return nil
 	})
 	if err != nil {
@@ -405,7 +397,7 @@ var isTerminal = func(r io.Reader) bool {
 
 // spend prints what the ledger says was spent.
 func spend(args []string, stdout, stderr io.Writer) int {
-	asJSON, clear := false, false
+	asJSON := false
 	var since *time.Time
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -413,8 +405,6 @@ func spend(args []string, stdout, stderr io.Writer) int {
 		switch name {
 		case "--json":
 			asJSON = true
-		case "--clear-pending":
-			clear = true
 		case "--since":
 			if !hasV {
 				if i+1 >= len(args) {
@@ -439,15 +429,6 @@ func spend(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "gcost spend:", err)
 		return 1
-	}
-	if clear {
-		n, err := led.ClearPending(24 * time.Hour)
-		if err != nil {
-			fmt.Fprintln(stderr, "gcost spend:", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "Marked %d pending entries older than a day as unknown; they no longer count.\n", n)
-		return 0
 	}
 	entries, err := led.Read()
 	if err != nil {

@@ -244,10 +244,10 @@ func (b *Bill) line(t *testing.T, prefix string) Line {
 	return Line{}
 }
 
-// estimate runs `gcost estimate --json` and decodes the bill.
+// estimate runs `gcost estimate --json --no-hold` and decodes the bill: a pure estimate.
 func (e *env) estimate(args ...string) *Bill {
 	e.t.Helper()
-	code, out, errs := e.gcost("", append([]string{"estimate", "--json"}, args...)...)
+	code, out, errs := e.gcost("", append([]string{"estimate", "--json", "--no-hold"}, args...)...)
 	if code != 0 {
 		e.t.Fatalf("estimate %v: %d %s", args, code, errs)
 	}
