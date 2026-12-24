@@ -1,0 +1,394 @@
+// Package facts gathers what an estimate needs without listing any bucket:
+// local files (walked on disk, free), bucket metadata (one Class B get via gcloud),
+// object counts and bytes (Cloud Monitoring's free bucket metrics), and gcloud's own settings.
+package facts
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dcreey/gcost/internal/pricing"
+)
+
+// Bucket is what gcost knows about a bucket.
+type Bucket struct {
+	Name           string           `json:"name"`
+	Location       pricing.Location `json:"location"`
+	Class          string           `json:"defaultStorageClass"`
+	HNS            bool             `json:"hierarchicalNamespace,omitempty"`
+	Autoclass      bool             `json:"autoclass,omitempty"`
+	Turbo          bool             `json:"turboReplication,omitempty"`
+	SoftDeleteDays float64          `json:"softDeleteDays"` // -1: unknown
+	Retention      bool             `json:"retentionPolicy,omitempty"`
+	EventHold      bool             `json:"defaultEventBasedHold,omitempty"`
+	ProjectNumber  string           `json:"projectNumber,omitempty"`
+	Objects        int64            `json:"objects"`     // live + noncurrent; -1: unknown
+	Bytes          int64            `json:"bytes"`       // -1: unknown
+	SoftDeleted    int64            `json:"softDeleted"` // -1: unknown
+	CountsAsOf     string           `json:"countsAsOf,omitempty"`
+	ClassKnown     bool             `json:"classKnown"`
+	LocationKnown  bool             `json:"locationKnown"`
+	Source         string           `json:"source"`    // how gcost learned this
+	LookupOps      int              `json:"lookupOps"` // Class B operations gcost spent learning it
+}
+
+// Object is a single cloud object.
+type Object struct {
+	URL     string    `json:"url"`
+	Size    int64     `json:"size"`
+	Class   string    `json:"storageClass"`
+	Created time.Time `json:"created"`
+}
+
+// Local is a set of local files.
+type Local struct {
+	Files   int64    `json:"files"`
+	Bytes   int64    `json:"bytes"`
+	Sizes   []int64  `json:"-"`
+	Assumed bool     `json:"assumed,omitempty"` // from --local-files/--local-bytes, not the disk
+	Missing []string `json:"missing,omitempty"`
+}
+
+// Source answers questions about the world. The real one calls gcloud; tests use fakes.
+type Source interface {
+	Bucket(name string) (*Bucket, error) // bucket metadata only (one Class B get)
+	Counts(b *Bucket) error              // fills Objects, Bytes, SoftDeleted, CountsAsOf from Cloud Monitoring
+	Terraform(name string) *Bucket       // the bucket as declared in local Terraform files, or nil
+	Object(u string) (*Object, error)
+	Local(paths []string, recursive bool) (*Local, error)
+	Gcloud() map[string]string // gcloud storage/* properties the user set
+}
+
+// Runner runs gcloud and returns stdout.
+type Runner func(args ...string) ([]byte, error)
+
+// ExecRunner runs the real gcloud.
+func ExecRunner(args ...string) ([]byte, error) {
+	cmd := exec.Command("gcloud", args...)
+	cmd.Stderr = nil
+	out, err := cmd.Output()
+	if ee, ok := err.(*exec.ExitError); ok {
+		return out, fmt.Errorf("gcloud %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(ee.Stderr)))
+	}
+	return out, err
+}
+
+// Live is the real Source.
+type Live struct {
+	Run        Runner
+	HTTP       *http.Client
+	Monitoring string // base URL, for tests
+	NoMetrics  bool
+	cache      map[string]*Bucket
+	props      map[string]string
+}
+
+// NewLive returns a Source that uses gcloud and Cloud Monitoring.
+func NewLive() *Live {
+	return &Live{Run: ExecRunner, HTTP: &http.Client{Timeout: 20 * time.Second}, Monitoring: "https://monitoring.googleapis.com"}
+}
+
+type rawBucket struct {
+	Location              string `json:"location"`
+	LocationType          string `json:"locationType"`
+	StorageClass          string `json:"storageClass"`
+	ProjectNumber         string `json:"projectNumber"`
+	Rpo                   string `json:"rpo"`
+	DefaultEventBasedHold bool   `json:"defaultEventBasedHold"`
+	Autoclass             *struct {
+		Enabled bool `json:"enabled"`
+	} `json:"autoclass"`
+	HierarchicalNamespace *struct {
+		Enabled bool `json:"enabled"`
+	} `json:"hierarchicalNamespace"`
+	SoftDeletePolicy *struct {
+		RetentionDurationSeconds string `json:"retentionDurationSeconds"`
+	} `json:"softDeletePolicy"`
+	RetentionPolicy *struct {
+		RetentionPeriod string `json:"retentionPeriod"`
+	} `json:"retentionPolicy"`
+}
+
+// ParseBucket reads `gcloud storage buckets describe --raw --format=json` output.
+func ParseBucket(name string, b []byte) (*Bucket, error) {
+	var r rawBucket
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("bucket %s: %w", name, err)
+	}
+	if r.Location == "" {
+		return nil, fmt.Errorf("bucket %s: no location in gcloud's answer", name)
+	}
+	bk := &Bucket{
+		Name: name, Location: pricing.ParseLocation(r.Location, r.LocationType),
+		Class: pricing.NormalizeClass(r.StorageClass), ProjectNumber: r.ProjectNumber,
+		Turbo: r.Rpo == "ASYNC_TURBO", EventHold: r.DefaultEventBasedHold,
+		HNS:            r.HierarchicalNamespace != nil && r.HierarchicalNamespace.Enabled,
+		Autoclass:      r.Autoclass != nil && r.Autoclass.Enabled,
+		Retention:      r.RetentionPolicy != nil && r.RetentionPolicy.RetentionPeriod != "" && r.RetentionPolicy.RetentionPeriod != "0",
+		SoftDeleteDays: 0, Objects: -1, Bytes: -1, SoftDeleted: -1,
+		ClassKnown: true, LocationKnown: true,
+		Source: "gcloud storage buckets describe", LookupOps: 1,
+	}
+	if r.SoftDeletePolicy != nil {
+		s, _ := strconv.ParseFloat(r.SoftDeletePolicy.RetentionDurationSeconds, 64)
+		bk.SoftDeleteDays = s / 86400
+	}
+	return bk, nil
+}
+
+// Bucket describes a bucket (one Class B operation) and reads its object counts from Cloud Monitoring.
+func (l *Live) Bucket(name string) (*Bucket, error) {
+	if b, ok := l.cache[name]; ok {
+		return b, nil
+	}
+	out, err := l.Run("storage", "buckets", "describe", "gs://"+name, "--raw", "--format=json")
+	if err != nil {
+		return nil, Classify(err, "storage.buckets.get")
+	}
+	b, err := ParseBucket(name, out)
+	if err != nil {
+		return nil, err
+	}
+	if l.cache == nil {
+		l.cache = map[string]*Bucket{}
+	}
+	l.cache[name] = b
+	return b, nil
+}
+
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(s, "\n")
+	if len(s) > 160 {
+		s = s[:160] + "…"
+	}
+	return s
+}
+
+type tsResponse struct {
+	TimeSeries []struct {
+		Metric struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metric"`
+		Points []struct {
+			Interval struct {
+				EndTime string `json:"endTime"`
+			} `json:"interval"`
+			Value struct {
+				Int64Value  string  `json:"int64Value"`
+				DoubleValue float64 `json:"doubleValue"`
+			} `json:"value"`
+		} `json:"points"`
+	} `json:"timeSeries"`
+}
+
+// SumLatest adds the newest point of each series, split by the v2 "type" label.
+func SumLatest(r *tsResponse) (live, softDeleted float64, asOf string) {
+	for _, ts := range r.TimeSeries {
+		if len(ts.Points) == 0 {
+			continue
+		}
+		p := ts.Points[0] // the API returns points newest first
+		v := p.Value.DoubleValue
+		if p.Value.Int64Value != "" {
+			n, _ := strconv.ParseFloat(p.Value.Int64Value, 64)
+			v = n
+		}
+		if p.Interval.EndTime > asOf {
+			asOf = p.Interval.EndTime
+		}
+		switch ts.Metric.Labels["type"] {
+		case "soft-deleted-object":
+			softDeleted += v
+		case "multipart-upload":
+		default:
+			live += v
+		}
+	}
+	return
+}
+
+// ParseTimeSeries reads a timeSeries.list response.
+func ParseTimeSeries(b []byte) (*tsResponse, error) {
+	var r tsResponse
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// Counts reads the bucket's object count and bytes from Cloud Monitoring (free up to 1M series a month).
+func (l *Live) Counts(b *Bucket) error {
+	if l.NoMetrics {
+		return &LookupError{Kind: Skipped, Msg: "metrics lookups turned off"}
+	}
+	if b.ProjectNumber == "" {
+		return &LookupError{Kind: Other, Msg: "the bucket's project is unknown"}
+	}
+	tok, err := l.Run("auth", "print-access-token")
+	if err != nil {
+		return Classify(err, "")
+	}
+	token := strings.TrimSpace(string(tok))
+	query := func(metric string) (*tsResponse, error) {
+		now := time.Now().UTC()
+		q := url.Values{
+			"filter":             {fmt.Sprintf(`metric.type="storage.googleapis.com/%s" AND resource.labels.bucket_name="%s"`, metric, b.Name)},
+			"interval.startTime": {now.Add(-48 * time.Hour).Format(time.RFC3339)},
+			"interval.endTime":   {now.Format(time.RFC3339)},
+		}
+		req, _ := http.NewRequest("GET", l.Monitoring+"/v3/projects/"+b.ProjectNumber+"/timeSeries?"+q.Encode(), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := l.HTTP.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		if resp.StatusCode != 200 {
+			return nil, ClassifyHTTP(resp.StatusCode, string(body), "monitoring.timeSeries.list")
+		}
+		return ParseTimeSeries(body)
+	}
+	cnt, err := query("storage/v2/total_count")
+	if err != nil {
+		return err
+	}
+	byt, err := query("storage/v2/total_bytes")
+	if err != nil {
+		return err
+	}
+	if len(cnt.TimeSeries) == 0 {
+		return &LookupError{Kind: NoData, Msg: "no metric points in the last 48 hours (a new or empty bucket, or metrics not yet published)"}
+	}
+	n, sd, asOf := SumLatest(cnt)
+	by, _, _ := SumLatest(byt)
+	b.Objects, b.SoftDeleted, b.Bytes, b.CountsAsOf = int64(n), int64(sd), int64(by), asOf
+	b.Source += "; object counts from Cloud Monitoring storage/v2/total_count, total_bytes"
+	return nil
+}
+
+type rawObject struct {
+	Size         string `json:"size"`
+	StorageClass string `json:"storageClass"`
+	TimeCreated  string `json:"timeCreated"`
+}
+
+// ParseObject reads `gcloud storage objects describe --raw --format=json` output.
+func ParseObject(u string, b []byte) (*Object, error) {
+	var r rawObject
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("object %s: %w", u, err)
+	}
+	size, _ := strconv.ParseInt(r.Size, 10, 64)
+	t, _ := time.Parse(time.RFC3339, r.TimeCreated)
+	return &Object{URL: u, Size: size, Class: pricing.NormalizeClass(r.StorageClass), Created: t}, nil
+}
+
+// Object describes one object (one Class B operation).
+func (l *Live) Object(u string) (*Object, error) {
+	out, err := l.Run("storage", "objects", "describe", u, "--raw", "--format=json")
+	if err != nil {
+		return nil, Classify(err, "storage.objects.get")
+	}
+	return ParseObject(u, out)
+}
+
+// Terraform finds the bucket in Terraform files under the working directory.
+func (l *Live) Terraform(name string) *Bucket {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil
+	}
+	return TerraformBucket(wd, name)
+}
+
+// Gcloud returns the user's storage/* gcloud properties (local, free).
+func (l *Live) Gcloud() map[string]string {
+	if l.props != nil {
+		return l.props
+	}
+	l.props = map[string]string{}
+	out, err := l.Run("config", "list", "--format=json")
+	if err != nil {
+		return l.props
+	}
+	var all map[string]map[string]any
+	if json.Unmarshal(out, &all) == nil {
+		for k, v := range all["storage"] {
+			l.props[k] = fmt.Sprint(v)
+		}
+	}
+	return l.props
+}
+
+// Local walks local paths (free). Wildcards are expanded with filepath.Glob.
+func (l *Live) Local(paths []string, recursive bool) (*Local, error) {
+	return WalkLocal(paths, recursive)
+}
+
+// WalkLocal sizes local files.
+func WalkLocal(paths []string, recursive bool) (*Local, error) {
+	out := &Local{}
+	add := func(size int64) {
+		out.Files++
+		out.Bytes += size
+		out.Sizes = append(out.Sizes, size)
+	}
+	for _, p := range paths {
+		p = strings.TrimPrefix(p, "file://")
+		matches := []string{p}
+		if strings.ContainsAny(p, "*?[") {
+			m, err := filepath.Glob(p)
+			if err != nil {
+				return nil, err
+			}
+			matches = m
+		}
+		if len(matches) == 0 {
+			out.Missing = append(out.Missing, p)
+		}
+		for _, m := range matches {
+			st, err := os.Stat(m)
+			if err != nil {
+				out.Missing = append(out.Missing, m)
+				continue
+			}
+			if !st.IsDir() {
+				add(st.Size())
+				continue
+			}
+			if !recursive {
+				continue // gcloud skips directories without -r
+			}
+			err = filepath.WalkDir(m, func(path string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return nil
+				}
+				if d.Type().IsRegular() {
+					if info, err := d.Info(); err == nil {
+						add(info.Size())
+					}
+				} else if d.Type()&fs.ModeSymlink != 0 {
+					if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+						add(info.Size())
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}

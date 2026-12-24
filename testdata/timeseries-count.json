@@ -1,0 +1,7 @@
+{"timeSeries": [
+ {"metric": {"labels": {"storage_class": "ARCHIVE", "type": "live-object"}}, "points": [
+   {"interval": {"endTime": "2026-12-24T12:00:00Z"}, "value": {"int64Value": "70000"}},
+   {"interval": {"endTime": "2026-12-24T11:55:00Z"}, "value": {"int64Value": "69990"}}]},
+ {"metric": {"labels": {"storage_class": "ARCHIVE", "type": "soft-deleted-object"}}, "points": [
+   {"interval": {"endTime": "2026-12-24T12:00:00Z"}, "value": {"int64Value": "12"}}]}
+]}

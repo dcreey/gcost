@@ -1,0 +1,1734 @@
+{
+ "source": "Cloud Billing Catalog API v1, services/95FF-2EF5-5EA1/skus (currencyCode=USD)",
+ "service": "Cloud Storage",
+ "currency": "USD",
+ "fetched": "2026-12-24T00:00:00Z",
+ "skus": [
+  {
+   "id": "007A-40B7-63BC",
+   "description": "Multi-Region Durable Reduced Availability Class A Operations",
+   "resourceGroup": "DRAOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "0373-EC21-DC06",
+   "description": "Dual-Region Autoclass Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 4e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "0390-FD2A-D136",
+   "description": "Regional HNS Coldline Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "04FB-2000-8C77",
+   "description": "Dual-Region Autoclass HNS Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "0A0A-C64F-D71E",
+   "description": "Multi-Region HNS Archive Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 6.5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "0AED-11DB-1ABF",
+   "description": "Regional Autoclass HNS Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 6.5e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "1428-F4A6-76A6",
+   "description": "Multi-Region HNS Durable Reduced Availability Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "1C42-50D6-1B1D",
+   "description": "Coldline Data Retrieval",
+   "resourceGroup": "ColdlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "1D2A-4BAF-8939",
+   "description": "Multi-Region Autoclass HNS Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "1DBA-E3C9-B2A8",
+   "description": "Regional Archive Class B Operations",
+   "resourceGroup": "ArchiveOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "1EA2-2E06-552E",
+   "description": "Archive Storage US Multi-region",
+   "resourceGroup": "ArchiveStorage",
+   "regions": [
+    "us"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.0024
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "1F8B-71B0-3D1B",
+   "description": "Download APAC",
+   "resourceGroup": "PremiumInternetEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 100,
+     "price": 0.12
+    },
+    {
+     "start": 1024,
+     "price": 0.11
+    },
+    {
+     "start": 10240,
+     "price": 0.08
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "22EB-AAE8-FBCD",
+   "description": "Download Worldwide Destinations (excluding Asia & Australia)",
+   "resourceGroup": "PremiumInternetEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 100,
+     "price": 0.12
+    },
+    {
+     "start": 1024,
+     "price": 0.11
+    },
+    {
+     "start": 10240,
+     "price": 0.08
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "2369-5D06-608E",
+   "description": "Archive Storage Iowa (Early Delete)",
+   "resourceGroup": "ArchiveStorage",
+   "regions": [
+    "us-central1"
+   ],
+   "unit": "GiBy.d",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 4e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "2466-0069-E4E1",
+   "description": "Dual-Region HNS Nearline Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2.6e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "25CC-1111-816F",
+   "description": "Dual-Region Standard Class B Operations",
+   "resourceGroup": "StandardOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 4e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "2730-C084-7FA3",
+   "description": "Regional Durable Reduced Availability Class A Operations",
+   "resourceGroup": "DRAOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "27A1-EBA4-49E8",
+   "description": "Archive Data Retrieval",
+   "resourceGroup": "ArchiveOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "2ED9-24D3-FC34",
+   "description": "Dual-Region Durable Reduced Availability Class A Operations",
+   "resourceGroup": "DRAOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "36B5-7D3A-C3EE",
+   "description": "Regional Nearline Class B Operations",
+   "resourceGroup": "NearlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "38E1-E4E2-C74A",
+   "description": "Dual-Region Archive Class B Operations",
+   "resourceGroup": "ArchiveOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "39DE-1055-78A7",
+   "description": "Regional HNS Archive Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 6.5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "3C8A-99C5-F47B",
+   "description": "Network Data Transfer GCP Multi-region within Northern America",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "3D31-B8EA-B41E",
+   "description": "Archive Storage Iowa/South Carolina Dual-region (Early Delete)",
+   "resourceGroup": "ArchiveStorage",
+   "regions": [
+    "nam4"
+   ],
+   "unit": "GiBy.d",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 9.333e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "3DE2-BC9A-2A94",
+   "description": "Regional HNS Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 5000,
+     "price": 6.5e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "4003-C96F-0B54",
+   "description": "Dual-Region Autoclass Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "420D-7730-6B64",
+   "description": "Standard Storage Iowa/South Carolina Dual-region",
+   "resourceGroup": "MultiRegionalStorage",
+   "regions": [
+    "nam4"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.044
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "422C-55D8-05DD",
+   "description": "Networking Traffic GCP Turbo Replication within Northern America",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.04
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "4980-950B-BDA6",
+   "description": "Download China",
+   "resourceGroup": "PremiumInternetEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.23
+    },
+    {
+     "start": 1024,
+     "price": 0.22
+    },
+    {
+     "start": 10240,
+     "price": 0.2
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "4A65-85A5-04F1",
+   "description": "Multi-Region HNS Nearline Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "4DBF-185F-A415",
+   "description": "Regional Standard Class A Operations",
+   "resourceGroup": "RegionalOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 5000,
+     "price": 5e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "4EE6-EF73-706C",
+   "description": "Nearline Storage Iowa",
+   "resourceGroup": "NearlineStorage",
+   "regions": [
+    "us-central1"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.01
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "4F37-07E0-B25A",
+   "description": "Dual-Region Coldline Class A Operations",
+   "resourceGroup": "ColdlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 4e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "52BA-29B5-BE3B",
+   "description": "Dual-Region Standard Class A Operations",
+   "resourceGroup": "StandardOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "533B-FF31-329B",
+   "description": "Rapid Cache Network Data Transfer GCP Multi-region within Europe",
+   "resourceGroup": "InterRegionEgressAnywhereCache",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "5693-D6A3-C16C",
+   "description": "Multi-Region Nearline Class B Operations",
+   "resourceGroup": "NearlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "5724-7182-CBEE",
+   "description": "Regional HNS Archive Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 6.5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "57F2-87C6-B6A1",
+   "description": "Regional Durable Reduced Availability Class B Operations",
+   "resourceGroup": "DRAOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "5BE8-FE77-1C76",
+   "description": "Regional Autoclass Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 50000,
+     "price": 4e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "5C49-0E06-BAF4",
+   "description": "Archive Storage Iowa/South Carolina Dual-region",
+   "resourceGroup": "ArchiveStorage",
+   "regions": [
+    "nam4"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.0028
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "5FC0-5997-EFC3",
+   "description": "Rapid Cache Network Data Transfer GCP Multi-region within Northern America",
+   "resourceGroup": "InterRegionEgressAnywhereCache",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "6220-B5AA-E991",
+   "description": "Multi-Region HNS Archive Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.00013
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "640E-A476-12FC",
+   "description": "Dual-Region HNS Coldline Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5.2e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "6425-0271-216B",
+   "description": "Multi-Region HNS Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "68F8-91DC-CFA9",
+   "description": "Network Data Transfer GCP Inter Region within Europe",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "7870-010B-2763",
+   "description": "Regional Standard Class B Operations",
+   "resourceGroup": "RegionalOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 50000,
+     "price": 4e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "7ACE-D45C-A8EF",
+   "description": "Regional HNS Nearline Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "7C99-2945-9180",
+   "description": "Multi-Region Archive Class A Operations",
+   "resourceGroup": "ArchiveOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.0001
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "7CB1-B1B3-A03C",
+   "description": "Multi-Region HNS Durable Reduced Availability Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2.6e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "7D64-7ECD-E113",
+   "description": "Multi-Region HNS Coldline Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5.2e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "7E49-AE8C-00E0",
+   "description": "Dual-Region HNS Archive Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.00013
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "83B8-AF8F-C323",
+   "description": "Dual-Region HNS Nearline Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8878-37D4-D2AC",
+   "description": "Network Data Transfer GCP Inter Region within Northern America",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 100,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8A62-CD3F-214D",
+   "description": "Multi-Region Autoclass Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8AE7-5BBD-8F38",
+   "description": "Multi-Region Standard Class B Operations",
+   "resourceGroup": "MultiRegionalOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 4e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8C3E-BC32-E512",
+   "description": "Regional Coldline Class A Operations",
+   "resourceGroup": "ColdlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8CEE-59F4-E074",
+   "description": "Dual-Region Durable Reduced Availability Class B Operations",
+   "resourceGroup": "DRAOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8D92-97F6-DDF3",
+   "description": "Nearline Data Retrieval",
+   "resourceGroup": "NearlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.01
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8DFA-C1B4-82A5",
+   "description": "Dual-Region Nearline Class B Operations",
+   "resourceGroup": "NearlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "8F9F-BD28-F2A6",
+   "description": "Networking Traffic GCP Turbo Replication within Europe",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.04
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "907D-993B-C958",
+   "description": "Archive Storage US Multi-region (Early Delete)",
+   "resourceGroup": "ArchiveStorage",
+   "regions": [
+    "us"
+   ],
+   "unit": "GiBy.d",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 8e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "93C5-F587-0543",
+   "description": "Dual-Region Coldline Class B Operations",
+   "resourceGroup": "ColdlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "9559-D2EC-1D33",
+   "description": "Regional Nearline Class A Operations",
+   "resourceGroup": "NearlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "9ADA-9AED-1B24",
+   "description": "Multi-Region Standard Class A Operations",
+   "resourceGroup": "MultiRegionalOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "9B2D-2B7D-FA5C",
+   "description": "Download Australia",
+   "resourceGroup": "PremiumInternetEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.19
+    },
+    {
+     "start": 1024,
+     "price": 0.18
+    },
+    {
+     "start": 10240,
+     "price": 0.15
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "9BFD-1D00-9191",
+   "description": "Regional HNS Durable Reduced Availability Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "9FA7-4ACA-4F14",
+   "description": "Dual-Region Autoclass HNS Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "A03B-4D93-68BB",
+   "description": "Coldline Storage Iowa (Early Delete)",
+   "resourceGroup": "ColdlineStorage",
+   "regions": [
+    "us-central1"
+   ],
+   "unit": "GiBy.d",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.00013333
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "A2D2-C78C-C147",
+   "description": "Multi-Region HNS Coldline Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "A703-5CB6-E0BF",
+   "description": "Standard Storage Belgium",
+   "resourceGroup": "RegionalStorage",
+   "regions": [
+    "europe-west1"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "AED0-3315-7B11",
+   "description": "Network Data Transfer GCP Replication within Northern America",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "B2C2-1D02-E27F",
+   "description": "Regional Coldline Class B Operations",
+   "resourceGroup": "ColdlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "B7C3-7672-190E",
+   "description": "Regional Autoclass Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 5000,
+     "price": 5e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "B7E4-3FBF-53BF",
+   "description": "Regional HNS Coldline Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2.6e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "B842-39EB-0F9D",
+   "description": "Dual-Region HNS Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "BA7B-26DD-B7F0",
+   "description": "Dual-Region HNS Archive Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 6.5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "BEA0-7192-FF48",
+   "description": "Dual-Region HNS Durable Reduced Availability Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "BEE8-B9E2-FABB",
+   "description": "Multi-Region Autoclass HNS Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "C31D-D5AC-885F",
+   "description": "Multi-Region Nearline Class A Operations",
+   "resourceGroup": "NearlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "C48F-B77E-4A02",
+   "description": "Regional HNS Durable Reduced Availability Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "C7FF-4F9E-C0DB",
+   "description": "GCP Storage Data Transfer between Northern America and Europe",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 100,
+     "price": 0.05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "C9E1-357F-F5EB",
+   "description": "Regional HNS Nearline Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "C9E9-E842-56EA",
+   "description": "Dual-Region Archive Class A Operations",
+   "resourceGroup": "ArchiveOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.0001
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "CB83-3C2D-160D",
+   "description": "Network Data Transfer GCP Replication within Europe",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "CBDB-5E1B-7CB1",
+   "description": "Multi-Region Durable Reduced Availability Class B Operations",
+   "resourceGroup": "DRAOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-06
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "D0A8-E235-EF3C",
+   "description": "Regional Autoclass HNS Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "D264-59AC-2777",
+   "description": "Nearline Storage Iowa (Early Delete)",
+   "resourceGroup": "NearlineStorage",
+   "regions": [
+    "us-central1"
+   ],
+   "unit": "GiBy.d",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.00033333
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "D3BA-FEF6-61C3",
+   "description": "Regional HNS Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 5000,
+     "price": 5e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "D46A-868A-BBF7",
+   "description": "Network Data Transfer GCP Multi-region within Europe",
+   "resourceGroup": "InterregionEgress",
+   "regions": [
+    "global"
+   ],
+   "unit": "GiBy",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "D584-6AF7-1A3A",
+   "description": "Dual-Region HNS Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "D6EC-7B60-7257",
+   "description": "Multi-Region HNS Standard Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "D716-3E59-667B",
+   "description": "Coldline Storage Iowa",
+   "resourceGroup": "ColdlineStorage",
+   "regions": [
+    "us-central1"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.004
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "DA71-0203-B933",
+   "description": "Multi-Region Archive Class B Operations",
+   "resourceGroup": "ArchiveOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "DA98-061E-D589",
+   "description": "Multi-Region Coldline Class A Operations",
+   "resourceGroup": "ColdlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 4e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "DDC9-B2B6-FCAE",
+   "description": "Dual-Region HNS Coldline Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1.3e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "E03D-A650-232E",
+   "description": "Dual-Region Nearline Class A Operations",
+   "resourceGroup": "NearlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "E5F0-6A5D-7BAD",
+   "description": "Standard Storage US Regional",
+   "resourceGroup": "RegionalStorage",
+   "regions": [
+    "us-west1",
+    "us-central1",
+    "us-east1"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0
+    },
+    {
+     "start": 5,
+     "price": 0.02
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "EC4B-C190-470D",
+   "description": "Archive Storage Iowa",
+   "resourceGroup": "ArchiveStorage",
+   "regions": [
+    "us-central1"
+   ],
+   "unit": "GiBy.mo",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 0.0012
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "EE2A-F4B6-2D07",
+   "description": "Multi-Region Autoclass Standard Class B Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 4e-07
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "EE2C-E844-D760",
+   "description": "Multi-Region HNS Nearline Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2.6e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "EF72-F0CA-9530",
+   "description": "Multi-Region Coldline Class B Operations",
+   "resourceGroup": "ColdlineOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 1e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "F3A8-B939-4A19",
+   "description": "Regional Archive Class A Operations",
+   "resourceGroup": "ArchiveOps",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 5e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  },
+  {
+   "id": "F97E-995B-1DA0",
+   "description": "Dual-Region HNS Durable Reduced Availability Class A Operations",
+   "resourceGroup": "Ops",
+   "regions": [
+    "global"
+   ],
+   "unit": "count",
+   "tiers": [
+    {
+     "start": 0,
+     "price": 2.6e-05
+    }
+   ],
+   "effective": "2026-12-24T08:00:00Z"
+  }
+ ]
+}

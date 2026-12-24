@@ -1,0 +1,210 @@
+package facts
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func read(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("../../testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestParseBucket(t *testing.T) {
+	b, err := ParseBucket("lab-photos", read(t, "bucket-archive.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Class != "ARCHIVE" || b.Location.Name != "us-central1" || b.Location.Type != "region" || b.SoftDeleteDays != 7 ||
+		b.ProjectNumber != "123456789" || !b.ClassKnown || b.Objects != -1 || b.LookupOps != 1 {
+		t.Errorf("%+v", b)
+	}
+	if _, err := ParseBucket("x", []byte(`{}`)); err == nil {
+		t.Error("a bucket without a location must be an error")
+	}
+}
+
+func TestSumLatest(t *testing.T) {
+	r, err := ParseTimeSeries(read(t, "timeseries-count.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, sd, asOf := SumLatest(r)
+	if live != 70000 || sd != 12 || asOf != "2026-12-24T12:00:00Z" {
+		t.Error(live, sd, asOf)
+	}
+}
+
+// fakeRun answers gcloud calls from a table; "ERR:" values become errors.
+func fakeRun(t *testing.T, answers map[string]string) Runner {
+	return func(args ...string) ([]byte, error) {
+		key := strings.Join(args, " ")
+		for k, v := range answers {
+			if strings.HasPrefix(key, k) {
+				if strings.HasPrefix(v, "ERR:") {
+					return nil, errors.New(strings.TrimPrefix(v, "ERR:"))
+				}
+				return []byte(v), nil
+			}
+		}
+		t.Fatalf("unexpected gcloud call: %s", key)
+		return nil, nil
+	}
+}
+
+func TestLiveBucketAndCounts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" || !strings.Contains(r.URL.Path, "/projects/123456789/") {
+			w.WriteHeader(403)
+			return
+		}
+		if strings.Contains(r.URL.Query().Get("filter"), "total_bytes") {
+			w.Write(read(t, "timeseries-bytes.json"))
+			return
+		}
+		w.Write(read(t, "timeseries-count.json"))
+	}))
+	defer srv.Close()
+	l := &Live{HTTP: srv.Client(), Monitoring: srv.URL, Run: fakeRun(t, map[string]string{
+		"storage buckets describe gs://lab-photos": string(read(t, "bucket-archive.json")),
+		"auth print-access-token":                  "test-token\n",
+	})}
+	b, err := l.Bucket("lab-photos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Counts(b); err != nil {
+		t.Fatal(err)
+	}
+	if b.Objects != 70000 || b.Bytes != 56e9 || b.SoftDeleted != 12 {
+		t.Errorf("%+v", b)
+	}
+}
+
+func TestLiveFallbackErrors(t *testing.T) {
+	denied := &Live{Run: fakeRun(t, map[string]string{
+		"storage buckets describe": "ERR:ERROR: (gcloud.storage.buckets.describe) HTTPError 403: me@example.com does not have storage.buckets.get access",
+		"storage objects describe": "ERR:HTTPError 403: Permission denied",
+	})}
+	_, err := denied.Bucket("b")
+	var le *LookupError
+	if !errors.As(err, &le) || le.Kind != Denied || le.Permission != "storage.buckets.get" {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := denied.Object("gs://b/o"); Kind(err) != Denied {
+		t.Errorf("object: %v", err)
+	}
+	signedOut := &Live{Run: fakeRun(t, map[string]string{
+		"storage buckets describe": "ERR:ERROR: (gcloud.storage.buckets.describe) You do not currently have an active account selected.",
+	})}
+	if _, err := signedOut.Bucket("b"); Kind(err) != NotSignedIn {
+		t.Errorf("signed out: %v", err)
+	}
+	missing := &Live{Run: func(args ...string) ([]byte, error) {
+		return nil, fmt.Errorf("exec: %w", exec.ErrNotFound)
+	}}
+	if _, err := missing.Bucket("b"); Kind(err) != NoGcloud {
+		t.Errorf("no gcloud: %v", err)
+	}
+	if err := missing.Counts(&Bucket{Name: "b", ProjectNumber: "1"}); Kind(err) != NoGcloud {
+		t.Errorf("counts without gcloud: %v", err)
+	}
+	if err := (&Live{}).Counts(&Bucket{Name: "b"}); Kind(err) != Other {
+		t.Errorf("no project: %v", err)
+	}
+	if err := (&Live{NoMetrics: true}).Counts(&Bucket{}); Kind(err) != Skipped {
+		t.Errorf("skipped: %v", err)
+	}
+}
+
+func TestMonitoringErrors(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{403, `{"error":{"status":"PERMISSION_DENIED"}}`, Denied},
+		{403, `{"error":{"message":"Cloud Monitoring API has not been used in project 1","status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}`, APIOff},
+		{401, `{}`, NotSignedIn},
+		{500, `oops`, Other},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(c.status)
+			w.Write([]byte(c.body))
+		}))
+		l := &Live{HTTP: srv.Client(), Monitoring: srv.URL, Run: fakeRun(t, map[string]string{"auth print-access-token": "test-token"})}
+		err := l.Counts(&Bucket{Name: "b", ProjectNumber: "1"})
+		if Kind(err) != c.want {
+			t.Errorf("HTTP %d %s: got %v, want %s", c.status, c.body, err, c.want)
+		}
+		var le *LookupError
+		if c.want == Denied && (!errors.As(err, &le) || le.Permission != "monitoring.timeSeries.list") {
+			t.Errorf("denied must name monitoring.timeSeries.list: %v", err)
+		}
+		srv.Close()
+	}
+	// No points (a new bucket): no data, not a failure to hide.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }))
+	defer srv.Close()
+	l := &Live{HTTP: srv.Client(), Monitoring: srv.URL, Run: fakeRun(t, map[string]string{"auth print-access-token": "test-token"})}
+	if err := l.Counts(&Bucket{Name: "b", ProjectNumber: "1"}); Kind(err) != NoData {
+		t.Errorf("empty: %v", err)
+	}
+}
+
+func TestGcloudProps(t *testing.T) {
+	l := &Live{Run: fakeRun(t, map[string]string{"config list": `{"core":{"project":"p"},"storage":{"parallel_composite_upload_enabled":"False","resumable_threshold":"16Mi"}}`})}
+	p := l.Gcloud()
+	if p["parallel_composite_upload_enabled"] != "False" || p["resumable_threshold"] != "16Mi" {
+		t.Error(p)
+	}
+	broken := &Live{Run: fakeRun(t, map[string]string{"config list": "ERR:boom"})}
+	if len(broken.Gcloud()) != 0 {
+		t.Error("a failed config read must give no settings, not fail")
+	}
+}
+
+func TestTerraform(t *testing.T) {
+	b := TerraformBucket("../../testdata", "lab-photos")
+	if b == nil || b.Class != "ARCHIVE" || b.Location.Name != "us-central1" || !b.ClassKnown || !b.LocationKnown {
+		t.Fatalf("%+v", b)
+	}
+	s := TerraformBucket("../../testdata", "lab-site")
+	if s == nil || s.Class != "STANDARD" || s.Location.Type != "multi-region" {
+		t.Fatalf("defaults: %+v", s)
+	}
+	if TerraformBucket("../../testdata", "other") != nil {
+		t.Error("found a bucket that isn't declared")
+	}
+}
+
+func TestWalkLocal(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "a", "b"), 0o755)
+	os.WriteFile(filepath.Join(dir, "a", "1.jpg"), make([]byte, 100), 0o644)
+	os.WriteFile(filepath.Join(dir, "a", "b", "2.jpg"), make([]byte, 50), 0o644)
+	os.WriteFile(filepath.Join(dir, "top.txt"), make([]byte, 7), 0o644)
+	l, err := WalkLocal([]string{filepath.Join(dir, "a")}, true)
+	if err != nil || l.Files != 2 || l.Bytes != 150 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	l, _ = WalkLocal([]string{filepath.Join(dir, "a")}, false)
+	if l.Files != 0 {
+		t.Error("a directory without -r uploads nothing")
+	}
+	l, _ = WalkLocal([]string{filepath.Join(dir, "*.txt"), filepath.Join(dir, "nope")}, false)
+	if l.Files != 1 || l.Bytes != 7 || len(l.Missing) != 1 {
+		t.Errorf("%+v", l)
+	}
+}

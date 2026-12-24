@@ -259,3 +259,5 @@ func CarryForward(prev, next *File) bool {
 	}
 	return changed
 }
+
+var jsonUnmarshal = json.Unmarshal

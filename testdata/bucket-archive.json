@@ -1,0 +1,10 @@
+{
+  "kind": "storage#bucket",
+  "name": "lab-photos",
+  "projectNumber": "123456789",
+  "location": "US-CENTRAL1",
+  "locationType": "region",
+  "storageClass": "ARCHIVE",
+  "softDeletePolicy": {"retentionDurationSeconds": "604800", "effectiveTime": "2026-01-01T00:00:00Z"},
+  "rpo": "DEFAULT"
+}

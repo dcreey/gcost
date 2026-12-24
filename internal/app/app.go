@@ -1,0 +1,193 @@
+// Package app wires prices, rules and facts into an estimate. Shared by the CLI, the hook and the MCP server.
+package app
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/dcreey/gcost/data"
+	"github.com/dcreey/gcost/internal/catalog"
+	"github.com/dcreey/gcost/internal/estimate"
+	"github.com/dcreey/gcost/internal/facts"
+	"github.com/dcreey/gcost/internal/parse"
+	"github.com/dcreey/gcost/internal/pricing"
+	"github.com/dcreey/gcost/internal/rules"
+)
+
+// Version is set at release time with -ldflags "-X github.com/dcreey/gcost/internal/app.Version=v1.2.3".
+var Version = "dev"
+
+// UserPricesPath is where `gcost update` writes fresher prices.
+func UserPricesPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "gcost", "prices.json")
+}
+
+// LoadPrices returns the newer of the embedded prices and the user's updated copy.
+func LoadPrices() (*pricing.Prices, string, error) {
+	emb, err := catalog.Parse(data.Prices)
+	if err != nil {
+		return nil, "", err
+	}
+	best, src := emb, "embedded"
+	if p := UserPricesPath(); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			if u, err := catalog.Parse(b); err == nil && u.FetchedTime().After(emb.FetchedTime()) {
+				best, src = u, p
+			}
+		}
+	}
+	return pricing.New(best), src, nil
+}
+
+// LoadRules reads the embedded ops.yaml.
+func LoadRules() (*rules.Ops, error) { return rules.Parse(data.Ops) }
+
+// Flags are gcost's own options.
+type Flags struct {
+	Yes     bool
+	JSON    bool
+	MaxCost float64 // negative: not set
+	Ov      estimate.Overrides
+}
+
+// DefaultFlags reads GCOST_MAX.
+func DefaultFlags() Flags {
+	f := Flags{MaxCost: -1, Ov: estimate.DefaultOverrides()}
+	if v := os.Getenv("GCOST_MAX"); v != "" {
+		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil {
+			f.MaxCost = n
+		}
+	}
+	return f
+}
+
+// ParseFlags reads gcost's flags from the front of args and returns the rest.
+func ParseFlags(args []string, f *Flags) ([]string, error) {
+	i := 0
+	val := func(name string) (string, error) {
+		a := args[i]
+		if _, v, ok := strings.Cut(a, "="); ok {
+			return v, nil
+		}
+		if i+1 >= len(args) {
+			return "", fmt.Errorf("%s needs a value", name)
+		}
+		i++
+		return args[i], nil
+	}
+	num := func(name string) (int64, error) {
+		v, err := val(name)
+		if err != nil {
+			return 0, err
+		}
+		n, err := parseCount(v)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %v", name, err)
+		}
+		return n, nil
+	}
+	for ; i < len(args); i++ {
+		a := args[i]
+		name, _, _ := strings.Cut(a, "=")
+		var err error
+		switch name {
+		case "--":
+			return args[i+1:], nil
+		case "--yes", "-y":
+			f.Yes = true
+		case "--json":
+			f.JSON = true
+		case "--offline":
+			f.Ov.NoLookup = true
+		case "--max-cost":
+			var v string
+			if v, err = val(name); err == nil {
+				f.MaxCost, err = strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64)
+			}
+		case "--class":
+			f.Ov.Class, err = val(name)
+		case "--location":
+			f.Ov.Location, err = val(name)
+		case "--location-type":
+			f.Ov.LocationType, err = val(name)
+		case "--egress":
+			f.Ov.EgressDest, err = val(name)
+		case "--objects":
+			f.Ov.Objects, err = num(name)
+		case "--bytes":
+			f.Ov.Bytes, err = num(name)
+		case "--local-files":
+			f.Ov.LocalFiles, err = num(name)
+		case "--local-bytes":
+			f.Ov.LocalBytes, err = num(name)
+		case "--soft-delete-days":
+			var v string
+			if v, err = val(name); err == nil {
+				f.Ov.SoftDeleteDays, err = strconv.ParseFloat(v, 64)
+			}
+		default:
+			return args[i:], nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+// parseCount reads 70000, 70k, 800KB, 56GB, 1.5TiB (decimal units unless "i").
+func parseCount(s string) (int64, error) {
+	s = strings.TrimSpace(strings.ReplaceAll(s, ",", ""))
+	mult := 1.0
+	units := []struct {
+		suf string
+		m   float64
+	}{{"KiB", 1 << 10}, {"MiB", 1 << 20}, {"GiB", 1 << 30}, {"TiB", 1 << 40},
+		{"KB", 1e3}, {"MB", 1e6}, {"GB", 1e9}, {"TB", 1e12}, {"k", 1e3}, {"K", 1e3}, {"M", 1e6}, {"G", 1e9}, {"B", 1}}
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suf) {
+			mult, s = u.m, strings.TrimSuffix(s, u.suf)
+			break
+		}
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || f < 0 {
+		return 0, fmt.Errorf("not a number: %q", s)
+	}
+	return int64(f * mult), nil
+}
+
+// Estimate parses a gcloud storage command line and prices it.
+func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.Command, error) {
+	cmd, err := parse.Parse(argv)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, psrc, err := LoadPrices()
+	if err != nil {
+		return nil, nil, err
+	}
+	o, err := LoadRules()
+	if err != nil {
+		return nil, nil, err
+	}
+	if src == nil {
+		live := facts.NewLive()
+		src = live
+	}
+	e := estimate.New(p, o, src, f.Ov)
+	b := e.Estimate(cmd)
+	if psrc != "embedded" {
+		b.PricesSource += " (updated copy " + psrc + ")"
+	} else {
+		b.PricesSource += " (built into gcost " + Version + ")"
+	}
+	return b, cmd, nil
+}

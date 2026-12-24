@@ -1,0 +1,259 @@
+// Command gcost estimates what a `gcloud storage` command will cost before it runs.
+//
+//	gcost [gcost flags] [gcloud] [storage] <command> [args]   estimate, confirm, then run
+//	gcost estimate [gcost flags] <command> [args]             estimate only, never runs
+//	gcost update                                              refresh prices
+//	gcost mcp                                                 MCP server (stdio) for AI agents
+//	gcost hook                                                Claude Code PreToolUse hook
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/dcreey/gcost/internal/app"
+	"github.com/dcreey/gcost/internal/catalog"
+	"github.com/dcreey/gcost/internal/estimate"
+	"github.com/dcreey/gcost/internal/hook"
+	"github.com/dcreey/gcost/internal/mcp"
+	"github.com/dcreey/gcost/internal/parse"
+)
+
+// Exit codes. A command that runs returns gcloud's own exit code.
+const (
+	exitUsage        = 2
+	exitDeclined     = 3 // the person said no, or nobody could be asked and --yes/--max-cost wasn't given
+	exitOverMax      = 4 // the estimate is above --max-cost / GCOST_MAX
+	exitNotEstimated = 5 // gcost couldn't price it and --max-cost was set without --yes
+	exitNoGcloud     = 127
+)
+
+const usage = `gcost: estimate what a gcloud storage command costs before it runs.
+
+Usage:
+  gcost [flags] [gcloud] [storage] <command> [args]   estimate, confirm, then run it
+  gcost estimate [flags] <command> [args]             estimate only (never runs anything)
+  gcost update                                        refresh prices (Catalog API or the published copy)
+  gcost mcp                                           MCP server on stdio for AI agents
+  gcost hook                                          Claude Code PreToolUse hook (reads the hook's JSON)
+  gcost version
+
+Flags (before the command):
+  --yes, -y                run without asking
+  --max-cost USD           run only if the estimate is at most USD; otherwise exit 4 (also GCOST_MAX)
+                           compares the expected total, or the worst case when confidence is low
+  --json                   print the bill as JSON (to stdout with "estimate", stderr otherwise)
+  --class CLASS            the bucket's storage class, if gcost can't read it
+  --location LOC           the bucket's location (us-central1, us, nam4, ...)
+  --location-type TYPE     region, dual-region or multi-region
+  --objects N, --bytes N   the bucket's object count and total size, if gcost can't read them
+  --local-files N, --local-bytes N   pretend the local source holds N files of this total size
+  --soft-delete-days N     the bucket's soft-delete retention
+  --egress DEST            where downloads go: worldwide (default), apac, china, australia, gcp
+  --offline                make no lookups at all (no gcloud, no Cloud Monitoring)
+
+Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-cost;
+5 not estimated with --max-cost; 127 gcloud missing.
+`
+
+func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	case "version", "--version":
+		fmt.Fprintln(stdout, "gcost", app.Version)
+		return 0
+	case "update":
+		return update(stdout, stderr)
+	case "mcp":
+		if err := mcp.Serve(stdin, stdout); err != nil {
+			fmt.Fprintln(stderr, "gcost mcp:", err)
+			return 1
+		}
+		return 0
+	case "hook":
+		return hook.Run(stdin, stdout, stderr)
+	case "estimate":
+		f := app.DefaultFlags()
+		rest, err := app.ParseFlags(args[1:], &f)
+		if err != nil || len(rest) == 0 {
+			fmt.Fprintln(stderr, "gcost estimate:", orUsage(err))
+			return exitUsage
+		}
+		b, _, err := app.Estimate(rest, f, nil)
+		if err != nil {
+			fmt.Fprintln(stderr, "gcost:", err)
+			return exitUsage
+		}
+		print(b, f.JSON, stdout)
+		return 0
+	}
+	return wrap(args, stdin, stdout, stderr)
+}
+
+func orUsage(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return "give a gcloud storage command, e.g. gcost estimate cp -r ./photos gs://my-bucket"
+}
+
+func print(b *estimate.Bill, asJSON bool, w io.Writer) {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", " ")
+		_ = enc.Encode(b)
+		return
+	}
+	fmt.Fprint(w, b.Text())
+}
+
+// wrap estimates, decides, then runs gcloud with the person's own arguments.
+func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	f := app.DefaultFlags()
+	rest, err := app.ParseFlags(args, &f)
+	if err != nil || len(rest) == 0 {
+		fmt.Fprintln(stderr, "gcost:", orUsage(err))
+		return exitUsage
+	}
+	b, _, err := app.Estimate(rest, f, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost:", err)
+		return exitUsage
+	}
+	print(b, f.JSON, stderr) // stderr: keep gcloud's stdout clean for pipes
+
+	switch b.Kind {
+	case "trivial", "not-storage":
+		return gcloud(rest, stdin, stdout, stderr)
+	case "not-estimated":
+		if f.Yes {
+			return gcloud(rest, stdin, stdout, stderr)
+		}
+		if f.MaxCost >= 0 {
+			fmt.Fprintln(stderr, "gcost: not run: gcost can't estimate this, and --max-cost needs an estimate. Add --yes to run it anyway.")
+			return exitNotEstimated
+		}
+		return confirm(rest, "gcost can't estimate this command. Run it anyway?", stdin, stdout, stderr)
+	}
+	if f.MaxCost >= 0 {
+		limit := b.Limit()
+		which := "expected total"
+		if b.Confidence == estimate.Low {
+			which = "worst case (confidence is low)"
+		}
+		if limit > f.MaxCost {
+			fmt.Fprintf(stderr, "gcost: not run: the %s %s is above the limit of %s.\n", which, estimate.Money(limit), estimate.Money(f.MaxCost))
+			return exitOverMax
+		}
+		return gcloud(rest, stdin, stdout, stderr)
+	}
+	if f.Yes {
+		return gcloud(rest, stdin, stdout, stderr)
+	}
+	q := fmt.Sprintf("Run it? Expected %s, worst case %s.", estimate.Money(b.Expected), estimate.Money(b.Worst))
+	return confirm(rest, q, stdin, stdout, stderr)
+}
+
+func isTerminal(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func confirm(rest []string, q string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if !isTerminal(stdin) {
+		fmt.Fprintln(stderr, "gcost: not run: nobody to ask. Pass --yes, or --max-cost USD (or set GCOST_MAX).")
+		return exitDeclined
+	}
+	fmt.Fprintf(stderr, "%s [y/N] ", q)
+	var ans string
+	fmt.Fscanln(stdin, &ans)
+	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+		fmt.Fprintln(stderr, "gcost: not run.")
+		return exitDeclined
+	}
+	return gcloud(rest, stdin, stdout, stderr)
+}
+
+// gcloud runs the person's command: their own words, with "gcloud" dropped and "storage" added if missing.
+func gcloud(rest []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	argv := rest
+	if len(argv) > 0 && (argv[0] == "gcloud" || strings.HasSuffix(argv[0], "/gcloud")) {
+		argv = argv[1:]
+	}
+	hasStorage := parse.HasStorageWord(argv)
+	if !hasStorage {
+		argv = append([]string{"storage"}, argv...)
+	}
+	cmd := exec.Command("gcloud", argv...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	err := cmd.Run()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &ee):
+		return ee.ExitCode()
+	case errors.Is(err, exec.ErrNotFound):
+		fmt.Fprintln(stderr, "gcost: gcloud is not installed or not on PATH (https://cloud.google.com/sdk/docs/install).")
+		return exitNoGcloud
+	}
+	fmt.Fprintln(stderr, "gcost:", err)
+	return 1
+}
+
+// update refreshes prices: the Catalog API with a gcloud token (free), else the repo's published copy.
+func update(stdout, stderr io.Writer) int {
+	client := &http.Client{Timeout: 60 * time.Second}
+	var f *catalog.File
+	tok, err := catalog.Token()
+	if err == nil {
+		f, err = catalog.FetchAPI(client, "", tok)
+	}
+	src := "Cloud Billing Catalog API"
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost update: Catalog API unavailable ("+firstLine(err.Error())+"); trying the published copy")
+		f, err = catalog.FetchPublished(client, catalog.PublishedURL)
+		src = catalog.PublishedURL
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost update: failed:", err, "\ngcost keeps using the prices built into it.")
+		return 1
+	}
+	path := app.UserPricesPath()
+	if path == "" {
+		fmt.Fprintln(stderr, "gcost update: no config directory to write to")
+		return 1
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		fmt.Fprintln(stderr, "gcost update:", err)
+		return 1
+	}
+	if err := catalog.WriteFile(path, f); err != nil {
+		fmt.Fprintln(stderr, "gcost update:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Updated %d Cloud Storage prices from %s (fetched %s) into %s\n", len(f.SKUs), src, f.Fetched, path)
+	return 0
+}
+
+func firstLine(s string) string { s, _, _ = strings.Cut(s, "\n"); return s }

@@ -1,0 +1,4 @@
+{"timeSeries": [
+ {"metric": {"labels": {"storage_class": "ARCHIVE", "type": "live-object"}}, "points": [
+   {"interval": {"endTime": "2026-12-24T12:00:00Z"}, "value": {"doubleValue": 56000000000}}]}
+]}
