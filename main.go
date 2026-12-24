@@ -4,7 +4,8 @@
 //	gcost estimate [gcost flags] <command> [args]             estimate only, never runs
 //	gcost update                                              refresh prices
 //	gcost mcp                                                 MCP server (stdio) for AI agents
-//	gcost hook                                                Claude Code PreToolUse hook
+//	gcost hook [--post]                                       Claude Code PreToolUse (PostToolUse) hook
+//	gcost spend [--json] [--since DATE] [--clear-pending]     what the ledger says was spent
 package main
 
 import (
@@ -23,6 +24,7 @@ import (
 	"github.com/dcreey/gcost/internal/catalog"
 	"github.com/dcreey/gcost/internal/estimate"
 	"github.com/dcreey/gcost/internal/hook"
+	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/mcp"
 	"github.com/dcreey/gcost/internal/parse"
 )
@@ -31,7 +33,7 @@ import (
 const (
 	exitUsage        = 2
 	exitDeclined     = 3 // the person said no, or nobody could be asked and --yes/--max-cost wasn't given
-	exitOverMax      = 4 // the estimate is above --max-cost / GCOST_MAX
+	exitOverMax      = 4 // the estimate is above --max-cost / GCOST_MAX, or would break GCOST_BUDGET
 	exitNotEstimated = 5 // gcost couldn't price it and --max-cost was set without --yes
 	exitNoGcloud     = 127
 )
@@ -44,6 +46,9 @@ Usage:
   gcost update                                        refresh prices (Catalog API or the published copy)
   gcost mcp                                           MCP server on stdio for AI agents
   gcost hook                                          Claude Code PreToolUse hook (reads the hook's JSON)
+  gcost hook --post                                   Claude Code PostToolUse hook: marks what ran
+  gcost spend [--json] [--since 2026-12-01]           what gcost let run, against your budget
+  gcost spend --clear-pending                         stop counting pending entries over a day old
   gcost version
 
 Flags (before the command):
@@ -51,6 +56,9 @@ Flags (before the command):
   --max-cost USD           run only if the estimate is at most USD; otherwise exit 4 (also GCOST_MAX)
                            compares the expected total, or the worst case when confidence is low
   --json                   print the bill as JSON (to stdout with "estimate", stderr otherwise)
+  --dry-run                estimate only, like "gcost estimate"
+  --budget LIMITS          spending limits such as 5/day,20/week,50/month (also GCOST_BUDGET);
+                           added to GCOST_BUDGET's, so it can only make them stricter
   --class CLASS            the bucket's storage class, if gcost can't read it
   --location LOC           the bucket's location (us-central1, us, nam4, ...)
   --location-type TYPE     region, dual-region or multi-region
@@ -60,7 +68,10 @@ Flags (before the command):
   --egress DEST            where downloads go: worldwide (default), apac, china, australia, gcp
   --offline                make no lookups at all (no gcloud, no Cloud Monitoring)
 
-Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-cost;
+Every command gcost runs is recorded in a local ledger (GCOST_HOME, default the user config
+folder's gcost/ledger.jsonl); estimates are not. See "Spending limits" in the README.
+
+Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-cost or the budget;
 5 not estimated with --max-cost; 127 gcloud missing.
 `
 
@@ -88,6 +99,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "hook":
 		return hook.Run(stdin, stdout, stderr)
+	case "spend":
+		return spend(args[1:], stdout, stderr)
 	case "estimate":
 		f := app.DefaultFlags()
 		rest, err := app.ParseFlags(args[1:], &f)
@@ -136,22 +149,31 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "gcost:", err)
 		return exitUsage
 	}
+	if f.DryRun {
+		print(b, f.JSON, stdout)
+		return 0
+	}
 	print(b, f.JSON, stderr) // stderr: keep gcloud's stdout clean for pipes
 
+	if b.Kind == "not-storage" {
+		return gcloud(rest, false, stdin, stdout, stderr) // not a storage command: not gcost's to count
+	}
+	g := newGuard(b, rest, f, stderr)
+	if code := g.check(); code != 0 {
+		return code // over budget: refuse before anyone is asked
+	}
 	switch b.Kind {
-	case "not-storage":
-		return gcloud(rest, false, stdin, stdout, stderr)
 	case "trivial":
-		return gcloud(rest, true, stdin, stdout, stderr)
+		return g.run(stdin, stdout)
 	case "not-estimated":
 		if f.Yes {
-			return gcloud(rest, true, stdin, stdout, stderr)
+			return g.run(stdin, stdout)
 		}
 		if f.MaxCost >= 0 {
 			fmt.Fprintln(stderr, "gcost: not run: gcost can't estimate this, and --max-cost needs an estimate. Add --yes to run it anyway.")
 			return exitNotEstimated
 		}
-		return confirm(rest, "gcost can't estimate this command. Run it anyway?", stdin, stdout, stderr)
+		return g.confirm("gcost can't estimate this command. Run it anyway?", stdin, stdout)
 	}
 	if f.MaxCost >= 0 {
 		limit := b.Limit()
@@ -163,16 +185,152 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "gcost: not run: the %s %s is above the limit of %s.\n", which, estimate.Money(limit), estimate.Money(f.MaxCost))
 			return exitOverMax
 		}
-		return gcloud(rest, true, stdin, stdout, stderr)
+		return g.run(stdin, stdout)
 	}
 	if f.Yes {
-		return gcloud(rest, true, stdin, stdout, stderr)
+		return g.run(stdin, stdout)
 	}
 	q := fmt.Sprintf("Run it? Expected %s, worst case %s.", estimate.Money(b.Expected), estimate.Money(b.Worst))
-	return confirm(rest, q, stdin, stdout, stderr)
+	return g.confirm(q, stdin, stdout)
 }
 
-func isTerminal(r io.Reader) bool {
+// guard checks a command against the budget and records it in the ledger. Every path that runs a
+// storage command goes through guard.run, and nothing else records, so estimates never count.
+type guard struct {
+	b        *estimate.Bill
+	rest     []string
+	stderr   io.Writer
+	led      *ledger.Ledger
+	ledErr   error
+	limits   []ledger.Limit
+	session  string
+	expected float64
+	worst    float64
+	note     string
+}
+
+func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *guard {
+	g := &guard{b: b, rest: rest, stderr: stderr, session: os.Getenv("GCOST_SESSION")}
+	g.expected, g.worst, g.note = app.Charge(b)
+	limits, err := ledger.LimitsFromEnv()
+	if err != nil {
+		g.ledErr = err
+	}
+	g.limits = append(limits, f.Budget...)
+	g.led, err = ledger.Open()
+	if err != nil && g.ledErr == nil {
+		g.ledErr = err
+	}
+	return g
+}
+
+func (g *guard) entry(s ledger.State) ledger.Entry {
+	words := append([]string{"gcloud"}, gcloudArgs(g.rest, true)...)
+	return ledger.Entry{Source: ledger.Wrapper, State: s, Command: ledger.Redact(strings.Join(words, " ")),
+		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note}
+}
+
+// broken reports a ledger that can't be used. Without a budget gcost runs anyway (it never blocks
+// a person because of its own bookkeeping); with one it refuses, because it can't check it.
+func (g *guard) broken(err error) int {
+	if len(g.limits) == 0 && !strings.HasPrefix(err.Error(), "GCOST_BUDGET") {
+		fmt.Fprintln(g.stderr, "gcost: warning: not recorded in the ledger:", err)
+		return 0
+	}
+	fmt.Fprintln(g.stderr, "gcost: not run: gcost can't check your budget:", err)
+	return exitOverMax
+}
+
+func (g *guard) over(entries []ledger.Entry) []ledger.Over {
+	return ledger.Check(entries, g.limits, g.led.Now(), g.session, g.expected)
+}
+
+func (g *guard) refuse(o []ledger.Over) int {
+	fmt.Fprintln(g.stderr, "gcost: not run: over budget:")
+	for _, x := range o {
+		fmt.Fprintln(g.stderr, "  "+x.String())
+	}
+	fmt.Fprintln(g.stderr, ledger.RaiseHint)
+	return exitOverMax
+}
+
+// check refuses a command that would break the budget, before anyone is asked about it.
+func (g *guard) check() int {
+	if g.ledErr != nil {
+		return g.broken(g.ledErr)
+	}
+	if len(g.limits) == 0 {
+		return 0
+	}
+	entries, err := g.led.Read()
+	if err != nil {
+		return g.broken(err)
+	}
+	if o := g.over(entries); len(o) > 0 {
+		return g.refuse(o)
+	}
+	return 0
+}
+
+// run checks the budget again and records the command as pending in one locked step, runs it,
+// then records how it ended.
+func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
+	if g.ledErr != nil {
+		if code := g.broken(g.ledErr); code != 0 {
+			return code
+		}
+		return gcloud(g.rest, true, stdin, stdout, g.stderr)
+	}
+	var id string
+	var o []ledger.Over
+	err := g.led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
+		if o = g.over(entries); len(o) > 0 {
+			return nil
+		}
+		id = tx.Add(g.entry(ledger.Pending)).ID
+		return nil
+	})
+	if err != nil {
+		if code := g.broken(err); code != 0 {
+			return code
+		}
+	}
+	if len(o) > 0 {
+		return g.refuse(o)
+	}
+	if g.note != "" {
+		fmt.Fprintln(g.stderr, "gcost: "+g.note+".")
+	}
+	code := gcloud(g.rest, true, stdin, stdout, g.stderr)
+	if id != "" {
+		if err := g.led.Finish(id, code); err != nil {
+			fmt.Fprintln(g.stderr, "gcost: warning: couldn't record how the command ended:", err)
+		}
+	}
+	return code
+}
+
+// confirm asks the person. A no is recorded as declined: it counts toward repetition, never spend.
+func (g *guard) confirm(q string, stdin io.Reader, stdout io.Writer) int {
+	if !isTerminal(stdin) {
+		fmt.Fprintln(g.stderr, "gcost: not run: nobody to ask. Pass --yes, or --max-cost USD (or set GCOST_MAX).")
+		return exitDeclined
+	}
+	fmt.Fprintf(g.stderr, "%s [y/N] ", q)
+	var ans string
+	fmt.Fscanln(stdin, &ans)
+	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+		fmt.Fprintln(g.stderr, "gcost: not run.")
+		if g.ledErr == nil {
+			_, _ = g.led.Add(g.entry(ledger.Declined))
+		}
+		return exitDeclined
+	}
+	return g.run(stdin, stdout)
+}
+
+// isTerminal reports whether r is a terminal to ask in. Tests replace it.
+var isTerminal = func(r io.Reader) bool {
 	f, ok := r.(*os.File)
 	if !ok {
 		return false
@@ -181,19 +339,71 @@ func isTerminal(r io.Reader) bool {
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
-func confirm(rest []string, q string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if !isTerminal(stdin) {
-		fmt.Fprintln(stderr, "gcost: not run: nobody to ask. Pass --yes, or --max-cost USD (or set GCOST_MAX).")
-		return exitDeclined
+// spend prints what the ledger says was spent.
+func spend(args []string, stdout, stderr io.Writer) int {
+	asJSON, clear := false, false
+	var since *time.Time
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, v, hasV := strings.Cut(a, "=")
+		switch name {
+		case "--json":
+			asJSON = true
+		case "--clear-pending":
+			clear = true
+		case "--since":
+			if !hasV {
+				if i+1 >= len(args) {
+					fmt.Fprintln(stderr, "gcost spend: --since needs a date, e.g. 2026-12-01")
+					return exitUsage
+				}
+				i++
+				v = args[i]
+			}
+			t, err := time.ParseInLocation("2006-01-02", v, time.Local)
+			if err != nil {
+				fmt.Fprintln(stderr, "gcost spend: --since: write the date as 2026-12-01")
+				return exitUsage
+			}
+			since = &t
+		default:
+			fmt.Fprintf(stderr, "gcost spend: unknown flag %q\n", a)
+			return exitUsage
+		}
 	}
-	fmt.Fprintf(stderr, "%s [y/N] ", q)
-	var ans string
-	fmt.Fscanln(stdin, &ans)
-	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
-		fmt.Fprintln(stderr, "gcost: not run.")
-		return exitDeclined
+	led, err := ledger.Open()
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost spend:", err)
+		return 1
 	}
-	return gcloud(rest, true, stdin, stdout, stderr)
+	if clear {
+		n, err := led.ClearPending(24 * time.Hour)
+		if err != nil {
+			fmt.Fprintln(stderr, "gcost spend:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Marked %d pending entries older than a day as unknown; they no longer count.\n", n)
+		return 0
+	}
+	entries, err := led.Read()
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost spend:", err)
+		return 1
+	}
+	limits, err := ledger.LimitsFromEnv()
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost spend:", err)
+	}
+	now := led.Now()
+	s := ledger.Summarize(led.Path, entries, limits, now, since)
+	if asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", " ")
+		_ = enc.Encode(s)
+		return 0
+	}
+	fmt.Fprint(stdout, s.Text(now))
+	return 0
 }
 
 // gcloudArgs is what gcost passes to gcloud: the person's own words with a leading "gcloud"

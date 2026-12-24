@@ -12,6 +12,7 @@ import (
 	"github.com/dcreey/gcost/internal/catalog"
 	"github.com/dcreey/gcost/internal/estimate"
 	"github.com/dcreey/gcost/internal/facts"
+	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/parse"
 	"github.com/dcreey/gcost/internal/pricing"
 	"github.com/dcreey/gcost/internal/rules"
@@ -53,7 +54,9 @@ func LoadRules() (*rules.Ops, error) { return rules.Parse(data.Ops) }
 type Flags struct {
 	Yes     bool
 	JSON    bool
-	MaxCost float64 // negative: not set
+	MaxCost float64        // negative: not set
+	DryRun  bool           // estimate only, like `gcost estimate`
+	Budget  []ledger.Limit // from --budget: added to GCOST_BUDGET's limits, so it can only tighten them
 	Ov      estimate.Overrides
 }
 
@@ -106,6 +109,16 @@ func ParseFlags(args []string, f *Flags) ([]string, error) {
 			f.JSON = true
 		case "--offline":
 			f.Ov.NoLookup = true
+		case "--dry-run":
+			f.DryRun = true
+		case "--budget":
+			var v string
+			var l []ledger.Limit
+			if v, err = val(name); err == nil {
+				if l, err = ledger.ParseBudget(v); err == nil {
+					f.Budget = append(f.Budget, l...)
+				}
+			}
 		case "--max-cost":
 			var v string
 			if v, err = val(name); err == nil {
@@ -190,4 +203,37 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 		b.PricesSource += " (built into gcost " + Version + ")"
 	}
 	return b, cmd, nil
+}
+
+// Charge is what a command counts as in the ledger: its expected and worst cost. A command gcost
+// can't price counts at its worst case if it has one, otherwise GCOST_UNKNOWN_COST (default
+// $0.10), and the note says so.
+func Charge(b *estimate.Bill) (expected, worst float64, note string) {
+	if b.Kind != "not-estimated" {
+		return b.Expected, b.Worst, ""
+	}
+	if b.Worst > 0 {
+		return b.Worst, b.Worst, "gcost can't estimate this command; it counts at its worst case, " + estimate.Money(b.Worst)
+	}
+	u := ledger.UnknownCost()
+	return u, u, "gcost can't estimate this command; it counts as " + estimate.Money(u) + " (GCOST_UNKNOWN_COST)"
+}
+
+// BucketsIn names the buckets a command touches, comma-separated.
+func BucketsIn(words []string) string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range words {
+		if _, v, ok := strings.Cut(w, "="); ok && strings.HasPrefix(w, "-") {
+			w = v
+		}
+		if !parse.IsCloud(w) {
+			continue
+		}
+		if b, _ := parse.SplitURL(w); b != "" && !seen[b] {
+			seen[b] = true
+			out = append(out, b)
+		}
+	}
+	return strings.Join(out, ",")
 }

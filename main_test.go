@@ -3,9 +3,25 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dcreey/gcost/internal/ledger"
 )
+
+// TestMain keeps every test away from the real ledger.
+func TestMain(m *testing.M) {
+	dir, _ := os.MkdirTemp("", "gcost-test")
+	os.Setenv("GCOST_HOME", dir)
+	os.Unsetenv("GCOST_BUDGET")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 func runCLI(args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
@@ -90,5 +106,164 @@ func TestGcloudArgs(t *testing.T) {
 		if got := strings.Join(gcloudArgs(strings.Fields(c.in), c.storage), " "); got != c.want {
 			t.Errorf("%q -> %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// fakeGcloud puts a gcloud on PATH that records its arguments and exits with code, so no test can
+// reach the real one. It returns the file the calls are written to.
+func fakeGcloud(t *testing.T, code int) string {
+	t.Helper()
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$@\" >> %q\nexit %d\n", calls, code)
+	if err := os.WriteFile(filepath.Join(dir, "gcloud"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("GCOST_HOME", t.TempDir())
+	t.Setenv("GCOST_BUDGET", "")
+	t.Setenv("GCOST_SESSION", "")
+	return calls
+}
+
+// calls lists the commands gcost ran, leaving out its own local `gcloud config list` read.
+func calls(path string) []string {
+	b, _ := os.ReadFile(path)
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if l != "" && !strings.HasPrefix(l, "config list --format=json") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func entries(t *testing.T) []ledger.Entry {
+	t.Helper()
+	l, err := ledger.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, err := l.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return es
+}
+
+var photoCp = append(append([]string{}, photo...), "cp", "-r", "./photos", "gs://bucket")
+
+func TestWrapperRecordsWhatRuns(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...)
+	if code != 0 || len(calls(c)) != 1 || calls(c)[0] != "storage cp -r ./photos gs://bucket" {
+		t.Fatalf("code %d calls %v: %s", code, calls(c), errs)
+	}
+	es := entries(t)
+	if len(es) != 1 || es[0].State != ledger.Ran || *es[0].Exit != 0 || es[0].Source != ledger.Wrapper ||
+		es[0].Bucket != "bucket" || es[0].Command != "gcloud storage cp -r ./photos gs://bucket" || es[0].Expected < 4 || es[0].Worst < es[0].Expected {
+		t.Fatalf("%+v", es)
+	}
+	c = fakeGcloud(t, 7)
+	if code, _, _ := runCLI(append([]string{"--yes"}, photoCp...)...); code != 7 {
+		t.Fatalf("gcloud's exit code: %d", code)
+	}
+	if es := entries(t); len(es) != 1 || es[0].State != ledger.Failed || *es[0].Exit != 7 || es[0].Counts() {
+		t.Fatalf("%+v", es)
+	}
+}
+
+func TestEstimatesAreNeverRecorded(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	runCLI(append([]string{"estimate"}, photoCp...)...)
+	runCLI(append([]string{"estimate", "--json"}, photoCp...)...)
+	if code, out, _ := runCLI(append([]string{"--dry-run"}, photoCp...)...); code != 0 || !strings.Contains(out, "Expected total") {
+		t.Errorf("--dry-run prints the bill: %d %s", code, out)
+	}
+	runCLI(photoCp...)                                         // nobody to ask
+	runCLI(append([]string{"--max-cost", "1"}, photoCp...)...) // over --max-cost
+	if es := entries(t); len(es) != 0 || len(calls(c)) != 0 {
+		t.Fatalf("recorded %+v, ran %v", es, calls(c))
+	}
+	// A command that isn't a storage command passes through and isn't gcost's to count.
+	if code, _, _ := runCLI("gcloud", "config", "list"); code != 0 || len(calls(c)) != 1 || len(entries(t)) != 0 {
+		t.Fatalf("passthrough: %d %v %v", code, calls(c), entries(t))
+	}
+}
+
+func TestBudgetRefuses(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	t.Setenv("GCOST_BUDGET", "6/day")
+	if code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...); code != 0 {
+		t.Fatalf("first run (about $4.30) is under $6: %d %s", code, errs)
+	}
+	code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...)
+	if code != exitOverMax || !strings.Contains(errs, "over budget") || !strings.Contains(errs, "of the $6/day limit") || !strings.Contains(errs, "GCOST_BUDGET") {
+		t.Fatalf("second run: %d %s", code, errs)
+	}
+	if len(calls(c)) != 1 || len(entries(t)) != 1 {
+		t.Fatalf("the refused command must not run or be recorded: %v", calls(c))
+	}
+	// --budget can only make it stricter: asking for more doesn't raise GCOST_BUDGET.
+	if code, _, _ := runCLI(append([]string{"--yes", "--budget", "1000/day"}, photoCp...)...); code != exitOverMax {
+		t.Fatalf("--budget raised the limit: %d", code)
+	}
+	t.Setenv("GCOST_BUDGET", "")
+	if code, _, _ := runCLI(append([]string{"--yes", "--budget", "5/day"}, photoCp...)...); code != exitOverMax {
+		t.Fatalf("--budget alone applies: %d", code)
+	}
+	// A broken GCOST_BUDGET refuses rather than running unchecked.
+	t.Setenv("GCOST_BUDGET", "lots")
+	if code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...); code != exitOverMax || !strings.Contains(errs, "GCOST_BUDGET") {
+		t.Fatalf("broken budget: %d %s", code, errs)
+	}
+}
+
+func TestDeclinedPromptIsRecordedButNotSpent(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	defer func(f func(io.Reader) bool) { isTerminal = f }(isTerminal)
+	isTerminal = func(io.Reader) bool { return true }
+	var out, errb bytes.Buffer
+	if code := run(photoCp, strings.NewReader("n\n"), &out, &errb); code != exitDeclined {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	es := entries(t)
+	if len(es) != 1 || es[0].State != ledger.Declined || es[0].Counts() || len(calls(c)) != 0 {
+		t.Fatalf("%+v", es)
+	}
+	if code := run(photoCp, strings.NewReader("y\n"), &out, &errb); code != 0 || len(calls(c)) != 1 {
+		t.Fatalf("yes runs it: %d", code)
+	}
+}
+
+func TestUnknownCostIsCounted(t *testing.T) {
+	fakeGcloud(t, 0)
+	t.Setenv("GCOST_UNKNOWN_COST", "")
+	code, _, errs := runCLI("--yes", "--offline", "storage", "buckets", "relocate", "gs://b", "--location=us")
+	if code != 0 || !strings.Contains(errs, "counts as $0.1000 (GCOST_UNKNOWN_COST)") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if es := entries(t); len(es) != 1 || es[0].Expected != 0.10 || es[0].State != ledger.Ran {
+		t.Fatalf("%+v", es)
+	}
+}
+
+func TestSpendCommand(t *testing.T) {
+	fakeGcloud(t, 0)
+	runCLI(append([]string{"--yes"}, photoCp...)...)
+	code, out, _ := runCLI("spend")
+	if code != 0 || !strings.Contains(out, "Last 24 hours:") || !strings.Contains(out, "gs://bucket") {
+		t.Fatalf("%d %s", code, out)
+	}
+	code, out, _ = runCLI("spend", "--json", "--since", "2000-01-01")
+	var s ledger.Summary
+	if code != 0 || json.Unmarshal([]byte(out), &s) != nil || len(s.Top) != 1 {
+		t.Fatalf("json: %d %s", code, out)
+	}
+	if code, out, _ := runCLI("spend", "--clear-pending"); code != 0 || !strings.Contains(out, "Marked 0") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, _, _ := runCLI("spend", "--since", "yesterday"); code != exitUsage {
+		t.Error("bad date")
 	}
 }
