@@ -378,3 +378,40 @@ func TestMCPApprovalUsedOnceByHookAndWrapper(t *testing.T) {
 		t.Fatal("expired approval used")
 	}
 }
+
+// The owner's 2¢ test: uploads of a cent each (plus soft-delete fractions) against 0.02/day.
+func TestTwoCentLimit(t *testing.T) {
+	e := newEnv(t)
+	e.bucket("lab-test", "STANDARD", "us-central1", "region", 7)
+	e.objects("lab-test", 0, 0)
+	e.vars["GCOST_BUDGET"] = "0.02/day"
+	cent := []string{"--local-files", "2000", "--local-bytes", "2MB", "cp", "-r", "./photos", "gs://lab-test"}
+	if b := e.estimate(cent...); b.Expected < 0.01 || b.Expected > 0.0101 {
+		t.Fatalf("a cent: %v", b.Expected)
+	}
+	// $0.01, then $0.01 more reaches $0.02 exactly: within the limit.
+	for i := 1; i <= 2; i++ {
+		if code, _, errs := e.gcostDevNull(append([]string{"--yes"}, cent...)...); code != 0 {
+			t.Fatalf("command %d: %d %s", i, code, errs)
+		}
+	}
+	// The hook agrees: after the two, a third asks, and its total reads more than the limit.
+	e.files("photos", 2000, 1000)
+	d, r := e.hook(false, "s", "", "gcloud storage cp -r ./photos gs://lab-test", nil)
+	if d != "ask" || !strings.Contains(r, "for a total of $0.03") {
+		t.Fatalf("third: %s %s", d, r)
+	}
+}
+
+// Stdin from /dev/null (an agent's Bash tool): over budget, no prompt, exit 4, nothing declined.
+func TestNoTerminalOverBudgetDevNull(t *testing.T) {
+	e, _ := dimeEnv(t)
+	e.vars["GCOST_BUDGET"] = "0.05/day"
+	code, _, errs := e.gcostDevNull(append([]string{"--yes"}, dime...)...)
+	if code != 4 || strings.Contains(errs, "[y/N]") || !strings.Contains(errs, "over budget") || !strings.Contains(errs, "--yes doesn't approve it") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if es := e.entries(); len(es) != 0 || len(e.ran()) != 0 {
+		t.Fatalf("recorded %+v, ran %v", es, e.ran())
+	}
+}

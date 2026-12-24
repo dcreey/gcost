@@ -328,3 +328,18 @@ func TestGcostGcloud(t *testing.T) {
 		t.Fatalf("%d %q", code, errs)
 	}
 }
+
+// /dev/null is a character device but not a terminal: nobody can be asked.
+func TestDevNullIsNotATerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if isTerminal(f) {
+		t.Fatal("stdin from /dev/null counted as a terminal")
+	}
+	if isTerminal(strings.NewReader("y\n")) {
+		t.Fatal("a pipe is not a terminal")
+	}
+}

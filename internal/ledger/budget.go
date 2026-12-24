@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -156,9 +157,23 @@ type Over struct {
 }
 
 func (o Over) String() string {
+	total := o.Spent.Expected + o.Adds
+	m := money
+	if money(total) == money(o.Limit.Amount) {
+		m = money4 // never show an over-limit total that reads the same as the limit
+	}
 	return fmt.Sprintf("spent %s %s (worst case %s) of the %s limit; this adds %s, for a total of %s",
-		money(o.Spent.Expected), o.Limit.Label(), money(o.Spent.Worst), o.Limit, money(o.Adds), money(o.Spent.Expected+o.Adds))
+		m(o.Spent.Expected), o.Limit.Label(), m(o.Spent.Worst), o.Limit, m(o.Adds), m(total))
 }
+
+// overLimit compares at the precision a person sees, a hundredth of a cent: soft-delete
+// fractions of a cent don't tip $0.01 + $0.01 over a $0.02 limit, and reaching the limit exactly
+// is within it.
+func overLimit(total, limit float64) bool {
+	return math.Round(total*1e4) > math.Round(limit*1e4)
+}
+
+func money4(v float64) string { return "$" + strconv.FormatFloat(v, 'f', 4, 64) }
 
 // OverBudgetMode is GCOST_OVER_BUDGET: "ask" (the default: the person decides) or "deny".
 func OverBudgetMode() string {
@@ -177,7 +192,7 @@ func Check(entries []Entry, limits []Limit, now time.Time, session string, adds 
 			continue
 		}
 		s := Spend(entries, l, now, session)
-		if s.Expected+adds > l.Amount+1e-9 {
+		if overLimit(s.Expected+adds, l.Amount) {
 			out = append(out, Over{Limit: l, Spent: s, Adds: adds})
 		}
 	}

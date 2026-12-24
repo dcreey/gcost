@@ -370,3 +370,22 @@ func TestApprovals(t *testing.T) {
 		t.Error("deny")
 	}
 }
+
+// $0.01 + $0.01 against $0.02 is within it, even with soft-delete fractions of a cent.
+func TestAtTheLimitIsWithin(t *testing.T) {
+	lim, _ := ParseBudget("0.02/day")
+	es := []Entry{{Time: t0, State: Ran, Expected: 0.0100004}}
+	if o := Check(es, lim, t0, "", 0.0100004); len(o) != 0 {
+		t.Fatalf("at the limit: %v", o)
+	}
+	o := Check(es, lim, t0, "", 0.0101)
+	if len(o) != 1 {
+		t.Fatal("a hundredth of a cent over is over")
+	}
+	if s := o[0].String(); !strings.Contains(s, "for a total of $0.0201") {
+		t.Errorf("an over total must not read as the limit: %s", s)
+	}
+	if !overLimit(0.03, 0.02) || overLimit(0.02, 0.02) || overLimit(0.020049, 0.02) {
+		t.Error("overLimit")
+	}
+}

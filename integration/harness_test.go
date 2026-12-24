@@ -183,6 +183,28 @@ func (e *env) gcost(stdin string, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
+// gcostDevNull runs the built binary with stdin from /dev/null, as an agent's shell does.
+func (e *env) gcostDevNull(args ...string) (int, string, string) {
+	e.t.Helper()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer null.Close()
+	cmd := exec.Command(filepath.Join(bin, "gcost"), args...)
+	cmd.Dir, cmd.Env, cmd.Stdin = e.work, e.environ(), null
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err = cmd.Run()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		e.t.Fatal(err)
+	}
+	return code, out.String(), errb.String()
+}
+
 // Bill is the part of `--json` the tests read.
 type Bill struct {
 	Kind       string  `json:"kind"`

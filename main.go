@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -376,14 +377,30 @@ func (g *guard) confirm(q string, stdin io.Reader, stdout io.Writer) int {
 	return g.run(stdin, stdout)
 }
 
-// isTerminal reports whether r is a terminal to ask in. Tests replace it.
+// isTerminal reports whether there's a person to ask: stdin is a terminal, not merely a
+// character device (/dev/null is one too), and the controlling terminal /dev/tty opens. Tests
+// replace it.
 var isTerminal = func(r io.Reader) bool {
 	f, ok := r.(*os.File)
 	if !ok {
 		return false
 	}
 	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(st, null) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true // no /dev/tty; a console stdin is a character device
+	}
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	tty.Close()
+	return true
 }
 
 // spend prints what the ledger says was spent.

@@ -140,11 +140,11 @@ const (
 func elicitSetup(t *testing.T) *ledger.Ledger {
 	t.Helper()
 	t.Setenv("GCOST_HOME", t.TempDir())
-	t.Setenv("GCOST_BUDGET", "1/day")
+	t.Setenv("GCOST_BUDGET", "0.99/day")
 	t.Setenv("GCOST_OVER_BUDGET", "")
 	t.Setenv("GCOST_NOW", "2026-12-24T12:00:00Z")
 	t.Setenv("GCOST_APPROVAL_TTL", "")
-	// 20,000 one-shot uploads into Archive: $1 of writes, over a $1 budget with the minimum storage.
+	// 20,000 one-shot uploads into Archive: $1 of writes, over a $0.99 budget.
 	sizes := make([]int64, 20000)
 	Source = &facts.Fake{BucketErr: map[string]error{"b": facts.ErrDenied("storage.buckets.get")}, LocalSet: &facts.Local{Files: 20000, Bytes: 20000, Sizes: sizes}}
 	t.Cleanup(func() { Source = nil })
