@@ -1,0 +1,8 @@
+# Secrets never go in the repo.
+.env
+.env.*
+# Build output
+/gcost
+/dist/
+# Local clutter
+.DS_Store

@@ -1,0 +1,98 @@
+{
+  "_about": "How gcloud storage commands turn into billed Cloud Storage operations. Written in JSON syntax, which is valid YAML, so gcost reads it with Go's standard library (no YAML parser). Every rule cites the page it comes from and the date it was checked. gcost reads methods, gcloud, minimumDays, softDeleteDefaultDays, listPageSize and worstCase from this file; rules are shown as citations on the bill. tools/dochash re-checks the sources monthly.",
+  "checked": "2026-12-24",
+  "gcloudVersion": "Google Cloud SDK 588.0.0",
+
+  "sources": {
+    "pricing": "https://cloud.google.com/storage/pricing",
+    "pricing-examples": "https://cloud.google.com/storage/pricing-examples",
+    "soft-delete": "https://docs.cloud.google.com/storage/docs/soft-delete",
+    "objects-list": "https://docs.cloud.google.com/storage/docs/json_api/v1/objects/list",
+    "composite": "https://docs.cloud.google.com/storage/docs/parallel-composite-uploads",
+    "gcloud-properties": "https://docs.cloud.google.com/sdk/gcloud/reference/topic/configurations",
+    "monitoring-metrics": "https://docs.cloud.google.com/monitoring/api/metrics_gcp_p_z",
+    "monitoring-pricing": "https://cloud.google.com/stackdriver/pricing",
+    "catalog-api": "https://docs.cloud.google.com/billing/docs/reference/rest/v1/services.skus/list"
+  },
+
+  "methods": {
+    "storage.objects.insert":   {"class": "A", "source": "pricing", "note": "storage.*.insert. A resumable upload of one object is billed as one Class A operation, however many requests it takes."},
+    "storage.objects.patch":    {"class": "A", "source": "pricing"},
+    "storage.objects.update":   {"class": "A", "source": "pricing"},
+    "storage.objects.copy":     {"class": "A", "source": "pricing"},
+    "storage.objects.rewrite":  {"class": "A", "source": "pricing", "note": "One rewrite of one object is one Class A operation, even when it takes several requests."},
+    "storage.objects.compose":  {"class": "A", "source": "pricing"},
+    "storage.objects.move":     {"class": "A", "source": "pricing"},
+    "storage.objects.restore":  {"class": "A", "source": "pricing", "note": "In soft-delete buckets, restores are charged at the Standard rate."},
+    "storage.objects.list":     {"class": "A", "source": "pricing", "note": "Billed at the bucket's default storage class. Up to 1,000 entries (objects plus prefixes) per page."},
+    "storage.buckets.list":     {"class": "A", "source": "pricing", "note": "Always the Class A Standard rate."},
+    "storage.buckets.patch":    {"class": "A", "source": "pricing"},
+    "storage.buckets.insert":   {"class": "A", "source": "pricing"},
+    "storage.buckets.setIamPolicy": {"class": "A", "source": "pricing"},
+    "storage.objects.get":      {"class": "B", "source": "pricing", "note": "Metadata and media reads alike; a sliced download makes one ranged get per slice."},
+    "storage.buckets.get":      {"class": "B", "source": "pricing", "note": "Billed at the bucket's default storage class."},
+    "storage.buckets.getIamPolicy": {"class": "B", "source": "pricing"},
+    "storage.objects.delete":   {"class": "free", "source": "pricing", "note": "Free as an operation, but early-delete charges apply below the minimum storage duration, and soft delete keeps billing storage for the retention period."},
+    "storage.buckets.delete":   {"class": "free", "source": "pricing"}
+  },
+
+  "gcloud": {
+    "_source": "gcloud SDK 588.0.0: lib/googlecloudsdk/core/properties.py (defaults), command_lib/storage/optimize_parameters_util.py (sliced downloads), command_lib/storage/tasks/cp/parallel_composite_upload_util.py (when composite uploads are used). Property descriptions: gcloud-properties.",
+    "resumableThreshold": 8388608,
+    "parallelCompositeThreshold": 157286400,
+    "parallelCompositeComponentSize": 52428800,
+    "maxComposeComponents": 32,
+    "slicedDownloadThresholdMultiFile": 10485760,
+    "slicedDownloadThresholdSingleFile": 52428800,
+    "slicedDownloadComponentSize": 5242880,
+    "slicedDownloadMaxComponentsMultiFile": 10,
+    "slicedDownloadMaxComponentsSingleFile": 8,
+    "maxRetries": 23,
+    "rsyncListChunkSize": 32000
+  },
+
+  "listPageSize": 1000,
+  "minimumDays": {"STANDARD": 0, "NEARLINE": 30, "COLDLINE": 90, "ARCHIVE": 365, "DURABLE_REDUCED_AVAILABILITY": 0},
+  "softDeleteDefaultDays": 7,
+
+  "worstCase": {
+    "_about": "gcost's own assumptions for the worst-case column, not Google's. Failed requests (4xx, 5xx) are not billed, but a request that succeeded and timed out on the client is retried and billed twice; gcloud retries up to 23 times.",
+    "retryFraction": 0.10
+  },
+
+  "rules": [
+    {"id": "op-classes", "text": "Inserts, patches, copies, rewrites, composes, restores and listings are Class A; gets are Class B; deletes are free.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "op-rate-by-class", "text": "An object operation is billed at the object's storage class; a bucket operation (listing objects, getting the bucket) at the bucket's default class; listing buckets always at Class A Standard. Changing an object's class is billed at the destination class's Class A rate. Autoclass buckets: operations at the Standard rate.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "op-location-type", "text": "Class A prices differ by location type: regional Archive $0.05 per 1,000, dual- and multi-region Archive $0.10 per 1,000; hierarchical-namespace buckets about 30% more.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "listing-pages", "text": "Listing returns at most 1,000 entries per page (objects plus prefixes), each page one Class A operation at the bucket's default class.", "source": "objects-list", "checked": "2026-12-24"},
+    {"id": "resumable", "text": "gcloud uploads files above 8 MiB as resumable uploads (resumable_threshold). A resumable upload is billed as one Class A operation.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "composite", "text": "gcloud splits files of 150 MiB and more (parallel_composite_upload_threshold) into up to 32 components of about 50 MiB, uploads each (one Class A each), composes them (one Class A) and deletes them (free). It does this only when the bucket's default class and the object's class are Standard and the bucket has no retention policy or default event-based hold; checking costs one bucket get. With soft delete on, the deleted components are billed as Standard storage for the retention period.", "source": "composite", "checked": "2026-12-24"},
+    {"id": "sliced-download", "text": "gcloud downloads large objects in slices of 5 MiB (up to 10 slices when copying many files, 8 for one file) above 10 MiB (many files) or 50 MiB (one file); each slice is a Class B get.", "source": "gcloud-properties", "checked": "2026-12-24"},
+    {"id": "retries", "text": "Requests that fail (307, 4xx, 5xx) are generally not billed. gcloud retries up to 23 times (max_retries).", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "minimum-duration", "text": "Nearline, Coldline and Archive have minimum storage durations of 30, 90 and 365 days. Deleting, replacing or moving an object earlier is charged as if it had been stored for the minimum, billed through the Early Delete SKUs. Rewrites (including class changes) replace the object, so they count. Lifecycle class changes and Autoclass buckets don't.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "retrieval", "text": "Reading, copying, moving or rewriting Nearline, Coldline or Archive data costs a retrieval fee per GiB ($0.01, $0.02, $0.05), on top of operations and network. Not in Autoclass buckets, and not for restoring soft-deleted objects.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "soft-delete", "text": "New buckets keep deleted objects for 7 days by default (3 to 90 days, or 0 for off). Soft-deleted objects keep accruing storage charges until the retention period ends; early-delete charges apply when they're permanently deleted.", "source": "soft-delete", "checked": "2026-12-24"},
+    {"id": "egress-internet", "text": "Downloads to the internet are billed per GiB by destination (worldwide $0.12, then $0.11 and $0.08 at volume; China and Australia more). Uploads (ingress) are free.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "egress-inter-region", "text": "Copying between buckets in different locations is billed per GiB (free within the same location; within North America $0.02; North America to Europe $0.05).", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "replication", "text": "Every write to a dual- or multi-region bucket pays inter-region replication per GiB ($0.02 in North America and Europe, $0.08 in Asia; turbo replication more).", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "free-tier", "text": "Always Free, per month, summed over us-west1, us-central1 and us-east1: 5 GB-months of Standard storage, 5,000 Class A and 50,000 Class B operations, 100 GB of egress from North America. gcost never subtracts it: it can't see what this month has already used.", "source": "pricing", "checked": "2026-12-24"},
+    {"id": "monitoring", "text": "Cloud Storage publishes storage/v2/total_count and total_bytes per bucket (by class and live, noncurrent or soft-deleted), and api/request_count by method. Reading them costs nothing up to 1 million time series a month, then $0.50 per million.", "source": "monitoring-metrics", "checked": "2026-12-24"},
+    {"id": "catalog", "text": "Prices come from the Cloud Billing Catalog API, which is free to call.", "source": "catalog-api", "checked": "2026-12-24"}
+  ],
+
+  "commands": {
+    "_about": "What each estimated command does, in methods. The estimator in internal/estimate follows this.",
+    "cp local->gs":  "per file: 1 objects.insert (one-shot up to 8 MiB, resumable above, composite at 150 MiB+ on Standard buckets); with --no-clobber, 1 objects.get per file first; data to a dual/multi-region bucket pays replication; Nearline/Coldline/Archive commit the minimum duration; replacing a young cold object adds early delete",
+    "cp gs->local":  "listing for wildcards or -r; per object 1 objects.get (more slices for big objects); retrieval fee for cold classes; internet egress per GiB",
+    "cp gs->gs":     "listing for wildcards or -r; per object 1 objects.rewrite at the destination class; retrieval at the source class; transfer between locations; replication into dual/multi-region",
+    "mv":            "cp, then 1 free objects.delete per source object; the source pays early delete if young, and soft-delete storage",
+    "rsync":         "lists the destination (and a cloud source) in full, pages of 1,000; then cp for changed files; with -d, deletes unmatched destination objects",
+    "ls":            "no URL: 1 buckets.list; a URL: objects.list pages of 1,000 (one page per 1,000 entries; -r lists every object)",
+    "du":            "objects.list of every object, pages of 1,000",
+    "rm":            "listing for wildcards or -r; 1 free objects.delete per object; early delete for young cold objects; soft-delete storage",
+    "cat":           "per object 1 objects.get; retrieval fee; internet egress",
+    "objects update":"--storage-class: 1 objects.rewrite per object at the new class, retrieval at the old class, early delete of the old copy if young, a new minimum duration; other changes: 1 objects.patch per object",
+    "buckets update":"1 buckets.patch; --default-storage-class changes only new objects",
+    "restore":       "1 objects.restore per object at the Standard rate, plus 1 Class A Standard per 1,000 objects for bulk restores"
+  }
+}

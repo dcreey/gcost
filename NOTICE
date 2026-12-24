@@ -1,0 +1,14 @@
+gcost
+Copyright (c) 2026 Dylan Yurgionas. MIT License (see LICENSE).
+
+gcost's own price data comes from Google's Cloud Billing Catalog API.
+
+tools/crosscheck compares it with the pricing file published by
+google-cloud-pricing-cost-calculator (https://github.com/Cyclenerd/google-cloud-pricing-cost-calculator),
+Copyright 2022-2025 Nils Knieling, licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0). gcost downloads that file only to cross-check
+and does not include or redistribute it.
+
+Related projects gcost learned from, none of which it includes:
+- gcp-cost-mcp-server by nozomi-koborinai (MIT): https://github.com/nozomi-koborinai/gcp-cost-mcp-server
+- OpenCloudCosts (MIT): a multi-cloud pricing MCP server, for general price questions.
