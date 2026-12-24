@@ -238,3 +238,24 @@ func BucketsIn(words []string) string {
 	}
 	return strings.Join(out, ",")
 }
+
+// GcloudArgs is what gcost passes to gcloud: the person's own words with a leading "gcloud"
+// dropped, and "storage" added when they wrote a bare storage command (gcost cp ...).
+// A command that isn't a storage command (gcost gcloud config set ...) passes through unchanged.
+func GcloudArgs(rest []string, storage bool) []string {
+	argv := rest
+	if len(argv) > 0 && (argv[0] == "gcloud" || strings.HasSuffix(argv[0], "/gcloud")) {
+		argv = argv[1:]
+	}
+	if storage && !parse.HasStorageWord(argv) {
+		argv = append([]string{"storage"}, argv...)
+	}
+	return argv
+}
+
+// Canonical is a storage command as the ledger writes it ("gcloud storage ...", redacted), the
+// same whether it came through the wrapper, the hook or the MCP server, so an approval given for
+// it in one place is found in another.
+func Canonical(words []string) string {
+	return ledger.Redact(strings.Join(append([]string{"gcloud"}, GcloudArgs(words, true)...), " "))
+}

@@ -28,6 +28,8 @@ const (
 	Failed   State = "failed"   // ran and exited non-zero (counts: it may have written part of its files)
 	Declined State = "declined" // a person said no at the prompt (counts for repetition, never for spend)
 	Unknown  State = "unknown"  // a stale pending entry the person cleared (no longer counts)
+	Approved State = "approved" // the person approved going over the budget for one command (never counts)
+	Used     State = "used"     // an approval that a command has used up
 )
 
 // Sources.
@@ -39,20 +41,21 @@ const (
 
 // Entry is one command and its latest state.
 type Entry struct {
-	ID       string    `json:"id"`
-	Time     time.Time `json:"time"`
-	State    State     `json:"state"`
-	Exit     *int      `json:"exit,omitempty"`
-	Source   string    `json:"source,omitempty"` // set on the first record of an entry only
-	Command  string    `json:"command,omitempty"`
-	Bucket   string    `json:"bucket,omitempty"`
-	Expected float64   `json:"expected,omitempty"`
-	Worst    float64   `json:"worst,omitempty"`
-	Runs     int       `json:"runs,omitempty"`    // how many runs this stands for (a loop over a literal list); 0 means 1
-	Session  string    `json:"session,omitempty"` // the Claude Code session id, in hook mode
-	Call     string    `json:"call,omitempty"`    // hash of session and shell line, to match the post hook
-	ToolUse  string    `json:"toolUse,omitempty"` // Claude Code's tool_use_id, when it sends one
-	Note     string    `json:"note,omitempty"`
+	ID       string     `json:"id"`
+	Time     time.Time  `json:"time"`
+	State    State      `json:"state"`
+	Exit     *int       `json:"exit,omitempty"`
+	Source   string     `json:"source,omitempty"` // set on the first record of an entry only
+	Command  string     `json:"command,omitempty"`
+	Bucket   string     `json:"bucket,omitempty"`
+	Expected float64    `json:"expected,omitempty"`
+	Worst    float64    `json:"worst,omitempty"`
+	Runs     int        `json:"runs,omitempty"`    // how many runs this stands for (a loop over a literal list); 0 means 1
+	Session  string     `json:"session,omitempty"` // the Claude Code session id, in hook mode
+	Call     string     `json:"call,omitempty"`    // hash of session and shell line, to match the post hook
+	ToolUse  string     `json:"toolUse,omitempty"` // Claude Code's tool_use_id, when it sends one
+	Note     string     `json:"note,omitempty"`
+	Expires  *time.Time `json:"expires,omitempty"` // when an approval lapses
 
 	Updated time.Time `json:"-"` // time of the latest state record
 }
@@ -278,4 +281,39 @@ func (l *Ledger) ClearPending(age time.Duration) (int, error) {
 		return nil
 	})
 	return n, err
+}
+
+// ApprovalTTL is how long an approval lasts: GCOST_APPROVAL_TTL (a duration such as 30m), default 1 hour.
+func ApprovalTTL() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("GCOST_APPROVAL_TTL")); err == nil && d > 0 {
+		return d
+	}
+	return time.Hour
+}
+
+// FindApproval returns an approval the person gave (through the MCP server) that covers command
+// at this cost: not used, not expired, for this command (or for any one command, when it was given
+// for a planned amount), and at least this cost. Each approval covers one command, once.
+func FindApproval(entries []Entry, command string, cost float64, now time.Time) (Entry, bool) {
+	var best Entry
+	found := false
+	for _, e := range entries {
+		if e.State != Approved || e.Expires == nil || !now.Before(*e.Expires) {
+			continue
+		}
+		if e.Command != "" && e.Command != command {
+			continue
+		}
+		limit := e.Worst
+		if limit < e.Expected {
+			limit = e.Expected
+		}
+		if cost > limit+1e-9 {
+			continue
+		}
+		if !found || e.Expires.Before(*best.Expires) {
+			best, found = e, true
+		}
+	}
+	return best, found
 }

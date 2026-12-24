@@ -26,7 +26,6 @@ import (
 	"github.com/dcreey/gcost/internal/hook"
 	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/mcp"
-	"github.com/dcreey/gcost/internal/parse"
 )
 
 // Exit codes. A command that runs returns gcloud's own exit code.
@@ -409,19 +408,8 @@ func spend(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// gcloudArgs is what gcost passes to gcloud: the person's own words with a leading "gcloud"
-// dropped, and "storage" added when they wrote a bare storage command (gcost cp ...).
-// A command that isn't a storage command (gcost gcloud config set ...) passes through unchanged.
-func gcloudArgs(rest []string, storage bool) []string {
-	argv := rest
-	if len(argv) > 0 && (argv[0] == "gcloud" || strings.HasSuffix(argv[0], "/gcloud")) {
-		argv = argv[1:]
-	}
-	if storage && !parse.HasStorageWord(argv) {
-		argv = append([]string{"storage"}, argv...)
-	}
-	return argv
-}
+// gcloudArgs is what gcost passes to gcloud (see app.GcloudArgs).
+func gcloudArgs(rest []string, storage bool) []string { return app.GcloudArgs(rest, storage) }
 
 // gcloud runs the person's command.
 func gcloud(rest []string, storage bool, stdin io.Reader, stdout, stderr io.Writer) int {

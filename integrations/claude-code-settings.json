@@ -15,6 +15,14 @@
           { "type": "command", "command": "gcost hook --post", "timeout": 30 }
         ]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "gcost hook --post", "timeout": 30 }
+        ]
+      }
     ]
   },
   "mcpServers": {

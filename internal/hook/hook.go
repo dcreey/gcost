@@ -1,14 +1,19 @@
 // Package hook is gcost's Claude Code hook on the Bash tool.
 //
 // PreToolUse (gcost hook) estimates every cloud storage command in the call, and:
-//   - denies it when it would break the person's budget (GCOST_BUDGET);
+//   - asks the person first when it would go over their budget (GCOST_BUDGET), showing the spend,
+//     the limit and the new total; with GCOST_OVER_BUDGET=deny it refuses instead;
 //   - asks the person first when it's above GCOST_MAX (default $1, lab rule 27), can't be estimated,
 //     has low confidence with a big gap, runs in a loop gcost can't count, or comes after too many
 //     cloud commands in a short time (GCOST_BURST, default 20 in 10 minutes);
 //   - otherwise stays silent, and the command runs as usual. It never allows a command on its own.
 //
+// An approval the person gave through the MCP server (gcost mcp) lets one matching command over
+// the budget without asking again. Only the person can approve: the agent can't answer Claude
+// Code's prompt or an elicitation for them.
+//
 // Whatever it doesn't deny is recorded in the ledger as pending, because it may run.
-// PostToolUse (gcost hook --post) marks those entries ran or failed. Entries never marked count
+// PostToolUse and PostToolUseFailure (gcost hook --post) mark those entries ran or failed. Entries never marked count
 // toward spend: over-counting is the safe side.
 package hook
 
@@ -19,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -41,6 +47,7 @@ type input struct {
 	Event        string          `json:"hook_event_name"`
 	ToolName     string          `json:"tool_name"`
 	ToolResponse json.RawMessage `json:"tool_response"`
+	Error        string          `json:"error"` // PostToolUseFailure, e.g. "Exit code 1 ..."
 	ToolInput    struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
@@ -77,6 +84,8 @@ type item struct {
 	worst    float64
 	runs     int // 0 when unknown (counted as 1)
 	note     string
+	costAsk  string // why it's above GCOST_MAX ("" if not); an approval clears it
+	bill     string // the bill shown with costAsk
 }
 
 // Run is the PreToolUse hook. It always exits 0: a broken hook must not block work.
@@ -106,6 +115,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	decision, denyReason := "", ""
+	var budgetAsk string
 	limits, lerr := ledger.LimitsFromEnv()
 	led, err := openLedger()
 	if err == nil {
@@ -115,15 +125,42 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		key := callKey(in.SessionID, in.ToolInput.Command)
 		err = led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
 			now := Now()
-			if over := ledger.Check(entries, limits, now, in.SessionID, total); len(over) > 0 {
+			overAll := len(ledger.Check(entries, limits, now, in.SessionID, total)) > 0
+			// Approvals the person gave through the MCP server, each good for one command.
+			approvedCost := 0.0
+			used := map[string]string{} // item index -> approval id
+			taken := map[string]bool{}
+			for i := range items {
+				it := &items[i]
+				if !overAll && it.costAsk == "" {
+					continue // nothing to approve
+				}
+				var rest []ledger.Entry
+				for _, e := range entries {
+					if !taken[e.ID] {
+						rest = append(rest, e)
+					}
+				}
+				if a, ok := ledger.FindApproval(rest, canonical(it.words), it.expected, now); ok {
+					taken[a.ID] = true
+					used[strconv.Itoa(i)] = a.ID
+					approvedCost += it.expected
+					it.costAsk, it.bill = "", ""
+					it.note = strings.TrimPrefix(it.note+"; approved by the person (gcost mcp, approval "+a.ID+")", "; ")
+				}
+			}
+			if over := ledger.Check(entries, limits, now, in.SessionID, total-approvedCost); len(over) > 0 {
 				var lines []string
 				for _, o := range over {
 					lines = append(lines, "- "+o.String())
 				}
-				denyReason = fmt.Sprintf("gcost: over budget. This command is expected to cost %s (worst %s).\n%s\n\n%s",
+				msg := fmt.Sprintf("over budget. This command is expected to cost %s (worst %s).\n%s\n%s",
 					estimate.Money(total), estimate.Money(totalWorst), strings.Join(lines, "\n"), ledger.RaiseHint)
-				decision = "deny"
-				return nil // a denied command doesn't run, so it isn't recorded
+				if ledger.OverBudgetMode() == "deny" {
+					denyReason, decision = "gcost: "+msg, "deny"
+					return nil // a denied command doesn't run: nothing recorded, no approval used
+				}
+				budgetAsk = msg + " Approve only if you mean to go over."
 			}
 			if b := ledger.BurstFromEnv(); b.N > 0 {
 				if n, t := ledger.BurstCount(entries, b, now); n+runs > b.N {
@@ -132,13 +169,25 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 						n, b.Window, estimate.Money(t.Expected), estimate.Money(t.Worst), runs, b))
 				}
 			}
-			for _, it := range items {
-				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Pending, Command: ledger.Redact(strings.Join(it.words, " ")),
+			for i, it := range items {
+				if id, ok := used[strconv.Itoa(i)]; ok {
+					tx.Set(id, ledger.Used, nil, "used by: "+canonical(it.words))
+				}
+				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Pending, Command: canonical(it.words),
 					Bucket: app.BucketsIn(it.words), Expected: it.expected, Worst: it.worst, Runs: it.runs,
 					Session: in.SessionID, Call: key, ToolUse: in.ToolUseID, Note: it.note})
 			}
 			return nil
 		})
+	}
+	for _, it := range items {
+		if it.costAsk != "" {
+			asks = append(asks, it.costAsk)
+			bills = append(bills, it.bill)
+		}
+	}
+	if budgetAsk != "" {
+		asks = append([]string{budgetAsk}, asks...)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "gcost hook: ledger:", err)
@@ -203,12 +252,12 @@ func price(f parse.Found, limit float64) (it item, asks, bills []string) {
 			bills = append(bills, b.Text())
 		case b.Kind == "estimated" && (b.Limit()*float64(n) > limit || b.Confidence == estimate.Low && b.BigGap):
 			if n > 1 {
-				asks = append(asks, fmt.Sprintf("`%s` runs %d times in a %s loop: about %s in all (worst %s), above %s.",
-					cmd, n, f.Loop, estimate.Money(it.expected), estimate.Money(it.worst), estimate.Money(limit)))
+				it.costAsk = fmt.Sprintf("`%s` runs %d times in a %s loop: about %s in all (worst %s), above %s.",
+					cmd, n, f.Loop, estimate.Money(it.expected), estimate.Money(it.worst), estimate.Money(limit))
 			} else {
-				asks = append(asks, fmt.Sprintf("this may cost more than %s.", estimate.Money(limit)))
+				it.costAsk = fmt.Sprintf("this may cost more than %s.", estimate.Money(limit))
 			}
-			bills = append(bills, b.Text())
+			it.bill = b.Text()
 		}
 	}
 	if f.Loop != "" && f.Runs == 0 {
@@ -286,11 +335,18 @@ func Post(stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
+var exitCode = regexp.MustCompile(`(?i)exit code (\d+)`)
+
 // outcome reads how the Bash call ended. Claude Code doesn't promise an exit code in
 // tool_response, so this looks for the usual names and otherwise calls it ran, which counts.
 // An interrupted command may have done part of its work, so it counts too.
 func outcome(in input) (ledger.State, *int) {
 	if in.Event == "PostToolUseFailure" {
+		if m := exitCode.FindStringSubmatch(in.Error); m != nil {
+			if code, err := strconv.Atoi(m[1]); err == nil {
+				return ledger.Failed, &code
+			}
+		}
 		return ledger.Failed, nil
 	}
 	var r map[string]any
@@ -310,4 +366,12 @@ func outcome(in input) (ledger.State, *int) {
 		return ledger.Failed, nil
 	}
 	return ledger.Ran, nil
+}
+
+// canonical is how the ledger names a command; gsutil is kept as written.
+func canonical(words []string) string {
+	if len(words) > 0 && (words[0] == "gsutil" || strings.HasSuffix(words[0], "/gsutil")) {
+		return ledger.Redact(strings.Join(words, " "))
+	}
+	return app.Canonical(words)
 }

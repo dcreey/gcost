@@ -218,7 +218,7 @@ func TestBudgetWindowsAndPendingCount(t *testing.T) {
 		t.Errorf("under: %v", o)
 	}
 	o := Check(es, day, t0, "", 0.60)
-	if len(o) != 1 || !strings.Contains(o[0].String(), "spent $3.75 in the last 24 hours (worst case $4.00) of the $4/day limit; this adds $0.60") {
+	if len(o) != 1 || !strings.Contains(o[0].String(), "spent $3.75 in the last 24 hours (worst case $4.00) of the $4/day limit; this adds $0.60, for a total of $4.35") {
 		t.Fatalf("over: %v", o)
 	}
 	sess, _ := ParseBudget("1/session")
@@ -325,5 +325,48 @@ func TestSummary(t *testing.T) {
 	s = Summarize("", es, nil, t0, &since)
 	if last := s.Windows[len(s.Windows)-1]; last.Window != "since 2026-12-23" || last.Expected != 2.5 {
 		t.Errorf("since: %+v", last)
+	}
+}
+
+func TestApprovals(t *testing.T) {
+	exp := t0.Add(time.Hour)
+	es := []Entry{
+		{ID: "a", State: Approved, Command: "gcloud storage cp a gs://b", Expected: 2, Worst: 2.5, Expires: &exp},
+		{ID: "any", State: Approved, Expected: 1, Expires: &exp},
+		{ID: "u", State: Used, Command: "gcloud storage cp a gs://b", Expected: 99, Expires: &exp},
+	}
+	if a, ok := FindApproval(es, "gcloud storage cp a gs://b", 2.4, t0); !ok || a.ID != "a" {
+		t.Errorf("covered up to its worst case: %v %v", a.ID, ok)
+	}
+	if _, ok := FindApproval(es, "gcloud storage cp a gs://b", 3, t0); ok {
+		t.Error("more than approved")
+	}
+	if a, ok := FindApproval(es, "gcloud storage ls gs://b", 0.5, t0); !ok || a.ID != "any" {
+		t.Error("an amount approval covers any one command up to it")
+	}
+	if _, ok := FindApproval(es, "gcloud storage ls gs://b", 1.5, t0); ok {
+		t.Error("another command, over the amount")
+	}
+	if _, ok := FindApproval(es, "gcloud storage cp a gs://b", 1, exp); ok {
+		t.Error("expired")
+	}
+	if n, _ := BurstCount(es, Burst{N: 1, Window: time.Hour}, t0); n != 0 {
+		t.Error("approvals aren't commands")
+	}
+	t.Setenv("GCOST_APPROVAL_TTL", "")
+	if ApprovalTTL() != time.Hour {
+		t.Error("default TTL")
+	}
+	t.Setenv("GCOST_APPROVAL_TTL", "5m")
+	if ApprovalTTL() != 5*time.Minute {
+		t.Error("TTL")
+	}
+	t.Setenv("GCOST_OVER_BUDGET", "")
+	if OverBudgetMode() != "ask" {
+		t.Error("default ask")
+	}
+	t.Setenv("GCOST_OVER_BUDGET", "Deny")
+	if OverBudgetMode() != "deny" {
+		t.Error("deny")
 	}
 }

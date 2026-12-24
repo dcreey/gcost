@@ -156,8 +156,16 @@ type Over struct {
 }
 
 func (o Over) String() string {
-	return fmt.Sprintf("spent %s %s (worst case %s) of the %s limit; this adds %s",
-		money(o.Spent.Expected), o.Limit.Label(), money(o.Spent.Worst), o.Limit, money(o.Adds))
+	return fmt.Sprintf("spent %s %s (worst case %s) of the %s limit; this adds %s, for a total of %s",
+		money(o.Spent.Expected), o.Limit.Label(), money(o.Spent.Worst), o.Limit, money(o.Adds), money(o.Spent.Expected+o.Adds))
+}
+
+// OverBudgetMode is GCOST_OVER_BUDGET: "ask" (the default: the person decides) or "deny".
+func OverBudgetMode() string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("GCOST_OVER_BUDGET")), "deny") {
+		return "deny"
+	}
+	return "ask"
 }
 
 // Check returns the limits that spending `adds` more (expected cost) would break. A session limit
@@ -181,7 +189,7 @@ func Check(entries []Entry, limits []Limit, now time.Time, session string, adds 
 func BurstCount(entries []Entry, b Burst, now time.Time) (n int, t Totals) {
 	cut := now.Add(-b.Window)
 	for _, e := range entries {
-		if e.Time.Before(cut) {
+		if e.Time.Before(cut) || e.State == Approved || e.State == Used {
 			continue
 		}
 		n += e.N()
@@ -195,7 +203,7 @@ func BurstCount(entries []Entry, b Burst, now time.Time) (n int, t Totals) {
 }
 
 // RaiseHint tells the person (not the agent) how to raise a limit.
-const RaiseHint = "Only the person can raise it: change GCOST_BUDGET where gcost gets its environment " +
+const RaiseHint = "Only the person can approve going over or raise the limit: change GCOST_BUDGET where gcost gets its environment " +
 	"(the shell profile, or \"env\" in Claude Code's user settings), e.g. GCOST_BUDGET=10/day. " +
 	"An agent must not change it. Run `gcost spend` to see what was spent."
 

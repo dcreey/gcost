@@ -92,11 +92,21 @@ func TestHookManyDimesHitTheBudget(t *testing.T) {
 		}
 		e.hook(true, "sess", id, cmd, bash)
 	}
+	// Over budget, Claude Code asks the person (GCOST_OVER_BUDGET=ask, the default)...
 	d, r := e.hook(false, "sess", "toolu_last", cmd, nil)
-	if d != "deny" || !strings.Contains(r, "of the $1/day limit") {
+	if d != "ask" || !strings.Contains(r, "of the $1/day limit") || !strings.Contains(r, "for a total of") {
 		t.Fatalf("command %d: %s %s", n+1, d, r)
 	}
+	// ...or, with GCOST_OVER_BUDGET=deny, refuses.
+	e.vars["GCOST_OVER_BUDGET"] = "deny"
+	if d, _ := e.hook(false, "sess", "toolu_deny", cmd, nil); d != "deny" {
+		t.Fatalf("deny mode: %s", d)
+	}
 	es := e.entries()
+	if len(es) != n+1 { // the asked one is pending: it may run
+		t.Fatalf("%d entries", len(es))
+	}
+	es = es[:n]
 	if len(es) != n {
 		t.Fatalf("%d entries", len(es))
 	}
@@ -179,7 +189,7 @@ func TestWindowsRoll(t *testing.T) {
 	if d, _ := e.hook(false, "A", "", cmd, nil); d != "" {
 		t.Fatal("first in session A")
 	}
-	if d, _ := e.hook(false, "A", "", cmd, nil); d != "deny" {
+	if d, _ := e.hook(false, "A", "", cmd, nil); d != "ask" {
 		t.Fatal("second in session A is over $0.15")
 	}
 	if d, _ := e.hook(false, "B", "", cmd, nil); d != "" {
