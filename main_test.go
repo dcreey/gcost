@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dcreey/gcost/internal/ledger"
 )
@@ -265,5 +266,50 @@ func TestSpendCommand(t *testing.T) {
 	}
 	if code, _, _ := runCLI("spend", "--since", "yesterday"); code != exitUsage {
 		t.Error("bad date")
+	}
+}
+
+func TestOverBudgetAtTheTerminal(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	t.Setenv("GCOST_BUDGET", "1/day")
+	defer func(f func(io.Reader) bool) { isTerminal = f }(isTerminal)
+	isTerminal = func(io.Reader) bool { return true }
+	var out, errb bytes.Buffer
+	// No: not run, recorded as declined.
+	if code := run(append([]string{"--yes"}, photoCp...), strings.NewReader("n\n"), &out, &errb); code != exitDeclined || !strings.Contains(errb.String(), "OVER BUDGET") {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	if es := entries(t); len(es) != 1 || es[0].State != ledger.Declined || len(calls(c)) != 0 {
+		t.Fatalf("%+v", es)
+	}
+	// Yes: runs once, and the normal "Run it?" isn't asked again.
+	errb.Reset()
+	if code := run(photoCp, strings.NewReader("y\n"), &out, &errb); code != 0 || len(calls(c)) != 1 || strings.Count(errb.String(), "[y/N]") != 1 {
+		t.Fatalf("%d %v %s", code, calls(c), errb.String())
+	}
+	if es := entries(t); es[1].State != ledger.Ran || !strings.Contains(es[1].Note, "approved by the person at the terminal") {
+		t.Fatalf("%+v", es[1])
+	}
+	// GCOST_OVER_BUDGET=deny doesn't offer it.
+	t.Setenv("GCOST_OVER_BUDGET", "deny")
+	errb.Reset()
+	if code := run(photoCp, strings.NewReader("y\n"), &out, &errb); code != exitOverMax || len(calls(c)) != 1 {
+		t.Fatalf("deny: %d %s", code, errb.String())
+	}
+}
+
+func TestApprovalFromMCPIsUsedOnce(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	t.Setenv("GCOST_BUDGET", "1/day")
+	l, _ := ledger.Open()
+	exp := time.Now().Add(time.Hour)
+	l.Add(ledger.Entry{Source: ledger.MCP, State: ledger.Approved, Command: "gcloud storage cp -r ./photos gs://bucket", Expected: 4.5, Worst: 5.5, Expires: &exp})
+	// No terminal, --yes: --yes alone never approves going over, but the person's approval does, once.
+	if code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...); code != 0 || !strings.Contains(errs, "approved this command through gcost mcp") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...)
+	if code != exitOverMax || !strings.Contains(errs, "--yes doesn't approve it") || len(calls(c)) != 1 {
+		t.Fatalf("second run: %d %s", code, errs)
 	}
 }

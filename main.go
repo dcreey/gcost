@@ -161,8 +161,12 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return gcloud(rest, false, stdin, stdout, stderr) // not a storage command: not gcost's to count
 	}
 	g := newGuard(b, rest, f, stderr)
-	if code := g.check(); code != 0 {
-		return code // over budget: refuse before anyone is asked
+	code, approvedOver := g.check(stdin)
+	if code != 0 {
+		return code // over budget and not approved: nobody is asked anything else
+	}
+	if approvedOver {
+		f.Yes = true // the person just said yes to this command at the over-budget prompt
 	}
 	switch b.Kind {
 	case "trivial":
@@ -209,6 +213,7 @@ type guard struct {
 	expected float64
 	worst    float64
 	note     string
+	overOK   bool // the person approved going over the budget at the terminal
 }
 
 func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *guard {
@@ -228,7 +233,7 @@ func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *g
 
 func (g *guard) entry(s ledger.State) ledger.Entry {
 	words := append([]string{"gcloud"}, gcloudArgs(g.rest, true)...)
-	return ledger.Entry{Source: ledger.Wrapper, State: s, Command: ledger.Redact(strings.Join(words, " ")),
+	return ledger.Entry{Source: ledger.Wrapper, State: s, Command: g.canonical(),
 		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note}
 }
 
@@ -247,35 +252,68 @@ func (g *guard) over(entries []ledger.Entry) []ledger.Over {
 	return ledger.Check(entries, g.limits, g.led.Now(), g.session, g.expected)
 }
 
+// check runs before anyone is asked about the command. Within budget it passes. Over budget it
+// passes on an approval the person gave through gcost mcp; otherwise it asks the person at the
+// terminal (GCOST_OVER_BUDGET=deny refuses instead). Without a terminal it refuses, --yes or not:
+// only a person can approve going over. It returns an exit code (0 to go on), and whether the
+// person approved the command at the over-budget prompt.
+func (g *guard) check(stdin io.Reader) (int, bool) {
+	if g.ledErr != nil {
+		return g.broken(g.ledErr), false
+	}
+	if len(g.limits) == 0 {
+		return 0, false
+	}
+	entries, err := g.led.Read()
+	if err != nil {
+		return g.broken(err), false
+	}
+	o := g.over(entries)
+	if len(o) == 0 {
+		return 0, false
+	}
+	if a, ok := ledger.FindApproval(entries, g.canonical(), g.expected, g.led.Now()); ok {
+		fmt.Fprintf(g.stderr, "gcost: over budget, but the person approved this command through gcost mcp (approval %s, until %s).\n", a.ID, a.Expires.Local().Format("15:04"))
+		return 0, false // run() uses the approval up
+	}
+	if ledger.OverBudgetMode() == "deny" || !isTerminal(stdin) {
+		return g.refuse(o), false
+	}
+	fmt.Fprintln(g.stderr, "gcost: OVER BUDGET:")
+	for _, x := range o {
+		fmt.Fprintln(g.stderr, "  "+x.String())
+	}
+	fmt.Fprintf(g.stderr, "Go over the budget and run it? Expected %s, worst case %s. [y/N] ", estimate.Money(g.expected), estimate.Money(g.worst))
+	var ans string
+	fmt.Fscanln(stdin, &ans)
+	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+		fmt.Fprintln(g.stderr, "gcost: not run.")
+		_, _ = g.led.Add(g.entry(ledger.Declined))
+		return exitDeclined, false
+	}
+	g.overOK = true
+	g.note = strings.TrimPrefix(g.note+"; over budget, approved by the person at the terminal", "; ")
+	return 0, true
+}
+
+func (g *guard) canonical() string { return app.Canonical(g.rest) }
+
 func (g *guard) refuse(o []ledger.Over) int {
 	fmt.Fprintln(g.stderr, "gcost: not run: over budget:")
 	for _, x := range o {
 		fmt.Fprintln(g.stderr, "  "+x.String())
 	}
+	if ledger.OverBudgetMode() == "deny" {
+		fmt.Fprintln(g.stderr, "GCOST_OVER_BUDGET=deny: going over isn't offered.")
+	} else {
+		fmt.Fprintln(g.stderr, "Only a person can approve going over: run it in a terminal, or approve it when an agent asks through gcost mcp. --yes doesn't approve it.")
+	}
 	fmt.Fprintln(g.stderr, ledger.RaiseHint)
 	return exitOverMax
 }
 
-// check refuses a command that would break the budget, before anyone is asked about it.
-func (g *guard) check() int {
-	if g.ledErr != nil {
-		return g.broken(g.ledErr)
-	}
-	if len(g.limits) == 0 {
-		return 0
-	}
-	entries, err := g.led.Read()
-	if err != nil {
-		return g.broken(err)
-	}
-	if o := g.over(entries); len(o) > 0 {
-		return g.refuse(o)
-	}
-	return 0
-}
-
-// run checks the budget again and records the command as pending in one locked step, runs it,
-// then records how it ended.
+// run checks the budget again and records the command as pending in one locked step (using up an
+// approval if it needs one), runs it, then records how it ended.
 func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	if g.ledErr != nil {
 		if code := g.broken(g.ledErr); code != 0 {
@@ -286,9 +324,15 @@ func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	var id string
 	var o []ledger.Over
 	err := g.led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
-		if o = g.over(entries); len(o) > 0 {
-			return nil
+		if o = g.over(entries); len(o) > 0 && !g.overOK {
+			a, ok := ledger.FindApproval(entries, g.canonical(), g.expected, tx.Now())
+			if !ok {
+				return nil
+			}
+			tx.Set(a.ID, ledger.Used, nil, "used by: "+g.canonical())
+			g.note = strings.TrimPrefix(g.note+"; over budget, approved by the person (gcost mcp, approval "+a.ID+")", "; ")
 		}
+		o = nil
 		id = tx.Add(g.entry(ledger.Pending)).ID
 		return nil
 	})

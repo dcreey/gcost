@@ -190,6 +190,9 @@ func (t *Tx) Add(e Entry) Entry {
 	return e
 }
 
+// Now is the time the transaction is stamped with.
+func (t *Tx) Now() time.Time { return t.now }
+
 // Set queues a change of state for an existing entry.
 func (t *Tx) Set(id string, s State, exit *int, note string) {
 	t.records = append(t.records, Entry{ID: id, Time: t.now, State: s, Exit: exit, Note: note})
