@@ -87,7 +87,7 @@ func photos() *facts.Local {
 	return l
 }
 
-// The December 2026 backup: 70,000 photos of 800 KB into an empty Archive bucket in us-central1.
+// 70,000 photos of 800 KB into an empty Archive bucket in us-central1 (the lab's December 2026 backup was 685,682 smaller files; see README).
 func TestPhotoBackupIntoArchive(t *testing.T) {
 	f := &facts.Fake{Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()},
 		Count: map[string][3]int64{"lab-photos": {0, 0, 0}}, AsOf: "2026-12-24T11:00:00Z", LocalSet: photos()}
