@@ -1,0 +1,63 @@
+name: 'Weekly prices'
+
+# Every Monday: fetch Cloud Storage prices from the Cloud Billing Catalog API (free to call),
+# cross-check them with google-cloud-pricing-cost-calculator, run the unit tests, and open a
+# pull request if any price changed. Nothing reaches users until a person merges it and tags a release.
+# Signs in with workload identity federation (no stored key): the owner sets the repository
+# variables GCOST_WIF_PROVIDER and GCOST_PRICES_SA (docs/updating.md). No paid APIs, no AI.
+on:
+  schedule:
+    - cron: '41 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: 'prices'
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    name: 'Refresh prices'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 15
+    permissions:
+      contents: 'write'
+      pull-requests: 'write'
+      id-token: 'write'
+    steps:
+      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5' # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: false
+      - id: 'auth'
+        uses: 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77' # v3.1.0
+        with:
+          workload_identity_provider: '${{ vars.GCOST_WIF_PROVIDER }}'
+          service_account: '${{ vars.GCOST_PRICES_SA }}'
+          token_format: 'access_token'
+      - name: 'Fetch prices'
+        env:
+          GCOST_TOKEN: '${{ steps.auth.outputs.access_token }}'
+        run: 'go run ./tools/fetchprices'
+      - name: 'Cross-check and test'
+        run: |
+          go run ./tools/crosscheck > "$RUNNER_TEMP/crosscheck.txt" || echo "::warning::Cross-check found differences"
+          go test -count=1 ./...
+      - name: 'Propose a pull request'
+        env:
+          GH_TOKEN: '${{ github.token }}'
+        run: |
+          if git diff --quiet -- data/prices.json; then echo "No price changes"; exit 0; fi
+          branch="prices/$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add data/prices.json
+          git commit -m "Prices $(date -u +%Y-%m-%d)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          { echo "Cloud Storage prices changed in the Cloud Billing Catalog API."; echo; echo '```'; git diff --stat HEAD~1 -- data/prices.json; echo '```'; echo; echo '```'; cat "$RUNNER_TEMP/crosscheck.txt"; echo '```'; } > "$RUNNER_TEMP/body.md"
+          gh pr create --title "Prices $(date -u +%Y-%m-%d)" --body-file "$RUNNER_TEMP/body.md"

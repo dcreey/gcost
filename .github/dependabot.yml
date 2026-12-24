@@ -1,0 +1,23 @@
+# Dependabot opens one grouped pull request a week when a pinned action has a new version (or a security fix).
+# Actions stay pinned by commit SHA; Dependabot updates the SHA and the version comment.
+# gcost uses Go's standard library only, so go.mod has no requirements; the gomod entry watches the toolchain line.
+version: 2
+updates:
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: 'gomod'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        patterns: ['*']

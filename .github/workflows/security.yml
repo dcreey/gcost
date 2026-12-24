@@ -1,0 +1,26 @@
+name: 'Security'
+
+# The Useful AI Lab's shared security checks (lab rule 8): every action pinned (ratchet), workflow mistakes and security
+# (actionlint, zizmor), secrets in the whole history (gitleaks), known vulnerabilities in dependencies (osv-scanner).
+# The checks live in github.com/dcreey/useful-ai-lab, .github/workflows/lab-security.yml; Dependabot bumps the pin below.
+# On every push to main, every pull request, and every Monday (new vulnerabilities are published all the time).
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: 'security-${{ github.ref }}'
+  cancel-in-progress: true
+
+jobs:
+  security:
+    name: 'Lab security checks'
+    permissions:
+      contents: 'read'
+    uses: 'dcreey/useful-ai-lab/.github/workflows/lab-security.yml@14d2397313211d3e3cefe60ccc6efa73fa8f69ec' # v1.0.0

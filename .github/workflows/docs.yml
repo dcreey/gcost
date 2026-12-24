@@ -1,0 +1,35 @@
+name: 'Monthly doc check'
+
+# On the 3rd of each month: fetch every page data/ops.yaml cites and compare its text with the
+# hash recorded in data/doc-hashes.json. If a page changed, open an issue so a person re-reads it,
+# re-checks the rules that cite it, updates their "checked" dates and records the new hashes.
+on:
+  schedule:
+    - cron: '17 7 3 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  docs:
+    name: 'Cited pages unchanged'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    permissions:
+      contents: 'read'
+      issues: 'write'
+    steps:
+      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5' # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: false
+      - name: 'Compare'
+        env:
+          GH_TOKEN: '${{ github.token }}'
+        run: |
+          if go run ./tools/dochash > "$RUNNER_TEMP/out.txt"; then echo "No cited page changed"; exit 0; fi
+          { echo "These pages cited in data/ops.yaml changed (or failed to load) since they were last checked:"; echo; echo '```'; cat "$RUNNER_TEMP/out.txt"; echo '```'; echo; echo "Re-read each page, fix any rule in data/ops.yaml, update its checked date, then run go run ./tools/dochash -update and commit."; } > "$RUNNER_TEMP/body.md"
+          gh issue create --title "Cited pricing docs changed ($(date -u +%Y-%m))" --body-file "$RUNNER_TEMP/body.md"
