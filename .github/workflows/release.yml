@@ -2,7 +2,7 @@ name: 'Release'
 
 # On a version tag (v1.2.3): the unit tests and the end-to-end tests must pass (lab rule 26),
 # then binaries for Linux, macOS and Windows are built from the tag and published as a GitHub
-# release with SHA256SUMS. Builds are reproducible (-trimpath, no build ID, no cgo).
+# release with SHA256SUMS, with the tag's message (written by scripts/release.sh) as the notes. Builds are reproducible (-trimpath, no build ID, no cgo).
 on:
   push:
     tags: ['v*']
@@ -52,4 +52,14 @@ jobs:
         env:
           GH_TOKEN: '${{ github.token }}'
           TAG: '${{ github.ref_name }}'
-        run: 'gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "gcost $TAG" --notes "Binaries and SHA256SUMS. Verify with: sha256sum -c SHA256SUMS --ignore-missing"'
+        run: |
+          # The notes are the annotated tag's message (scripts/release.sh writes it), read from the API because
+          # the checkout has the tagged commit, not the tag object.
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')"
+          kind="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type')"
+          if [ "$kind" = tag ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.message' > notes.md
+          else
+            printf 'Binaries and SHA256SUMS. Verify with: sha256sum -c SHA256SUMS --ignore-missing\n' > notes.md
+          fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "gcost $TAG" --verify-tag --notes-file notes.md

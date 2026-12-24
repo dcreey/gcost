@@ -34,3 +34,7 @@ A changed page doesn't always mean a changed rule. Google's pages change for oth
 ## gcloud's behaviour
 
 The `gcloud` block in `ops.yaml` comes from the gcloud SDK's source (version 588.0.0). It covers the resumable threshold, parallel composite uploads, sliced downloads and retries. When a new SDK changes `lib/googlecloudsdk/core/properties.py` or `command_lib/storage/`, re-read those defaults. gcost also follows each user's own `gcloud config` overrides.
+
+## Releasing
+
+`scripts/release.sh v1.2.3` checks that main is clean and matches GitHub, that the version is newer than the last tag, and that formatting, vet, the tests and the builds pass, and (with `gh` or `GH_TOKEN`) that CI passed on the commit. It then shows the release notes (the commits since the last tag) and, once you say yes, pushes an annotated tag. The tag starts the Release workflow, which runs the unit and end-to-end tests (lab rule 26), builds the binaries and publishes the GitHub release with the tag's message as its notes. Only an admin can create the tag (the Releases ruleset).
