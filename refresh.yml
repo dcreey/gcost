@@ -1,0 +1,35 @@
+# Manual refreshes for gcost (lab rule 35). Read weekly by tools/refreshes.mjs in useful-ai-lab.
+
+- id: prices-update
+  what: "Update Cloud Storage per-request prices (data/prices.json): merge the weekly pull request, or fetch by hand"
+  why_manual: "The weekly prices workflow skips itself until the owner sets up workload identity federation; even then a person merges its pull request and tags a release (docs/updating.md)"
+  schedule: { monthly: 5 }
+  lead_days: 7
+  who: owner+agent
+  agent_prompt: "In ~/dev/gcost, if a 'prices' pull request from .github/workflows/prices.yml is open, check out its branch, run go test ./... and the cross-check, and report whether it is safe to merge (the owner merges and tags a release). If the workflow is still skipping itself, ask the owner first, then run go run ./tools/fetchprices (the Cloud Billing Catalog API is free to call, with the owner's gcloud login) and go test ./..., and commit data/prices.json. Don't push."
+  done_when: { path: data/prices.json, field: fetched }
+  est_time: 20m
+  est_cost: "$0 (the Catalog API is free)"
+  confirm: "Whether the repository variables GCOST_WIF_PROVIDER and GCOST_PRICES_SA are set, so the weekly workflow runs by itself"
+
+- id: ops-rules-review
+  what: "Re-read Google's pages the monthly docs check flagged, and fix the rules in data/ops.yaml"
+  why_manual: "docs.yml (on the 3rd) only detects that a cited page changed; a person decides whether a rule changed (docs/updating.md, Rules)"
+  schedule: { monthly: 6 }
+  lead_days: 3
+  who: agent
+  agent_prompt: "In ~/dev/gcost, read the issue the docs workflow opened this month, if any. For each changed page, re-read it, fix any rule it changes in data/ops.yaml, update that rule's checked date, run go run ./tools/dochash -update and go test ./..., and commit. Don't push. Close this refresh issue when done or when no page changed."
+  done_when: { issue: closed }
+  est_time: 30m
+  est_cost: $0
+
+- id: gcloud-sdk-defaults
+  what: "Re-read the gcloud SDK's storage defaults when a new SDK changes them (the gcloud block in data/ops.yaml)"
+  why_manual: "The resumable threshold, composite uploads, sliced downloads and retries come from the SDK's source (version 588.0.0), read by a person"
+  schedule: { months: [3, 6, 9, 12], day: 15 }
+  lead_days: 14
+  who: agent
+  agent_prompt: "In ~/dev/gcost, compare the current gcloud SDK release with gcloudVersion in data/ops.yaml. If lib/googlecloudsdk/core/properties.py or command_lib/storage/ changed the defaults gcost uses, update the gcloud block and gcloudVersion, run go test ./..., and commit. If nothing changed, still update gcloudVersion to the release you checked. Don't push."
+  done_when: { path: data/ops.yaml, match: 'gcloudVersion' }
+  est_time: 45m
+  est_cost: $0
