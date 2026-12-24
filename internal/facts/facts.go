@@ -95,7 +95,18 @@ type Live struct {
 
 // NewLive returns a Source that uses gcloud and Cloud Monitoring.
 func NewLive() *Live {
-	return &Live{Run: ExecRunner, HTTP: &http.Client{Timeout: 20 * time.Second}, Monitoring: "https://monitoring.googleapis.com"}
+	return &Live{Run: ExecRunner, HTTP: &http.Client{Timeout: 20 * time.Second}, Monitoring: monitoringURL()}
+}
+
+// monitoringURL is Cloud Monitoring, or GCOST_MONITORING_URL for the integration tests. The
+// override is accepted only for a server on this machine, so the access token never goes elsewhere.
+func monitoringURL() string {
+	if v := os.Getenv("GCOST_MONITORING_URL"); v != "" {
+		if u, err := url.Parse(v); err == nil && u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") {
+			return strings.TrimSuffix(v, "/")
+		}
+	}
+	return "https://monitoring.googleapis.com"
 }
 
 type rawBucket struct {

@@ -196,6 +196,7 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 		src = live
 	}
 	e := estimate.New(p, o, src, f.Ov)
+	e.Now = ledger.Clock() // GCOST_NOW in the integration tests, else the time now
 	b := e.Estimate(cmd)
 	if psrc != "embedded" {
 		b.PricesSource += " (updated copy " + psrc + ")"
