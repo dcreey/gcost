@@ -336,3 +336,22 @@ func TestMoney(t *testing.T) {
 		t.Error(n)
 	}
 }
+
+// With the class unknown gcost prices five times; its billed lookups must still happen once.
+func TestLookupsHappenOnceWhenClassIsUnknown(t *testing.T) {
+	f := &facts.Fake{BucketErr: map[string]error{"b": facts.ErrDenied("storage.buckets.get")},
+		Objects: map[string]*facts.Object{"gs://b/o": {Size: 1 << 20, Class: "STANDARD", Created: now}}}
+	b := bill(t, est(t, f, DefaultOverrides()), "gcloud storage cat gs://b/o")
+	n := 0
+	for _, c := range f.Calls {
+		if c == "object gs://b/o" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("objects.get called %d times: %v", n, f.Calls)
+	}
+	if b.Confidence != Low {
+		t.Error(b.Confidence)
+	}
+}

@@ -18,7 +18,7 @@ The workflow signs in with workload identity federation, so no key is stored. Th
 3. The workload identity pool and provider from `docs/testing.md`, allowed to impersonate `gcost-prices`.
 4. These repository variables: `GCOST_WIF_PROVIDER` and `GCOST_PRICES_SA`.
 
-Until then the workflow fails at the sign-in step. To refresh by hand: `go run ./tools/fetchprices && go test ./...`, then commit `data/prices.json`.
+Until then the workflow skips itself. To refresh by hand: `go run ./tools/fetchprices && go test ./...`, then commit `data/prices.json`.
 
 ## Rules (monthly check, a person decides)
 

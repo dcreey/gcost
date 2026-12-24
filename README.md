@@ -35,7 +35,7 @@ gcost: gcloud storage cp -r ./photos gs://my-backup
 Run it? Expected $4.26, worst case $4.61. [y/N]
 ```
 
-That's the same backup at today's prices. The writes themselves come to $3.50. The rest of the lab's $34 bill came from something gcost can't see after the fact. Google's billing report, broken down by SKU, shows where it went.
+That's the same backup at today's prices. Those writes come to $3.50, about a tenth of the lab's bill. Google's billing report, broken down by SKU, shows where the rest went.
 
 ## Install
 

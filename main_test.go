@@ -75,3 +75,20 @@ func TestUsage(t *testing.T) {
 		t.Error("a flag without its value is a usage error")
 	}
 }
+
+func TestGcloudArgs(t *testing.T) {
+	for _, c := range []struct {
+		in      string
+		storage bool
+		want    string
+	}{
+		{"cp -r a gs://b", true, "storage cp -r a gs://b"},
+		{"gcloud storage cp a gs://b", true, "storage cp a gs://b"},
+		{"gcloud --project p storage ls", true, "--project p storage ls"},
+		{"gcloud config set storage/parallel_composite_upload_enabled False", false, "config set storage/parallel_composite_upload_enabled False"},
+	} {
+		if got := strings.Join(gcloudArgs(strings.Fields(c.in), c.storage), " "); got != c.want {
+			t.Errorf("%q -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}

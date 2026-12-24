@@ -44,8 +44,47 @@ type Estimator struct {
 	Now time.Time
 
 	cache      map[string]*resolved
+	objCache   map[string]objResult
+	localCache map[string]localResult
 	forceClass string
 	b          *Bill
+}
+
+// Lookups are cached so pricing every storage class (when the class is unknown) doesn't repeat
+// billed object reads or walk a big tree five times.
+type objResult struct {
+	o   *facts.Object
+	err error
+}
+
+type localResult struct {
+	l   *facts.Local
+	err error
+}
+
+func (e *Estimator) object(u string) (*facts.Object, error) {
+	if r, ok := e.objCache[u]; ok {
+		return r.o, r.err
+	}
+	o, err := e.F.Object(u)
+	if e.objCache == nil {
+		e.objCache = map[string]objResult{}
+	}
+	e.objCache[u] = objResult{o, err}
+	return o, err
+}
+
+func (e *Estimator) walk(paths []string, recursive bool) (*facts.Local, error) {
+	key := fmt.Sprint(recursive, paths)
+	if r, ok := e.localCache[key]; ok {
+		return r.l, r.err
+	}
+	l, err := e.F.Local(paths, recursive)
+	if e.localCache == nil {
+		e.localCache = map[string]localResult{}
+	}
+	e.localCache[key] = localResult{l, err}
+	return l, err
 }
 
 type resolved struct {
@@ -381,7 +420,7 @@ func (e *Estimator) objects(c *parse.Command, url string) (*facts.Bucket, object
 	bk := e.bucket(bname)
 	multi := c.Recursive() || parse.HasWildcard(url) || obj == "" || strings.HasSuffix(obj, "/") || c.Has("read-paths-from-stdin")
 	if !multi && !e.Ov.NoLookup {
-		if o, err := e.F.Object(url); err == nil {
+		if o, err := e.object(url); err == nil {
 			e.opLine(Line{What: "Object lookup " + url + " (objects.get)", Lookup: true}, "storage.objects.get", bk, o.Class, 1, 1, false)
 			return bk, objectSet{n: 1, worstN: 1, bytes: float64(o.Size), worstB: float64(o.Size), class: o.Class, created: o.Created}
 		} else if facts.Kind(err) == facts.Denied {
@@ -428,7 +467,7 @@ func (e *Estimator) local(paths []string, recursive bool) *facts.Local {
 		e.b.assume(fmt.Sprintf("%s local files totalling %s, all the same size (--local-files/--local-bytes).", commas(l.Files), HumanBytes(l.Bytes)))
 		return l
 	}
-	l, err := e.F.Local(paths, recursive)
+	l, err := e.walk(paths, recursive)
 	if err != nil {
 		e.b.warn("Couldn't read local files: " + err.Error())
 		e.b.lower(Low)

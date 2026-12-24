@@ -139,11 +139,13 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	print(b, f.JSON, stderr) // stderr: keep gcloud's stdout clean for pipes
 
 	switch b.Kind {
-	case "trivial", "not-storage":
-		return gcloud(rest, stdin, stdout, stderr)
+	case "not-storage":
+		return gcloud(rest, false, stdin, stdout, stderr)
+	case "trivial":
+		return gcloud(rest, true, stdin, stdout, stderr)
 	case "not-estimated":
 		if f.Yes {
-			return gcloud(rest, stdin, stdout, stderr)
+			return gcloud(rest, true, stdin, stdout, stderr)
 		}
 		if f.MaxCost >= 0 {
 			fmt.Fprintln(stderr, "gcost: not run: gcost can't estimate this, and --max-cost needs an estimate. Add --yes to run it anyway.")
@@ -161,10 +163,10 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "gcost: not run: the %s %s is above the limit of %s.\n", which, estimate.Money(limit), estimate.Money(f.MaxCost))
 			return exitOverMax
 		}
-		return gcloud(rest, stdin, stdout, stderr)
+		return gcloud(rest, true, stdin, stdout, stderr)
 	}
 	if f.Yes {
-		return gcloud(rest, stdin, stdout, stderr)
+		return gcloud(rest, true, stdin, stdout, stderr)
 	}
 	q := fmt.Sprintf("Run it? Expected %s, worst case %s.", estimate.Money(b.Expected), estimate.Money(b.Worst))
 	return confirm(rest, q, stdin, stdout, stderr)
@@ -191,19 +193,26 @@ func confirm(rest []string, q string, stdin io.Reader, stdout, stderr io.Writer)
 		fmt.Fprintln(stderr, "gcost: not run.")
 		return exitDeclined
 	}
-	return gcloud(rest, stdin, stdout, stderr)
+	return gcloud(rest, true, stdin, stdout, stderr)
 }
 
-// gcloud runs the person's command: their own words, with "gcloud" dropped and "storage" added if missing.
-func gcloud(rest []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// gcloudArgs is what gcost passes to gcloud: the person's own words with a leading "gcloud"
+// dropped, and "storage" added when they wrote a bare storage command (gcost cp ...).
+// A command that isn't a storage command (gcost gcloud config set ...) passes through unchanged.
+func gcloudArgs(rest []string, storage bool) []string {
 	argv := rest
 	if len(argv) > 0 && (argv[0] == "gcloud" || strings.HasSuffix(argv[0], "/gcloud")) {
 		argv = argv[1:]
 	}
-	hasStorage := parse.HasStorageWord(argv)
-	if !hasStorage {
+	if storage && !parse.HasStorageWord(argv) {
 		argv = append([]string{"storage"}, argv...)
 	}
+	return argv
+}
+
+// gcloud runs the person's command.
+func gcloud(rest []string, storage bool, stdin io.Reader, stdout, stderr io.Writer) int {
+	argv := gcloudArgs(rest, storage)
 	cmd := exec.Command("gcloud", argv...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	err := cmd.Run()

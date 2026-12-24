@@ -19,6 +19,8 @@ concurrency:
 jobs:
   prices:
     name: 'Refresh prices'
+    # Skips cleanly until the owner sets up workload identity federation (docs/updating.md).
+    if: "vars.GCOST_WIF_PROVIDER != ''"
     runs-on: 'ubuntu-latest'
     timeout-minutes: 15
     permissions:
