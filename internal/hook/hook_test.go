@@ -262,6 +262,27 @@ func TestAdoptsMCPHold(t *testing.T) {
 	}
 }
 
+// gcost estimate's hold is adopted too: estimate, run under the hook, then gcost confirmed counts
+// the command once.
+func TestAdoptsEstimateHold(t *testing.T) {
+	setup(t)
+	t.Setenv("GCOST_MAX", "100")
+	cp := "gcloud storage cp -r ./photos gs://big"
+	l, _ := ledger.Open()
+	l.Now = Now
+	h, _, _ := l.PlaceHold(ledger.Entry{Source: ledger.CLI, Command: cp, Expected: 4.3}, nil, false)
+	in := `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu1","tool_input":{"command":` + quote(cp) + `}}`
+	runHookIn(t, in)
+	runPost(t, `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu1","tool_input":{"command":`+quote(cp)+`},"tool_response":{"stdout":""}}`)
+	es := ledgerEntries(t)
+	if len(es) != 1 || es[0].ID != h.ID || es[0].State != ledger.Ran {
+		t.Fatalf("%+v", es)
+	}
+	if _, done, _, err := l.Confirm(h.ID, nil, cp); done || err != nil {
+		t.Fatal("the agent's gcost confirmed changes nothing")
+	}
+}
+
 // The person denies the command at Claude Code's prompt: no post hook fires. The hold counts for
 // 15 minutes, then expires; after 3 such holds in a session the hook asks before placing more.
 func TestDeniedCommandsExpire(t *testing.T) {

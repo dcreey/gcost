@@ -108,9 +108,10 @@ gcost spend --json --since 2026-12-01
   ```
 
   `--command "..."` checks it's the held command: a mismatch warns, and still records. Confirming twice changes nothing. An unknown id is an error. A hold confirmed after it expired is still recorded, since the command ran, but gcost exits 1 and says so. `--json` adds `hold_id`. `--no-hold` (or `--dry-run`) only estimates and records nothing.
-- **The MCP server** places a hold when an agent prices a command, and the agent confirms it with `gcost_confirm` (or `gcost_cancel`). If the hook or the wrapper then sees the same command, it adopts that hold rather than placing a second one, so nothing is counted twice.
+- **The MCP server** places a hold when an agent prices a command, and the agent confirms it with `gcost_confirm` (or `gcost_cancel`).
+- If the hook or the wrapper then sees a command that `gcost estimate` or the MCP server holds, it adopts that hold rather than placing a second one, and confirms it itself, so nothing is counted twice. A later `gcost confirmed` says it's already confirmed.
 
-`gcost spend` lists live holds, and expired ones as "unconfirmed". After 3 holds in one Claude Code session (or from the MCP server) expire unconfirmed within a day, the hook and the MCP server ask you before placing more, and say why: commands are being denied, or run without gcost seeing them end. `gcost estimate` warns.
+`gcost spend` lists live holds, and expired ones as "unconfirmed". After 3 holds in one Claude Code session (or from the MCP server) expire unconfirmed within a day, the hook and the MCP server ask you before placing more, and say why: commands are being denied, or run without gcost seeing them end. `gcost estimate` warns. To clear one sooner, `gcost cancel <id>` (it didn't run) or `gcost confirmed <id>` (it did); the ids are in `gcost spend`.
 
 **What counts.**
 

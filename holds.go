@@ -64,12 +64,18 @@ func estimateCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if n := ledger.UnconfirmedCount(entries, g.led.Now(), g.session, ledger.CLI); n >= ledger.UnconfirmedLimit {
 		fmt.Fprintf(stderr, "gcost: warning: %d holds expired unconfirmed in the last 24 hours. After running a command, run `gcost confirmed <hold> --exit $?`; if you don't run it, `gcost cancel <hold>`.\n", n)
 	}
+	refused := func(code int) int {
+		if f.JSON {
+			print(b, true, stdout) // the bill, with no hold_id
+		}
+		return code
+	}
 	if o := g.over(entries); len(o) > 0 {
 		if ledger.OverBudgetMode() == "deny" || !isTerminal(stdin) {
-			return g.refuse(o)
+			return refused(g.refuse(o))
 		}
 		if code := g.askOver(o, stdin, "place a hold for it"); code != 0 {
-			return code
+			return refused(code)
 		}
 	}
 	e := g.entry(ledger.Held)
@@ -80,7 +86,7 @@ func estimateCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(o) > 0 {
-		return g.refuse(o) // another process took what was left in the meantime
+		return refused(g.refuse(o)) // another process took what was left in the meantime
 	}
 	if f.JSON {
 		out := held{Bill: b}

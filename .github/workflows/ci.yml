@@ -39,4 +39,4 @@ jobs:
       - name: 'Build'
         run: 'go build -trimpath -o gcost .'
       - name: 'The photo-backup example still prices as documented'
-        run: './gcost estimate --offline --class ARCHIVE --location us-central1 --local-files 70000 --local-bytes 56GB cp -r ./photos gs://bucket'
+        run: './gcost estimate --no-hold --offline --class ARCHIVE --location us-central1 --local-files 70000 --local-bytes 56GB cp -r ./photos gs://bucket'

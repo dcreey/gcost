@@ -15,8 +15,8 @@
 // GCOST_HOLD_TTL (15 minutes). After 3 holds in a session expired unconfirmed in a day, it asks
 // before placing more, and says why.
 //
-// A live hold the MCP server (gcost mcp) placed for the same command, not yet taken by another
-// call, is adopted instead of placing a second one, so it isn't counted twice. If the person
+// A live hold the MCP server (gcost mcp) or gcost estimate placed for the same command, not yet
+// taken by another call, is adopted instead of placing a second one, so it isn't counted twice. If the person
 // approved it (through MCP elicitation), the hook doesn't ask again. Only the person can approve:
 // the agent can't answer Claude Code's prompt or an elicitation for them.
 package hook
@@ -129,7 +129,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		key := callKey(in.SessionID, in.ToolInput.Command)
 		err = led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
 			now := Now()
-			// Holds the MCP server placed for these commands: adopted, not placed again.
+			// Holds gcost mcp or gcost estimate placed for these commands: adopted, not placed again.
 			adopted := map[int]ledger.Entry{}
 			taken := map[string]bool{}
 			heldCost, heldRuns := 0.0, 0
@@ -150,7 +150,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 				heldCost += it.expected
 				heldRuns += max(it.runs, 1)
 				if h.OverOK {
-					it.costAsk, it.bill = "", "" // the person already approved it through gcost mcp
+					it.costAsk, it.bill = "", "" // the person already approved it (gcost mcp or at the terminal)
 				}
 			}
 			// What the adopted holds cover is already counted; anything else is checked now.

@@ -262,8 +262,8 @@ func (t *Tx) Set(id string, s State, exit *int, note string) {
 	t.records = append(t.records, Entry{ID: id, Time: t.now, State: s, Exit: exit, Note: note})
 }
 
-// Adopt ties a hold placed elsewhere (by gcost mcp) to a Claude Code tool call, so the post hook
-// confirms it.
+// Adopt ties a hold placed elsewhere (by gcost mcp or gcost estimate) to a Claude Code tool call,
+// so the post hook confirms it, or to the wrapper's run.
 func (t *Tx) Adopt(id, toolUse, session, call string) {
 	t.records = append(t.records, Entry{ID: id, Time: t.now, State: Held, ToolUse: toolUse, Session: session, Call: call, Note: "adopted by the hook"})
 }
@@ -456,11 +456,13 @@ func UnconfirmedCount(entries []Entry, now time.Time, session, source string) in
 // the person before placing more.
 const UnconfirmedLimit = 3
 
-// FindAdoptable returns a live hold the MCP server placed for this command that no tool call has
-// adopted yet (the oldest), so the hook or wrapper uses it instead of placing a second hold.
+// FindAdoptable returns a live hold that gcost mcp or gcost estimate placed for this command and
+// that no tool call has adopted yet (the oldest), so the hook or wrapper uses it instead of placing
+// a second hold. Without this, "gcost estimate X", then X run under the hook, then "gcost
+// confirmed" would count X twice.
 func FindAdoptable(entries []Entry, command string, now time.Time) (Entry, bool) {
 	for _, e := range entries {
-		if e.Source == MCP && e.Live(now) && e.ToolUse == "" && e.Call == "" && e.Command == command {
+		if (e.Source == MCP || e.Source == CLI) && e.Live(now) && e.ToolUse == "" && e.Call == "" && e.Command == command {
 			return e, true
 		}
 	}

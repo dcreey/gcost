@@ -64,7 +64,11 @@ type bill struct {
 
 func gcost(t *testing.T, env []string, args ...string) (bill, string) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	argv := args
+	if args[0] == "estimate" {
+		argv = append([]string{"estimate", "--no-hold"}, args[1:]...) // a pure estimate: no hold in the ledger
+	}
+	cmd := exec.Command(bin, argv...)
 	cmd.Env = append(os.Environ(), env...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

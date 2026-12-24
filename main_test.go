@@ -126,6 +126,12 @@ func TestEstimateOverBudget(t *testing.T) {
 	if code != exitOverMax || !strings.Contains(errs, "over budget") || !strings.Contains(out, "Expected total") || strings.Contains(out, "hold") || len(entries(t)) != 0 {
 		t.Fatalf("no terminal: %d %s %s", code, out, errs)
 	}
+	// --json still prints the bill, without a hold_id.
+	code, out, _ = runCLI(append([]string{"estimate", "--json"}, photoCp...)...)
+	var jb map[string]any
+	if code != exitOverMax || json.Unmarshal([]byte(out), &jb) != nil || jb["expected"] == nil || jb["hold_id"] != nil {
+		t.Fatalf("json: %d %s", code, out)
+	}
 	// A pure estimate isn't checked or recorded.
 	if code, _, _ := runCLI(append([]string{"estimate", "--no-hold"}, photoCp...)...); code != 0 || len(entries(t)) != 0 {
 		t.Fatal("--no-hold")
@@ -412,6 +418,27 @@ func TestWrapperAdoptsMCPHold(t *testing.T) {
 	code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...)
 	if code != exitOverMax || !strings.Contains(errs, "--yes doesn't approve it") || len(calls(c)) != 1 {
 		t.Fatalf("second run: %d %s", code, errs)
+	}
+}
+
+// gcost estimate, then the same command through the wrapper: one hold, run and confirmed.
+func TestWrapperAdoptsEstimateHold(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	code, out, _ := runCLI(append([]string{"estimate", "--json"}, photoCp...)...)
+	var b struct {
+		HoldID string `json:"hold_id"`
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &b) != nil || b.HoldID == "" {
+		t.Fatal(code, out)
+	}
+	if code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...); code != 0 || !strings.Contains(errs, "using hold "+b.HoldID+", placed by gcost estimate") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if es := entries(t); len(es) != 1 || es[0].State != ledger.Ran || len(calls(c)) != 1 {
+		t.Fatalf("%+v", es)
+	}
+	if code, out, _ := runCLI("confirmed", b.HoldID, "--exit", "0"); code != 0 || !strings.Contains(out, "already confirmed") {
+		t.Fatalf("%d %s", code, out)
 	}
 }
 

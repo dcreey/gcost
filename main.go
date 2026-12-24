@@ -263,16 +263,16 @@ func (g *guard) check(stdin io.Reader) (int, bool) {
 	if g.ledErr != nil {
 		return g.broken(g.ledErr), false
 	}
-	if len(g.limits) == 0 {
-		return 0, false
-	}
 	entries, err := g.led.Read()
 	if err != nil {
 		return g.broken(err), false
 	}
 	if h, ok := ledger.FindAdoptable(entries, g.canonical(), g.led.Now()); ok {
-		fmt.Fprintf(g.stderr, "gcost: using hold %s, placed through gcost mcp (already counted).\n", h.ID)
+		fmt.Fprintf(g.stderr, "gcost: using hold %s, placed by gcost %s (already counted).\n", h.ID, map[string]string{ledger.MCP: "mcp", ledger.CLI: "estimate"}[h.Source])
 		return 0, false // run() takes the hold over
+	}
+	if len(g.limits) == 0 {
+		return 0, false
 	}
 	o := g.over(entries)
 	if len(o) == 0 {
@@ -305,7 +305,8 @@ func (g *guard) refuse(o []ledger.Over) int {
 
 // run places a hold (checking the budget again in the same locked step), runs the command, then
 // confirms the hold with its exit code: hold, run, confirm in one process. A live hold the MCP
-// server placed for the same command is taken over instead, so it isn't counted twice.
+// server or gcost estimate placed for the same command is taken over instead, so it isn't counted
+// twice.
 func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	if g.ledErr != nil {
 		if code := g.broken(g.ledErr); code != 0 {

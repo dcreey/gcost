@@ -67,7 +67,7 @@ claude mcp add --scope user gcost -- gcost mcp
 
 The `--` separates Claude Code's options from the server's command.
 
-**Holds.** Every command an agent may run gets a hold: it counts toward your budget at once, and is confirmed (`ran` or `failed`) when the command ends. The hook does this by itself. If you deny a command at Claude Code's prompt, its hold expires after 15 minutes (`GCOST_HOLD_TTL`). An agent that prices a command through the MCP server or `gcost estimate` gets a hold id; the rule is: estimate, note the hold id, run, then `gcost confirmed <id> --exit $?` (or the `gcost_confirm` MCP tool). If the hook sees the command the MCP server held, it adopts that hold, so nothing counts twice. After 3 unconfirmed holds in a session within a day, the hook asks you before placing more.
+**Holds.** Every command an agent may run gets a hold: it counts toward your budget at once, and is confirmed (`ran` or `failed`) when the command ends. The hook does this by itself. If you deny a command at Claude Code's prompt, its hold expires after 15 minutes (`GCOST_HOLD_TTL`). An agent that prices a command through the MCP server or `gcost estimate` gets a hold id; the rule is: estimate, note the hold id, run, then `gcost confirmed <id> --exit $?` (or the `gcost_confirm` MCP tool). If the hook sees a command the MCP server or `gcost estimate` held, it adopts that hold and confirms it itself, so nothing counts twice. After 3 unconfirmed holds in a session within a day, the hook asks you before placing more.
 
 **Approvals through the MCP server.** Claude Code supports MCP elicitation in interactive sessions. When an agent asks gcost about a command that would pass your budget, Claude Code shows you gcost's question, which names the hold:
 

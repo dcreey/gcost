@@ -408,6 +408,30 @@ func TestMCPHoldAdoptedByHookAndWrapper(t *testing.T) {
 	}
 }
 
+// The flow the agent instructions give, with the Claude Code hook installed: gcost estimate, run
+// the command (the hook adopts the hold and its post confirms it), then gcost confirmed. Counted once.
+func TestEstimateRunConfirmUnderTheHook(t *testing.T) {
+	e, each := dimeEnv(t)
+	e.files("photos", 2000, 1000)
+	cmd := "gcloud storage cp -r ./photos gs://arch"
+	code, out, errs := e.gcost("", append([]string{"estimate"}, dime...)...)
+	m := regexp.MustCompile(`gcost: hold ([0-9a-f]{6,8}) `).FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+	if d, r := e.hook(false, "s", "t1", cmd, nil); d != "" {
+		t.Fatalf("%s %s", d, r)
+	}
+	e.hook(true, "s", "t1", cmd, map[string]any{"stdout": ""})
+	if code, out, _ := e.gcost("", "confirmed", m[1], "--exit", "0"); code != 0 || !strings.Contains(out, "already confirmed") {
+		t.Fatalf("%d %s", code, out)
+	}
+	e.now = T0.Add(time.Hour)
+	if day := window(spendJSON(t, e), "day"); day.Commands != 1 || day.Expected > each*1.01 {
+		t.Fatalf("counted once: %+v", day)
+	}
+}
+
 // MCP: estimate places a hold, gcost_confirm records it, gcost_cancel releases one.
 func TestMCPEstimateConfirmCancel(t *testing.T) {
 	e, each := dimeEnv(t)
