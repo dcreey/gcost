@@ -93,7 +93,18 @@ func Open() (*Ledger, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no folder for gcost's ledger: %w", err)
 	}
-	return &Ledger{Path: filepath.Join(d, "ledger.jsonl"), Now: time.Now}, nil
+	return &Ledger{Path: filepath.Join(d, "ledger.jsonl"), Now: Clock}, nil
+}
+
+// Clock is the time now, or GCOST_NOW (RFC 3339) when set. GCOST_NOW exists for the integration
+// tests, which run the built binary with a fixed clock; nobody else needs it.
+func Clock() time.Time {
+	if v := os.Getenv("GCOST_NOW"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t
+		}
+	}
+	return time.Now()
 }
 
 // NewID returns a random id.

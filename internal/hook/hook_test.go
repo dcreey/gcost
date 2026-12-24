@@ -54,7 +54,7 @@ func setup(t *testing.T) *time.Time {
 	}
 	Source = &facts.Fake{Buckets: map[string]*facts.Bucket{"big": arch, "small": &std}, Count: map[string][3]int64{"big": {0, 0, 0}, "small": {0, 0, 0}},
 		LocalSet: &facts.Local{Files: 70000, Bytes: 56e9, Sizes: sizes}}
-	t.Cleanup(func() { Source, Now = nil, time.Now })
+	t.Cleanup(func() { Source, Now = nil, ledger.Clock })
 	return &now
 }
 

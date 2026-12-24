@@ -21,7 +21,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/dcreey/gcost/internal/app"
 	"github.com/dcreey/gcost/internal/estimate"
@@ -34,7 +33,7 @@ import (
 var Source facts.Source
 
 // Now is the hook's clock (tests replace it).
-var Now = time.Now
+var Now = ledger.Clock
 
 type input struct {
 	SessionID    string          `json:"session_id"`
