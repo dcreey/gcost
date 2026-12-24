@@ -149,7 +149,13 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 					it.note = strings.TrimPrefix(it.note+"; approved by the person (gcost mcp, approval "+a.ID+")", "; ")
 				}
 			}
-			if over := ledger.Check(entries, limits, now, in.SessionID, total-approvedCost); len(over) > 0 {
+			// Approved commands go through even if the budget is already spent; anything else in the
+			// call is checked on its own.
+			var over []ledger.Over
+			if rest := total - approvedCost; len(used) == 0 || rest > 1e-12 {
+				over = ledger.Check(entries, limits, now, in.SessionID, rest)
+			}
+			if len(over) > 0 {
 				var lines []string
 				for _, o := range over {
 					lines = append(lines, "- "+o.String())

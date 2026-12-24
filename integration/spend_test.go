@@ -318,3 +318,63 @@ func TestWrapperJSONStillRunsAndRecords(t *testing.T) {
 		t.Fatalf("%d %q %s", code, out, errs)
 	}
 }
+
+// The person approves an overage through MCP elicitation; the hook and the wrapper honour it once.
+func TestMCPApprovalUsedOnceByHookAndWrapper(t *testing.T) {
+	e, _ := dimeEnv(t)
+	e.files("photos", 2000, 1000)
+	e.vars["GCOST_BUDGET"] = "0.05/day"
+	cmd := "gcloud storage cp -r ./photos gs://arch"
+	if d, _ := e.hook(false, "s", "", cmd, nil); d != "ask" {
+		t.Fatalf("over $0.05 without approval: %s", d)
+	}
+	mcp := func(answer string) map[string]any {
+		lines := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}` + "\n" +
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"` + cmd + `"}}}` + "\n" + answer + "\n"
+		code, out, errs := e.gcost(lines, "mcp")
+		if code != 0 {
+			t.Fatal(code, errs)
+		}
+		var last map[string]any
+		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+			var m map[string]any
+			json.Unmarshal([]byte(l), &m)
+			if m["id"] == 2.0 {
+				last = m
+			}
+		}
+		return last["result"].(map[string]any)["structuredContent"].(map[string]any)["budget"].(map[string]any)
+	}
+	// Declined: nothing approved, still denied.
+	if b := mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"decline"}}`); b["approved"] != false {
+		t.Fatalf("%v", b)
+	}
+	if d, _ := e.hook(false, "s", "", cmd, nil); d != "ask" {
+		t.Fatal("declined, still over")
+	}
+	// Accepted: the next matching command goes through once.
+	if b := mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`); b["approved"] != true {
+		t.Fatalf("%v", b)
+	}
+	if d, r := e.hook(false, "s", "", cmd, nil); d != "" {
+		t.Fatalf("approved: %s %s", d, r)
+	}
+	if d, _ := e.hook(false, "s", "", cmd, nil); d != "ask" {
+		t.Fatal("used once")
+	}
+	// The wrapper too: approve again, then `gcost --yes` without a terminal runs it once.
+	mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`)
+	if code, _, errs := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch"); code != 0 {
+		t.Fatalf("wrapper with approval: %d %s", code, errs)
+	}
+	code, _, errs := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch")
+	if code != 4 || !strings.Contains(errs, "--yes doesn't approve it") {
+		t.Fatalf("wrapper, approval used: %d %s", code, errs)
+	}
+	// Expired approvals don't count.
+	mcp(`{"jsonrpc":"2.0","id":"gcost-elicit-1","result":{"action":"accept","content":{"approve":true}}}`)
+	e.now = e.now.Add(2 * time.Hour)
+	if code, _, _ := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch"); code != 4 {
+		t.Fatal("expired approval used")
+	}
+}
