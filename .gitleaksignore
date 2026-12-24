@@ -1,0 +1,3 @@
+# Fake, secret-shaped test values in commit 124c385 (redaction tests); the file now builds them at runtime.
+124c385e127695f815c5269b23c04ecbd22c88f2:internal/ledger/ledger_test.go:generic-api-key:277
+124c385e127695f815c5269b23c04ecbd22c88f2:internal/ledger/ledger_test.go:generic-api-key:280

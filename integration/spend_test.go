@@ -248,6 +248,9 @@ func TestLoopsAreCaught(t *testing.T) {
 		if d != "ask" || !strings.Contains(r, "can't tell how many times") {
 			t.Errorf("%s: %s %s", line, d, r)
 		}
+		if es := e.entries(); es[len(es)-1].Expected < 0.10 {
+			t.Errorf("%s: recorded at %v, want at least GCOST_UNKNOWN_COST", line, es[len(es)-1].Expected)
+		}
 	}
 	// A literal list: 3 runs, each a 1 MiB upload into Archive, multiplied.
 	b := e.estimate("cp", "photos/f00000.jpg", "gs://arch")

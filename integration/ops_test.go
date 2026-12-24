@@ -107,6 +107,39 @@ func TestUploadAcrossClassesAndLocations(t *testing.T) {
 				near(t, name+" committed", b.Committed, gib*c.days*ed)
 			}
 			near(t, name+" expected", b.Expected, want)
+
+			// The same bucket full: 1,000 objects, an old 1 GiB object and a 10-day-old one.
+			full := name + "-full"
+			e.bucket(full, c.class, l.loc, l.typ, 7)
+			e.objects(full, 1000, 1<<30)
+			e.object(full, "a.bin", c.class, 1<<30, T0.Add(-400*24*time.Hour))
+			e.object(full, "young.bin", c.class, 1<<30, T0.Add(-10*24*time.Hour))
+			opA, opB := prices[l.prefix+" "+c.name+" Class A Operations"], prices[l.prefix+" "+c.name+" Class B Operations"]
+
+			// ls -r: one page of 1,000, billed Class A at the bucket's class, plus the lookup.
+			b = e.estimate("ls", "-r", "gs://"+full)
+			near(t, full+" ls", b.Expected, opA+opB)
+			checkSKUs(t, full+" ls", b, prices)
+
+			// Download: Class B reads at the class, retrieval for the cold classes, egress.
+			b = e.estimate("cp", "gs://"+full+"/a.bin", "./out")
+			checkSKUs(t, full+" download", b, prices)
+			if dl := b.line(t, "Downloads"); dl.SKUName != l.prefix+" "+c.name+" Class B Operations" {
+				t.Errorf("%s download: %q", full, dl.SKUName)
+			}
+			if c.days > 0 {
+				near(t, full+" retrieval", b.line(t, "Retrieval").UnitPrice, prices[c.name+" Data Retrieval"])
+			}
+
+			// rm of the young object: soft delete 7 days, then early delete for the rest of the minimum.
+			b = e.estimate("rm", "gs://"+full+"/young.bin")
+			checkSKUs(t, full+" rm", b, prices)
+			if c.days > 0 {
+				ed := b.line(t, "Early delete")
+				if ed.Count != c.days-10-7 || ed.SKUName != c.name+" Storage "+l.store+" (Early Delete)" {
+					t.Errorf("%s early delete: %v GiB-days of %q", full, ed.Count, ed.SKUName)
+				}
+			}
 		}
 	}
 	e.lookupsOnly()

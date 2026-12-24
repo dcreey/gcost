@@ -101,7 +101,7 @@ gcost spend --json --since 2026-12-01
 | A command allowed but with no word yet on how it ended (`pending`) | A prompt you answered no (recorded as `declined`, for the repetition count only) |
 | A command gcost can't price: its worst case, or `GCOST_UNKNOWN_COST` (default $0.10), and it says so | A command gcost refused, and non-storage gcloud commands |
 
-Spend is counted by expected cost. `gcost spend` also shows the worst case. Windows are rolling, so "day" means the last 24 hours, not since midnight.
+Spend is counted by expected cost. `gcost spend` also shows the worst case. Windows are rolling, so "day" means the last 24 hours, not since midnight. A `/session` limit follows the Claude Code session id in the hook. The wrapper applies it only when `GCOST_SESSION` names a session.
 
 **Over budget.** Before running or allowing a command, gcost adds its expected cost to what's been spent in each window. If that's over a limit, the wrapper refuses with exit code 4 (like `--max-cost`), and the Claude Code hook denies the command with the spend so far, the limit, the command's cost, and how to raise it. `--budget 5/day` adds a limit for one command: it can make the budget stricter, never looser.
 

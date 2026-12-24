@@ -211,6 +211,9 @@ func TestLoops(t *testing.T) {
 	if d != "ask" || !strings.Contains(r, "can't tell how many times") || !strings.Contains(r, "cp -r") || !strings.Contains(r, "pack them") {
 		t.Fatalf("%s: %s", d, r)
 	}
+	if es := ledgerEntries(t); es[len(es)-1].Expected < 0.10 || !strings.Contains(es[len(es)-1].Note, "GCOST_UNKNOWN_COST") {
+		t.Fatalf("an uncountable loop is recorded at least at GCOST_UNKNOWN_COST: %+v", es[len(es)-1])
+	}
 	if d, _ = decision(t, runHook(t, `find ./photos -type f -exec gcloud storage cp {} gs://small ';'`)); d != "ask" {
 		t.Fatal("find -exec must ask")
 	}

@@ -213,10 +213,19 @@ func price(f parse.Found, limit float64) (it item, asks, bills []string) {
 	}
 	if f.Loop != "" && f.Runs == 0 {
 		asks = append(asks, loopAdvice(f))
+		// One run of `cp "$f" gs://b` prices nothing ($f isn't a file), so an uncountable loop is
+		// recorded at least at GCOST_UNKNOWN_COST, the price of a command gcost can't estimate.
+		u := ledger.UnknownCost()
+		if it.expected < u {
+			it.expected = u
+		}
+		if it.worst < u {
+			it.worst = u
+		}
 		if it.note != "" {
 			it.note += "; "
 		}
-		it.note += "runs in a " + f.Loop + " loop gcost can't count; counted once"
+		it.note += "runs in a " + f.Loop + " loop gcost can't count; counted once, at least " + estimate.Money(u) + " (GCOST_UNKNOWN_COST)"
 	}
 	return it, asks, bills
 }
