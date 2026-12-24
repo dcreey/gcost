@@ -321,31 +321,13 @@ func SplitShell(line string) [][]string {
 	return cmds
 }
 
-// FindStorageCommands returns the gcloud storage commands in a shell line
-// (after any leading VAR=value assignments, sudo, env, time or command).
+// FindStorageCommands returns the gcloud storage commands in a shell line (after any leading
+// VAR=value assignments, sudo, env, time or command), including those inside loops (see Scan).
 func FindStorageCommands(line string) [][]string {
 	var out [][]string
-	for _, w := range SplitShell(line) {
-		for len(w) > 0 && (strings.Contains(w[0], "=") && !strings.HasPrefix(w[0], "-") ||
-			w[0] == "sudo" || w[0] == "env" || w[0] == "time" || w[0] == "command" || w[0] == "exec") {
-			w = w[1:]
-		}
-		if len(w) < 2 || !(w[0] == "gcloud" || strings.HasSuffix(w[0], "/gcloud")) {
-			continue
-		}
-		for j := 1; j < len(w); j++ {
-			x := w[j]
-			if x == "storage" {
-				out = append(out, w)
-				break
-			}
-			if strings.HasPrefix(x, "--") && !strings.Contains(x, "=") && !isBoolFlag(strings.TrimPrefix(x, "--")) {
-				j++ // the flag's value
-				continue
-			}
-			if !strings.HasPrefix(x, "-") && x != "alpha" && x != "beta" {
-				break
-			}
+	for _, f := range Scan(line) {
+		if f.Tool == "gcloud" {
+			out = append(out, f.Words)
 		}
 	}
 	return out
