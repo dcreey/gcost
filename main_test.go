@@ -313,3 +313,18 @@ func TestApprovalFromMCPIsUsedOnce(t *testing.T) {
 		t.Fatalf("second run: %d %s", code, errs)
 	}
 }
+
+// GCOST_GCLOUD names the real gcloud, for a shim called gcloud that runs gcost.
+func TestGcostGcloud(t *testing.T) {
+	c := fakeGcloud(t, 0)
+	real := filepath.Join(filepath.Dir(c), "gcloud")
+	t.Setenv("PATH", t.TempDir()) // nothing called gcloud on PATH
+	t.Setenv("GCOST_GCLOUD", real)
+	if code, _, errs := runCLI(append([]string{"--yes"}, photoCp...)...); code != 0 || len(calls(c)) != 1 {
+		t.Fatalf("%d %s %v", code, errs, calls(c))
+	}
+	// A non-storage command passes through without a bill.
+	if code, _, errs := runCLI("gcloud", "config", "list"); code != 0 || errs != "" {
+		t.Fatalf("%d %q", code, errs)
+	}
+}

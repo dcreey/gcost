@@ -72,9 +72,18 @@ type Source interface {
 // Runner runs gcloud and returns stdout.
 type Runner func(args ...string) ([]byte, error)
 
+// GcloudBin is the gcloud gcost runs: GCOST_GCLOUD (a path), or "gcloud" from PATH. Set it when
+// a shim named gcloud that calls gcost sits first on PATH, so gcost reaches the real one.
+func GcloudBin() string {
+	if p := os.Getenv("GCOST_GCLOUD"); p != "" {
+		return p
+	}
+	return "gcloud"
+}
+
 // ExecRunner runs the real gcloud.
 func ExecRunner(args ...string) ([]byte, error) {
-	cmd := exec.Command("gcloud", args...)
+	cmd := exec.Command(GcloudBin(), args...)
 	cmd.Stderr = nil
 	out, err := cmd.Output()
 	if ee, ok := err.(*exec.ExitError); ok {

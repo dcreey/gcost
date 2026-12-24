@@ -23,6 +23,7 @@ import (
 	"github.com/dcreey/gcost/internal/app"
 	"github.com/dcreey/gcost/internal/catalog"
 	"github.com/dcreey/gcost/internal/estimate"
+	"github.com/dcreey/gcost/internal/facts"
 	"github.com/dcreey/gcost/internal/hook"
 	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/mcp"
@@ -155,11 +156,11 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		print(b, f.JSON, stdout)
 		return 0
 	}
+	if b.Kind == "not-storage" {
+		return gcloud(rest, false, stdin, stdout, stderr) // not a storage command: passed through quietly, not counted
+	}
 	print(b, f.JSON, stderr) // stderr: keep gcloud's stdout clean for pipes
 
-	if b.Kind == "not-storage" {
-		return gcloud(rest, false, stdin, stdout, stderr) // not a storage command: not gcost's to count
-	}
 	g := newGuard(b, rest, f, stderr)
 	code, approvedOver := g.check(stdin)
 	if code != 0 {
@@ -458,7 +459,7 @@ func gcloudArgs(rest []string, storage bool) []string { return app.GcloudArgs(re
 // gcloud runs the person's command.
 func gcloud(rest []string, storage bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	argv := gcloudArgs(rest, storage)
-	cmd := exec.Command("gcloud", argv...)
+	cmd := exec.Command(facts.GcloudBin(), argv...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	err := cmd.Run()
 	var ee *exec.ExitError
