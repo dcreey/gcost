@@ -53,9 +53,11 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 ```sh
 gcost cp -r ./photos gs://my-bucket            # estimate, ask, then run
-gcost estimate rsync -r ./site gs://my-bucket  # estimate only, never runs
+gcost estimate rsync -r ./site gs://my-bucket  # estimate and place a hold; never runs
+gcost confirmed 7f3a9c --exit $?               # after running it yourself: settle the hold
 gcost --max-cost 1 rm -r gs://my-bucket/old    # run only if it costs $1 or less (exit 4 if not)
-gcost estimate --json du gs://my-bucket        # a bill for programs and agents
+gcost estimate --json du gs://my-bucket        # a bill for programs and agents (with hold_id)
+gcost estimate --no-hold cp ./a gs://my-bucket # a pure estimate: records nothing
 gcost spend                                    # what gcost let run, against your budget (GCOST_BUDGET)
 gcost update                                   # fetch the latest prices
 ```
@@ -72,8 +74,8 @@ When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-cent
 
 ### For AI agents
 
-- **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything.
-- **MCP spend check:** its second tool, `gcost_spend_status`, shows what's been spent in each budget window, your limits and what's left. Given an `expected_cost`, it says whether a command or batch of that cost would fit, so an agent can check before planning many commands. If it wouldn't fit, gcost asks you to approve going over. Neither tool records spend.
+- **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything. It places a hold for the command's cost and returns its `hold_id`; the agent runs the command, then calls `gcost_confirm` with the hold id and exit code, or `gcost_cancel` if it doesn't run it (see [Spending limits](#spending-limits)). `no_hold: true` gives a pure estimate.
+- **MCP spend check:** `gcost_spend_status` shows what's been spent in each budget window, live holds, unconfirmed ones, your limits and what's left. Given an `expected_cost`, it says whether a command or batch of that cost would fit, so an agent can check before planning many commands. It's read-only: it records nothing and approves nothing.
 - **Claude Code:** add both hooks in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any `gcloud storage` command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first, and over your budget it refuses (see [Spending limits](#spending-limits)). Cheaper commands run as usual.
 - **Any agent:** paste [`integrations/agent-instructions.md`](integrations/agent-instructions.md) into its instructions.
 - `--json` gives `confidence`, `min`, `expected`, `max`, every line with its SKU and source, `assumptions`, `unknowns` and `missingPermissions`.
@@ -86,28 +88,46 @@ gcost used to judge each command alone. An AI agent that runs 10,000 commands at
 
 ```sh
 export GCOST_BUDGET=5/day,20/week,50/month   # or 10/session (per Claude Code session), 1/hour
-gcost spend                                  # totals per window, top commands and buckets, pending entries
+gcost spend                                  # totals per window, top commands and buckets, holds
 gcost spend --json --since 2026-12-01
 ```
 
-**The ledger.** Every command gcost runs, or lets run, is recorded in a local file: `$GCOST_HOME/ledger.jsonl`, by default `gcost/ledger.jsonl` in your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS). Each line holds the time, the command (anything that looks like a token or key, and query strings, are removed), the bucket, the expected and worst cost, where it came from (`wrapper`, `hook` or `mcp`), its state and its exit code. The file is only appended to, under a lock, so agents running at once don't corrupt it. Nothing leaves your machine.
+**The ledger.** Every command gcost runs, or lets run, is recorded in a local file: `$GCOST_HOME/ledger.jsonl`, by default `gcost/ledger.jsonl` in your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS). Each line holds the time, the command (anything that looks like a token or key, and query strings, are removed), the bucket, the expected and worst cost, where it came from (`wrapper`, `hook`, `mcp` or `cli`), its state and its exit code. The file is only appended to, under a lock, so agents running at once don't corrupt it. Nothing leaves your machine.
+
+**Holds, like a card authorisation.** Before a command runs, gcost places a *hold* for its expected cost. The hold counts toward your budget at once. When the command has run, the hold is *confirmed*, as `ran` or `failed`. A hold that's never confirmed expires after 15 minutes (`GCOST_HOLD_TTL`) and stops counting: the command was denied, or never ran.
+
+- **The wrapper** (`gcost cp ...`) holds, runs and confirms in one process. You see no difference.
+- **The Claude Code hook** places the hold before the Bash call, and confirms it after, with the exit code. If you deny the command at Claude Code's prompt, no post hook fires, and the hold simply expires.
+- **`gcost estimate`** prints the bill and the hold: `gcost: hold 7f3a9c`. Whoever runs the command then settles it:
+
+  ```sh
+  gcost estimate cp -r ./photos gs://my-bucket      # gcost: hold 7f3a9c
+  gcloud storage cp -r ./photos gs://my-bucket
+  gcost confirmed 7f3a9c --exit $?                  # ran (exit 0) or failed; both count
+  gcost cancel 7f3a9c                               # or: you didn't run it
+  ```
+
+  `--command "..."` checks it's the held command: a mismatch warns, and still records. Confirming twice changes nothing. An unknown id is an error. A hold confirmed after it expired is still recorded, since the command ran, but gcost exits 1 and says so. `--json` adds `hold_id`. `--no-hold` (or `--dry-run`) only estimates and records nothing.
+- **The MCP server** places a hold when an agent prices a command, and the agent confirms it with `gcost_confirm` (or `gcost_cancel`). If the hook or the wrapper then sees the same command, it adopts that hold rather than placing a second one, so nothing is counted twice.
+
+`gcost spend` lists live holds, and expired ones as "unconfirmed". After 3 holds in one Claude Code session (or from the MCP server) expire unconfirmed within a day, the hook and the MCP server ask you before placing more, and say why: commands are being denied, or run without gcost seeing them end. `gcost estimate` warns.
 
 **What counts.**
 
 | Counts toward spend | Doesn't |
 | --- | --- |
-| A command that ran (`ran`) | `gcost estimate ...`, `--dry-run`, `--json` with `estimate` |
-| A command that failed (`failed`): it may have written part of its files first | The MCP tools (they never run anything) |
-| A command allowed but with no word yet on how it ended (`pending`) | A prompt you answered no (recorded as `declined`, for the repetition count only) |
+| A command that ran (`ran`) | `gcost estimate --no-hold`, `--dry-run`, `gcost_spend_status` |
+| A command that failed (`failed`): it may have written part of its files first | A hold that expired unconfirmed, or was cancelled |
+| A live hold: placed, not yet confirmed, cancelled or expired | A prompt you answered no (recorded as `declined`, for the repetition count only) |
 | A command gcost can't price: its worst case, or `GCOST_UNKNOWN_COST` (default $0.10), and it says so | A command gcost refused, and non-storage gcloud commands |
 
 Spend is counted by expected cost. `gcost spend` also shows the worst case. Windows are rolling, so "day" means the last 24 hours, not since midnight. A `/session` limit follows the Claude Code session id in the hook. The wrapper applies it only when `GCOST_SESSION` names a session.
 
-**Over budget, you decide.** Before running or allowing a command, gcost adds its expected cost to what's been spent in each window. If that's over a limit, it asks *you*, showing the spend so far, the limit, the command's cost and the new total:
+**Over budget, you decide.** When it places a hold, gcost adds the command's expected cost to what's been spent (and held) in each window. The check and the hold are one locked step, so two agents can't both take the last cent. If the total is over a limit, it asks *you*, showing the spend so far, the limit, the command's cost and the new total:
 
 - The Claude Code hook returns "ask", so Claude Code puts the question to you. The agent can't answer it.
-- The wrapper asks "Go over the budget and run it? [y/N]" when there's a terminal. Without one it refuses with exit code 4, even with `--yes`. Only a person can approve going over.
-- The MCP server asks you through MCP elicitation, when the client supports it (Claude Code does in interactive sessions; VS Code Copilot does during a turn). That happens when an agent prices a command, or checks a planned amount with `gcost_spend_status`, that would go over. A yes is written to the ledger as an approval for that one command, or one command up to that amount. It lapses after an hour (`GCOST_APPROVAL_TTL`). The hook and the wrapper use it once without asking again, and it doesn't raise the budget for anything else. Without elicitation, the server returns `needs_approval: true`, tells the agent to ask you, and approves nothing.
+- The wrapper asks "Go over the budget and run it? [y/N]" when there's a terminal, and `gcost estimate` asks before placing the hold. Without a terminal both refuse with exit code 4 (even with `--yes`) and place no hold. Only a person can approve going over.
+- The MCP server asks you through MCP elicitation, when the client supports it (Claude Code does in interactive sessions; VS Code Copilot does during a turn). The question names the hold ("Approve hold 7f3a9c for this one command?"). A yes places that hold, marked as approved: the approval belongs to the hold, not to an amount. When the hook or wrapper adopts it, they don't ask about the budget again. Without elicitation, the server places no hold, returns `needs_approval: true`, and tells the agent to ask you. `gcost_spend_status` never asks or approves; it only reports.
 - `GCOST_OVER_BUDGET=deny` refuses instead of asking, everywhere.
 
 `--budget 5/day` adds a limit for one command: it can make the budget stricter, never looser.
@@ -126,8 +146,8 @@ Spend is counted by expected cost. `gcost spend` also shows the worst case. Wind
 }
 ```
 
-- `gcost hook` (before a Bash command) estimates every `gcloud storage` command in it. It asks you if it's over budget or expensive, and otherwise stays silent. Whatever it lets through or asks about is recorded as `pending`, because it may run.
-- `gcost hook --post` (after the command, and after a failed one) marks those entries `ran` or `failed`. It matches by Claude Code's tool call id, or by the session and the exact command. A pending entry that never gets a post (you said no at the prompt, or the post hook isn't installed) keeps counting, because over-counting is the safe side. `gcost spend --clear-pending` stops counting pending entries more than a day old. That's for you to run, not the hook.
+- `gcost hook` (before a Bash command) estimates every `gcloud storage` command in it. It asks you if it's over budget or expensive, and otherwise stays silent. Whatever it lets through or asks about gets a hold keyed to Claude Code's tool call id, because it may run. A live hold the MCP server placed for the same command is adopted instead.
+- `gcost hook --post` (after the command, and after a failed one) confirms those holds, `ran` or `failed`. It matches by the tool call id, or by the session and the exact command. A hold that never gets a post (you said no at the prompt, or the post hook isn't installed) expires after 15 minutes. Old ledgers' `pending` entries are read as holds placed at their time.
 
 **Repetition and loops.** The hook also asks you first:
 

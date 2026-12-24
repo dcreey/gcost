@@ -28,10 +28,12 @@ They cover:
 
 - every op gcost prices, with totals worked out by hand from `data/prices.json`: uploads in every storage class and location type; downloads, bucket-to-bucket copies, rsync with and without `-d`, mv, rm with early delete in Nearline, Coldline and Archive, ls, du, cat with egress to the internet and APAC, class changes, compose, and a trivial `buckets create`
 - many 10¢ commands adding up past a $1 budget, in the wrapper and the hook
-- pending and failed entries counting, and estimates never counting
+- holds: a hold counts at once; `gcost estimate`, `gcost confirmed` and `gcost cancel`; a denied command's hold (pre hook, no post) expiring after 15 minutes; 3 unconfirmed holds making the hook ask; failed runs counting; pure estimates (`--no-hold`) never counting; old `pending` records migrating
+- parallel `gcost estimate` processes near the limit: only as many holds as fit
 - windows rolling over and session limits
 - parallel processes writing the ledger
-- going over the budget: the hook asks (or denies with `GCOST_OVER_BUDGET=deny`), the wrapper refuses without a terminal even with `--yes`, and an approval given through MCP elicitation is used once by the hook and the wrapper, and lapses
+- going over the budget: the hook asks (or denies with `GCOST_OVER_BUDGET=deny`), the wrapper refuses without a terminal even with `--yes`, and a hold the person approved through MCP elicitation is adopted once by the hook and the wrapper (counted once), and lapses; MCP estimate, `gcost_confirm` and `gcost_cancel`
+- the 2¢ case: two 1¢ holds confirmed, the third refused (and the hook asks)
 - the burst rule and loops, including gsutil
 - `gcost_spend_status` matching `gcost spend --json`
 - limited permissions

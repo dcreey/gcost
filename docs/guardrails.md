@@ -59,7 +59,7 @@ Everything goes in your **user** settings, `~/.claude/settings.json`, so it appl
 - `gcost hook --post` records how each command ended.
 - The `env` block sets variables for every Claude Code session and the processes it starts, which includes these hooks.
 
-**The MCP server at user scope**, so agents can price a command and check the budget before they plan:
+**The MCP server at user scope**, so agents can price a command (which places a hold) and check the budget before they plan:
 
 ```sh
 claude mcp add --scope user gcost -- gcost mcp
@@ -67,9 +67,12 @@ claude mcp add --scope user gcost -- gcost mcp
 
 The `--` separates Claude Code's options from the server's command.
 
-**Approvals through the MCP server.** Claude Code supports MCP elicitation in interactive sessions. When an agent asks gcost about a command that would pass your budget, Claude Code shows you gcost's question:
+**Holds.** Every command an agent may run gets a hold: it counts toward your budget at once, and is confirmed (`ran` or `failed`) when the command ends. The hook does this by itself. If you deny a command at Claude Code's prompt, its hold expires after 15 minutes (`GCOST_HOLD_TTL`). An agent that prices a command through the MCP server or `gcost estimate` gets a hold id; the rule is: estimate, note the hold id, run, then `gcost confirmed <id> --exit $?` (or the `gcost_confirm` MCP tool). If the hook sees the command the MCP server held, it adopts that hold, so nothing counts twice. After 3 unconfirmed holds in a session within a day, the hook asks you before placing more.
 
-- **Yes** approves going over for that one command. It works once, within an hour (`GCOST_APPROVAL_TTL`). The hook and the wrapper then let it through without asking again.
+**Approvals through the MCP server.** Claude Code supports MCP elicitation in interactive sessions. When an agent asks gcost about a command that would pass your budget, Claude Code shows you gcost's question, which names the hold:
+
+- **Yes** places that hold, marked as approved. The approval belongs to that one hold, not to an amount. When the agent runs the command, the hook adopts the hold and doesn't ask about the budget again.
+- **No** places no hold, and the agent is told not to run it.
 - In `claude -p` and Agent SDK runs, Claude Code cancels elicitations, so nothing is approved. The hook still asks or refuses.
 
 **Keep agents away from the controls.** Add deny rules to the same file:
@@ -98,7 +101,7 @@ The `--` separates Claude Code's options from the server's command.
 **A line for your global instructions,** `~/.claude/CLAUDE.md`:
 
 ```markdown
-- Before any `gcloud storage` command that touches more than a few files, estimate it with the gcost MCP tool or `gcost estimate`. If gcost says it goes over my budget, stop and ask me. Never change GCOST_BUDGET, gcost's files or Claude Code's settings yourself.
+- Before any `gcloud storage` command that touches more than a few files, estimate it with the gcost MCP tool or `gcost estimate`, and note the hold id. After running it, confirm the hold (`gcost confirmed <id> --exit $?` or the `gcost_confirm` tool); if you don't run it, cancel it. If gcost says it goes over my budget, stop and ask me. Never change GCOST_BUDGET, gcost's files or Claude Code's settings yourself.
 ```
 
 ## 2. Claude Desktop (MCP only)
@@ -116,7 +119,9 @@ Add:
 
 Then restart Claude Desktop.
 
-The docs I checked don't say whether Claude Desktop supports elicitation. Check your version's docs. Without it, gcost answers `needs_approval: true` and tells the agent to ask you. It approves nothing.
+The docs I checked don't say whether Claude Desktop supports elicitation. Check your version's docs. Without it, gcost answers `needs_approval: true`, places no hold, and tells the agent to ask you. It approves nothing.
+
+Without hooks, nothing confirms a hold but the agent. Ask it to call `gcost_confirm` after every command it estimated; holds it forgets expire after 15 minutes, and after 3 of those gcost asks you before placing more.
 
 ## 3. Other agents
 
@@ -188,9 +193,9 @@ In a new Claude Code session, with the hooks installed:
    - Claude Code should ask you: "gcost: over budget… for a total of…".
    - Answer **No**. Nothing runs.
 3. Ask the agent to use the gcost MCP tool on the same command. Claude Code should show gcost's approval question.
-   - Answer **No**: the agent is told not to run it.
-   - Answer **Yes**: the next matching command runs once, without another budget prompt.
-4. Run `gcost spend` in your own terminal. You should see what ran, what's pending, and the `0.01/day` limit.
+   - Answer **No**: no hold is placed, and the agent is told not to run it.
+   - Answer **Yes**: a hold is placed; when the agent runs the command, the hook adopts it, without another budget prompt.
+4. Run `gcost spend` in your own terminal. You should see what ran, live holds, the hold of the command you denied in step 2 (listed as unconfirmed once 15 minutes have passed), and the `0.01/day` limit.
 5. In a terminal, `GCOST_BUDGET=0.01/day gcost --yes cp -r ./photos gs://bucket` should ask "Go over the budget and run it?". The same command run without a terminal (`… < /dev/null`) should exit with code 4.
 6. Put your real budget back.
 
