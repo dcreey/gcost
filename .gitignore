@@ -6,3 +6,7 @@
 /dist/
 # Local clutter
 .DS_Store
+# Terraform state never goes in the repo (the only .tf file here is a test fixture).
+*.tfstate
+*.tfstate.*
+.terraform/

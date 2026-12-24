@@ -21,3 +21,13 @@ updates:
     groups:
       go:
         patterns: ['*']
+  # The only Terraform here is a test fixture (testdata/tf) with no providers; watched so the audit's rule 10 holds.
+  - package-ecosystem: 'terraform'
+    directory: '/testdata/tf'
+    schedule:
+      interval: 'weekly'
+    cooldown:
+      default-days: 7
+    groups:
+      terraform:
+        patterns: ['*']

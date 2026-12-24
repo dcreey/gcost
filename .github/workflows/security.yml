@@ -23,4 +23,4 @@ jobs:
     name: 'Lab security checks'
     permissions:
       contents: 'read'
-    uses: 'dcreey/useful-ai-lab/.github/workflows/lab-security.yml@14d2397313211d3e3cefe60ccc6efa73fa8f69ec' # v1.0.0
+    uses: 'dcreey/useful-ai-lab/.github/workflows/lab-security.yml@7d1fd44073e969cd131110309c99fb083c4270c6' # v1.1.0
