@@ -4,7 +4,8 @@ name: 'End-to-end tests'
 # use it (wrapper, `gcost estimate` / `confirmed` / `cancel`, the Claude Code hook with real hook JSON, the MCP server
 # over stdio, `gcost spend`) against a fake gcloud and a local fake Cloud Monitoring (integration/), so it needs no
 # cloud account and costs nothing. Runs from the release workflow and by hand. The optional Cloud check workflow runs
-# the same ideas against Google itself.
+# the same ideas against Google itself. The emulator job runs the real gcloud against fake-gcs-server through gcost's
+# entry points and checks gcost's predicted requests against what gcloud sends (emulator/).
 on:
   workflow_dispatch:
   workflow_call:
@@ -28,3 +29,36 @@ jobs:
           cache: false
       - name: 'User workflows against a fake gcloud'
         run: 'go test -count=1 -v ./integration/...'
+
+  emulator:
+    name: 'Real gcloud against fake-gcs-server'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    permissions:
+      contents: 'read'
+    steps:
+      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5' # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: false
+      - uses: 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db' # v3.0.1
+        with:
+          version: '588.0.0' # the version data/ops.yaml was checked against
+      - name: 'Start fake-gcs-server'
+        # A step, not a service container: services can't pass the server its flags. Pinned by digest (1.56.1).
+        run: |
+          docker run -d --name fake-gcs -p 127.0.0.1:4443:4443 \
+            fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef \
+            -scheme http -port 4443 -backend memory -public-host 127.0.0.1:4443
+          for i in $(seq 1 30); do curl -sf 'http://127.0.0.1:4443/storage/v1/b?project=test' >/dev/null && exit 0; sleep 1; done
+          docker logs fake-gcs; exit 1
+      - name: 'Predicted requests against what gcloud sends'
+        env:
+          GCOST_EMULATOR_URL: 'http://127.0.0.1:4443'
+        run: 'go test -tags emulator -count=1 -v -timeout 8m ./emulator'
+      - name: 'Emulator log'
+        if: failure()
+        run: 'docker logs fake-gcs 2>&1 | tail -200'

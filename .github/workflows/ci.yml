@@ -33,7 +33,7 @@ jobs:
       - name: 'gofmt finds nothing to change'
         run: 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
       - name: 'go vet (unit and end-to-end code)'
-        run: 'go vet ./... && go vet -tags e2e ./e2e'
+        run: 'go vet ./... && go vet -tags e2e ./e2e && go vet -tags emulator ./emulator'
       - name: 'Unit tests'
         run: 'go test -count=1 ./...'
       - name: 'Build'

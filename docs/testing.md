@@ -45,6 +45,39 @@ Large file counts use `--local-files`/`--local-bytes` or small sparse files, nev
 
 The `End-to-end tests` workflow, which the release workflow runs first, is the mocked suite in `integration/`: the built binary through every user workflow against a fake gcloud and a local fake Cloud Monitoring. It needs no cloud account and costs nothing. This is the lab's exception to rule 26 for a standalone tool: its end-to-end tests may mock the cloud.
 
+## Emulator tests (block every release)
+
+`emulator/` (build tag `emulator`) runs the **real gcloud** (588.0.0, the version `data/ops.yaml` was checked against) against [fake-gcs-server](https://github.com/fsouza/fake-gcs-server), through gcost's own entry points: `gcost estimate --json --no-hold` for the prediction, then `gcost --yes` to run it. A counting reverse proxy in the test sits between gcloud and the emulator and records every request's method, path and status, mapped to the JSON API method gcost's bill names (objects.insert, objects.get, objects.list, objects.rewrite, objects.delete, objects.move, ...). Only requests that succeed count, as in billing. The wrapper makes the same lookups as the estimate, so those are subtracted, leaving the command's own requests.
+
+```sh
+docker run -d -p 127.0.0.1:4443:4443 fsouza/fake-gcs-server -scheme http -port 4443 -backend memory
+GCOST_EMULATOR_URL=http://127.0.0.1:4443 go test -tags emulator -count=1 -v ./emulator
+```
+
+Without `GCOST_EMULATOR_URL` the package skips. The `End-to-end tests` workflow runs it in its own job (10-minute cap), with the image pinned by digest and gcloud by version.
+
+**Nothing reaches Google.** gcloud runs from a temporary `CLOUDSDK_CONFIG` with `auth/disable_credentials`, `api_endpoint_overrides/storage` pointing at the proxy, and update checks, usage reporting and the GCE metadata check off (as environment variables too, so they hold from gcloud's first call). Every proxy variable points at a tripwire server in the test: any request for anywhere but 127.0.0.1 is refused and fails the run. Before anything runs, a guard reads the override and the credentials setting back from gcloud and stops if either isn't in effect. (The tripwire caught gcloud's first-run update check to dl.google.com while this was being written.)
+
+**What's compared.** For each command, every op: gcloud must send at least what gcost predicted, and at most that plus a documented extra where gcloud legitimately sends more:
+
+| Command | Predicted = counted | gcloud's extras (allowed, not priced) |
+| --- | --- | --- |
+| cp one file, three named files, a 25-file folder up | objects.insert 1, 3, 25 | three named files into `gs://b/three/`: a one-page listing (and a 404 get) to check whether the destination is a folder |
+| cp a named object down; cat it | objects.get 2 (the metadata read, then the media read) | — |
+| cp -r a 25-object bucket down | objects.list 1, objects.get 25 | up to 2 more listings to expand the source |
+| cp -r bucket to bucket | objects.rewrite 25, objects.list 1 | up to 3 more listings |
+| rsync into an empty bucket | objects.insert 25, objects.list 1 | 1 more listing |
+| rsync again, one new file, one deletion | 0, 1 insert, 1 delete | skipped if the emulator doesn't keep gcloud's file-time metadata |
+| ls one level, ls -r, du of 1,200 flat objects | objects.list 2, 2, 2 | one level: gcost expects 1 page (worst case 2) |
+| rm a named object; rm every object | get 1 + delete 1; delete 25 + list 1 | up to 3 more listings |
+| mv to another bucket; mv within a bucket | rewrite 1 + delete 1 (within a bucket gcloud uses objects.move: one Class A, the same cost) | up to 2 or 3 more gets and 4 listings: gcloud checks the names first |
+
+`buckets.getStorageLayout` (gcloud's zonal-bucket check, cached per process, so 1 to 11 per command here) and managed-folder listings are logged as overhead, not compared. Whether Cloud Storage bills getStorageLayout is for the Cloud check to show.
+
+**Skipped, kept in the fake-gcloud suite:** parallel composite uploads (turned off here), storage classes, retrieval and early delete (the emulator ignores classes), soft delete (not in the emulator), sliced downloads (they need objects above 10 MiB).
+
+**What it found.** gcloud reads a named object's metadata (one Class B objects.get) before downloading, reading, copying or deleting it. gcost didn't predict that; it does now (rule `named-objects`).
+
 ## Cloud check (optional, by hand, with the owner's approval)
 
 `e2e/e2e_test.go` (build tag `e2e`) runs real gcloud on a real bucket. Each test is one thing a person does, and checks gcost's predicted operation counts against what Cloud Storage counted itself: Cloud Monitoring's `storage.googleapis.com/api/request_count`, by method.
