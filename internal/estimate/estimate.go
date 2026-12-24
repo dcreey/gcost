@@ -309,6 +309,8 @@ func (e *Estimator) countsMaybe(bk *facts.Bucket, quiet bool) bool {
 		bk.Objects, r.bk.Objects = e.Ov.Objects, e.Ov.Objects
 		if e.Ov.Bytes >= 0 {
 			bk.Bytes, r.bk.Bytes = e.Ov.Bytes, e.Ov.Bytes
+		} else if e.Ov.Objects == 0 {
+			bk.Bytes, r.bk.Bytes = 0, 0
 		}
 		e.b.assume(fmt.Sprintf("gs://%s holds %s objects (--objects).", bk.Name, commas(e.Ov.Objects)))
 		if bk.Bytes < 0 {

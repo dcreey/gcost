@@ -256,7 +256,11 @@ func (b *Bill) Text() string {
 	for _, bk := range b.Buckets {
 		cnt := "object count unknown"
 		if bk.Objects >= 0 {
-			cnt = fmt.Sprintf("%s objects, %s", commas(bk.Objects), HumanBytes(bk.Bytes))
+			size := "size unknown"
+			if bk.Bytes >= 0 {
+				size = HumanBytes(bk.Bytes)
+			}
+			cnt = fmt.Sprintf("%s objects, %s", commas(bk.Objects), size)
 			if bk.CountsAsOf != "" {
 				cnt += " as of " + bk.CountsAsOf
 			}

@@ -175,7 +175,7 @@ func (e *Estimator) upload(c *parse.Command, paths []string, dst string) {
 		}
 	}
 	if class == "ARCHIVE" || class == "COLDLINE" {
-		e.b.warn(fmt.Sprintf("Writing to %s: each write costs %s as much as Standard, and every file is billed for %d days. Lab rule 30: use Standard; lab rule 28: pack small files into one archive first.",
+		e.b.warn(fmt.Sprintf("Writing to %s: each write costs %s as much as Standard, and every file is billed for %d days. Standard is cheaper for anything written often or kept briefly; pack small files into one archive first.",
 			strings.ToLower(class), ratio(e, bk, class), e.O.MinDays(class)))
 	}
 	if files > 1000 && l.Files > 0 && bytes/files < 10e6 {
@@ -310,7 +310,7 @@ func (e *Estimator) rsync(c *parse.Command) {
 		return
 	}
 	del := c.Has("delete-unmatched-destination-objects")
-	e.b.warn("rsync lists every object at both ends on every run (lab rule 29: keep a manifest instead, and use rsync only on small trees).")
+	e.b.warn("rsync lists every object at both ends on every run. For big trees, keep a local manifest of what was uploaded and copy only what changed.")
 	switch {
 	case !parse.IsCloud(src) && parse.IsCloud(dst):
 		dbk := e.bucket(bucketOf(dst))

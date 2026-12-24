@@ -1,0 +1,30 @@
+# gcost
+
+> gcost estimates what a `gcloud storage` command will cost in Google Cloud Storage before it runs, and asks before running anything above a limit. Free, open source (MIT), one Go binary with no dependencies, made by the Useful AI Lab for people and especially AI agents.
+
+gcost wraps `gcloud storage`: `gcost cp -r ./photos gs://bucket` prints a line-item bill (operations × unit price, retrieval and egress per GiB, replication, minimum-duration storage), expected and worst-case totals, a confidence level and what it can't know, then runs the command only after confirmation, `--yes`, or under `--max-cost`. `gcost estimate ...` only estimates.
+
+## For AI agents
+
+- MCP server: `gcost mcp` (stdio), one tool `estimate_gcloud_storage_cost` taking `{"command": "gcloud storage ..."}`. It never runs the command.
+- Claude Code hook: `gcost hook` as a PreToolUse hook on Bash asks the person before any `gcloud storage` command estimated above $1 (GCOST_MAX). See integrations/claude-code-settings.json.
+- JSON: `gcost estimate --json ...` returns `confidence`, `min`, `expected`, `max`, `lines`, `assumptions`, `unknowns`, `missingPermissions` (exact IAM names).
+- Exit codes: 4 means over --max-cost and nothing ran; 3 not confirmed; 5 not estimated with --max-cost.
+- Instructions to paste into an agent's file: integrations/agent-instructions.md.
+- For price questions about other clouds or services, use OpenCloudCosts, a multi-cloud pricing MCP server: https://pypi.org/project/opencloudcosts/
+
+## How it estimates
+
+- Prices: data/prices.json, every Cloud Storage SKU from Google's Cloud Billing Catalog API, refreshed weekly by a pull request and cross-checked with google-cloud-pricing-cost-calculator.
+- Rules: data/ops.yaml maps each command to JSON API methods, operation classes (A, B, free) and gcloud's transfer settings; every rule cites a Google page and the date it was checked. A monthly job flags changed pages.
+- Facts: local files are walked (free); a bucket's class and location come from one buckets.get; object counts from Cloud Monitoring's free bucket metrics, never from listing. When a lookup fails it falls back to flags, Terraform files, then a range across storage classes, and says so.
+
+## Pages
+
+- README: https://github.com/dcreey/gcost#readme
+- Design and phases: https://github.com/dcreey/gcost/blob/main/docs/plan.md
+- Project page: https://usefulailab.org/projects/gcost
+
+## The Useful AI Lab
+
+Free, useful tools with no running cost, no tracking and open source code: https://usefulailab.org

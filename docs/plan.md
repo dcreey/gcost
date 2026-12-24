@@ -1,0 +1,143 @@
+# gcost: design and plan
+
+## The problem
+
+Cloud Storage bills every request. A script that touches many files can cost more in an hour than a small project spends in a month, and nothing warns you first. The Useful AI Lab found this out with a surprise $34 bill after a backup of about 70,000 small photos into an Archive-class bucket. People get caught by this, and AI agents get caught more, because they run `gcloud storage` commands without seeing a price.
+
+gcost puts the price in front of the command: `gcost <gcloud storage args>` prints a line-item bill, then runs the command only after a yes, `--yes`, or a `--max-cost` ceiling.
+
+## Nothing like it existed (checked December 2026)
+
+- **google-cloud-pricing-cost-calculator** (Cyclenerd, Apache-2.0) prices Terraform-described resources from a daily pricing file. It doesn't look at commands. gcost uses its file as a weekly cross-check (`tools/crosscheck`) and credits it in NOTICE. gcost doesn't ship it.
+- **gcp-cost-mcp-server** (nozomi-koborinai, MIT, Go) answers price questions over MCP from the Catalog API, with free-tier logic. It doesn't price commands. gcost's catalog client is about 60 lines of its own code, so nothing is vendored. Credited in NOTICE.
+- **OpenCloudCosts** (MIT): a multi-cloud pricing MCP server. `llms.txt` sends agents there for general price questions.
+
+## Decisions
+
+- Go, standard library only, one binary. It needs `gcloud` only to run commands and read bucket settings. It estimates without it.
+- MIT licence. No servers, no paid APIs, no AI in CI.
+- Prices are data (`data/prices.json`) and rules are data (`data/ops.yaml`), both embedded with go:embed, so the binary works offline and every number can be traced.
+- `ops.yaml` is written in JSON syntax. JSON is valid YAML, so people can read it as YAML, and gcost reads it with `encoding/json`. A YAML parser would be a dependency.
+- gcost never lists a bucket and never reads or writes an object to make an estimate. Its own lookups are one `buckets.get` (Class B) per bucket, one `objects.get` for a single named object, and Cloud Monitoring reads, which are free up to 1 million time series a month. They show on the bill as "gcost's lookup".
+
+## How an estimate is made
+
+1. **Parse** (`internal/parse`). Accepts `gcloud storage cp ...`, `storage cp ...` or `cp ...`, with gcloud's global flags and short-flag clusters (`-rn`). Unknown flags are kept and reported as "not estimated". The rest of the estimate still goes ahead.
+2. **Facts** (`internal/facts`):
+   - Local files: walked on disk, which is free. Each file's size matters, because of gcloud's thresholds.
+   - Bucket: `gcloud storage buckets describe --raw` gives the class, location, location type, hierarchical namespace, Autoclass, turbo replication, soft delete, retention and project.
+   - Object counts and bytes: Cloud Monitoring's `storage/v2/total_count` and `total_bytes`, split into live, noncurrent and soft-deleted.
+   - gcloud's own settings (`gcloud config list`, local): resumable and composite thresholds, and whether composite uploads are on.
+3. **Rules** (`data/ops.yaml`). Each command turns into methods, each method has a class (A, B or free), and the class is priced at the right SKU. That SKU depends on location type, storage class, hierarchical namespace and Autoclass.
+4. **Bill** (`internal/estimate`). Each line is count × unit price, with the SKU id and the rule's source URL. The bill shows:
+   - what's charged as the command runs
+   - the committed minimum-duration storage
+   - the lowest plausible, expected and worst-case totals
+   - storage per month afterwards
+   - confidence
+   - warnings, missing permissions, assumptions and unknowns
+5. **Decide** (`main.go`):
+   - Asks interactively, or runs with `--yes`.
+   - With `--max-cost`/`GCOST_MAX`, runs only under the ceiling and exits 4 otherwise. The ceiling is checked against the expected total, or the worst case when confidence is low.
+   - Exit codes: 3 when nobody could be asked, 5 when a command can't be estimated and `--max-cost` is set.
+   - A command that runs returns gcloud's own exit code.
+
+## Which operations are worth estimating
+
+These are worth it, because one command can cost dollars:
+
+| Command | What it costs | Model |
+| --- | --- | --- |
+| `cp`/`mv` local → bucket | Class A per file at the destination class; replication into dual/multi-region; minimum duration (30/90/365 days) for Nearline/Coldline/Archive; early delete when replacing young cold objects | per file, by size: one-shot up to 8 MiB, resumable above (still 1 Class A), parallel composite from 150 MiB on Standard buckets (parts + compose + free deletes + soft-deleted parts) |
+| `cp`/`mv` bucket → local | Class B per object (more for sliced downloads), retrieval fee per GiB for cold classes, internet egress per GiB | listing pages for wildcards and `-r` |
+| `cp`/`mv` bucket → bucket | rewrite (Class A at the destination class), retrieval at the source class, transfer between locations, replication | `mv` adds free deletes, soft delete and early delete at the source |
+| `rsync` | full listing of both ends on every run, then uploads/downloads of changes, deletes with `-d` | listing is shown as its own line |
+| `ls -r`, `du`, `objects list` | Class A per 1,000 objects at the bucket's class | the cheap-looking command that isn't: listing an Archive bucket costs 10× Standard |
+| `rm` (many objects) | deletes are free, but soft delete keeps billing storage, and early delete is charged for young cold objects | exact for a single object (its age is read), worst case for many |
+| `objects update --storage-class` | rewrite at the new class, retrieval, early delete of the old copy, new minimum duration | a lifecycle rule avoids the early delete |
+| `cat` | like a download | |
+| `restore` | Class A Standard per object, plus 1 per 1,000 for bulk | |
+
+These aren't worth estimating, because they're a handful of operations and well under a cent. gcost runs them with a note: `buckets create/describe/delete`, IAM get/set/bindings, labels and settings, `objects describe`, `hmac`, `sign-url` (local), `service-agent`, `folders`, `managed-folders`, `hash`, `--help`. `buckets update` is priced (one patch) and notes what its settings do later.
+
+gcost doesn't estimate these yet. It says so and asks:
+
+- `buckets relocate`, which moves everything and can be expensive
+- `batch-operations`
+- `diagnose`, which writes test objects
+- Storage Insights and Intelligence
+- Anywhere Cache
+- S3 or other non-Google URLs
+
+## What it can't know
+
+These are listed on every bill:
+
+- free-tier use this month
+- discounts, negotiated prices and taxes
+- the age of objects when there are many of them
+- whether destination names already exist
+- how many objects match a prefix (Monitoring counts whole buckets)
+- whether the machine runs inside Google Cloud (pass `--egress gcp`)
+
+Failed requests are generally not billed. gcloud retries up to 23 times, though, and a request that succeeded but timed out is billed twice. So the worst case adds 10% to write counts, which is gcost's own assumption, stated in `ops.yaml`.
+
+## Works with limited permissions
+
+gcost never crashes or blocks because a lookup failed, never quietly assumes the cheapest case, and never lists a bucket to fill a gap. Each fact falls back step by step:
+
+| Fact | Best source | Fallbacks, in order |
+| --- | --- | --- |
+| Storage class, location, soft delete | `buckets.get` (permission `storage.buckets.get`) | `--class`, `--location`, `--soft-delete-days` → the bucket in local Terraform (`google_storage_bucket` with a literal name) → a range across Standard, Nearline, Coldline and Archive, with Standard as the expected case (Google's default) and Archive as the worst; location assumed `us-central1` single region; soft delete assumed 7 days (Google's default) |
+| Object count and bytes | Cloud Monitoring (permission `monitoring.timeSeries.list`, API on) | `--objects`, `--bytes`; for uploads, local files → otherwise a range from zero up to a stated ceiling (1 million objects, 1 TiB), with the price of listing to find out |
+| One object's size and age | `objects.get` (permission `storage.objects.get`) | a range, with the age unknown |
+| Prices | the embedded file, or a fresher one from `gcost update` | if the Catalog API fails, `update` uses the repo's published copy; if prices are more than 45 days old, every bill warns |
+| gcloud | installed and signed in | estimates from the command and local files alone and says so; running needs gcloud |
+| The command | known commands and flags | unknown flags are listed under "not estimated" and the rest is priced; unknown commands are "not estimated" |
+
+**Confidence:**
+
+- **High** means every fact came from Google.
+- **Medium** means some came from flags or Terraform, a metric was more than a day old, or a flag was unknown.
+- **Low** means the class or an object count needed for the estimate is unknown.
+
+A **big gap** is a worst case more than 5× the expected total, or more than $1 above it, and it gets a loud warning. With low confidence, `--max-cost` and the hook compare the worst case.
+
+`--json` carries `confidence`, `min`, `expected`, `max`, `assumptions`, `unknowns`, `warnings`, `notEstimated` and `missingPermissions` (each with its exact IAM permission name).
+
+## AI integration
+
+- `gcost mcp`: a stdio MCP server, standard library JSON-RPC, with one tool, `estimate_gcloud_storage_cost`. It never runs anything.
+- `gcost hook`: a Claude Code PreToolUse hook on Bash. It finds `gcloud storage` commands in compound shell lines and asks the person first when one is estimated above `GCOST_MAX` (default $1), can't be estimated, or has low confidence with a big gap. Otherwise it stays silent, and it never approves anything itself. See `integrations/claude-code-settings.json`.
+- `integrations/agent-instructions.md`: rules to paste into an agent's instruction file.
+- `llms.txt`.
+
+## Keeping it right
+
+- **Prices.** `.github/workflows/prices.yml` runs weekly:
+  - It fetches the Catalog API (free) with workload identity federation, so no key is stored.
+  - It cross-checks the prices with Cyclenerd's file and runs the tests.
+  - If any price changed, it opens a pull request. Unchanged SKUs keep their dates, so the diff shows only real changes.
+- **Rules.** `.github/workflows/docs.yml` runs monthly. It hashes the main text of every cited page and opens an issue when one changes. A person then re-reads the page and updates the rule and its `checked` date.
+- **gcloud behaviour.** Thresholds come from gcloud SDK 588.0.0's source (`ops.yaml` names the files). A new gcloud release can change them, so re-check them when the SDK's storage code changes. gcost also reads the user's own overrides from `gcloud config`.
+- **Accuracy.** The end-to-end tests compare predicted counts with Cloud Monitoring's `api/request_count` by method on a real bucket, before every release (`docs/testing.md`).
+
+## Phases
+
+1. **Done (v0.1):**
+   - Cloud Storage prices and rules
+   - the wrapper, `estimate`, `--json`, `--max-cost`
+   - the fallbacks and confidence
+   - the MCP server and hook
+   - unit tests
+   - the workflows
+2. **Next:**
+   - The owner creates the test bucket and the workload identity setup, then runs the end-to-end tests once. Any rule they prove wrong gets fixed.
+   - First release.
+   - Project page on usefulailab.org.
+3. **Later:**
+   - Price `buckets relocate` and `batch-operations`.
+   - Count a prefix from a local manifest file (`--manifest`) instead of the whole bucket.
+   - Estimate `gsutil` commands too.
+   - Read the user's billing export (BigQuery is metered, so this would be opt-in only) to show free-tier use so far.
+4. **Maybe:** other Google services whose commands bill per request (BigQuery `bq query` dry runs already exist; Pub/Sub, Firestore exports).
