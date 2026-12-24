@@ -8,7 +8,7 @@ Project page: https://usefulailab.org/projects/gcost
 
 ## Why
 
-The Useful AI Lab got a surprise $34 Google Cloud bill. A backup had copied about 70,000 small photos, one by one, into an Archive-class bucket. Archive is the cheapest place to *keep* data, but it's one of the most expensive places to *write* it: each write costs 10 times what it costs in Standard, and every file is billed for a full year even if it's deleted the next day. gcost would have shown that before the first photo was copied.
+The Useful AI Lab got a surprise $34 Google Cloud bill. A backup had copied about 685,000 small photos (60 GB), one by one, into an Archive-class bucket: about 685,000 separate write requests. Archive is the cheapest place to *keep* data, but it's one of the most expensive places to *write* it: each write costs 10 times what it costs in Standard, and every file is billed for a full year even if it's deleted the next day. gcost would have shown that before the first photo was copied.
 
 ## What it looks like
 
@@ -16,26 +16,24 @@ The Useful AI Lab got a surprise $34 Google Cloud bill. A backup had copied abou
 $ gcost cp -r ./photos gs://my-backup
 gcost: gcloud storage cp -r ./photos gs://my-backup
   Bucket gs://my-backup: ARCHIVE, us-central1 region, soft delete 7 days; 0 objects, 0 bytes
-  Local: 70,000 files, 56.00 GB (52.15 GiB) (walked on disk, free)
+  Local: 685,682 files, 60.00 GB (55.88 GiB) (walked on disk, free)
 
-  Uploads, 1 per file (objects.insert): 70,000 one-shot  70,000 operations × $0.00005   =   $3.50  (worst $3.85)
-  Upload bandwidth (ingress)                             52.154 GiB, free               =      $0
-  Minimum storage: 365 days of archive                   19,036 GiB-days × $0.00004     = $0.7614  [committed]
+  Uploads, 1 per file (objects.insert): 685,682 one-shot  685,682 operations × $0.00005  =  $34.28  (worst $37.71)
+  Upload bandwidth (ingress)                              55.879 GiB, free               =      $0
+  Minimum storage: 365 days of archive                    20,396 GiB-days × $0.00004     = $0.8158  [committed]
 
-  Charged as it runs:        $3.50
-  Committed minimum storage: $0.7614  (owed even if the data is deleted early)
-  Expected total:            $4.26
-  Worst case:                $4.61
-  Then storage, while kept:  $0.0626 per month
-  Confidence:                high
+  Charged as it runs:        $34.28
+  Committed minimum storage: $0.8158  (owed even if the data is deleted early)
+  Expected total:            $35.10
+  Then storage, while kept:  $0.0671 per month
 
   ! Writing to archive: each write costs 10 times as much as Standard, and every file is billed for 365 days. ...
-  ! 70,000 small files (average 800.0 KB). Packed into one archive they would be 1 write ($0.000050) instead of $3.50.
+  ! 685,682 small files (average 87.5 KB). Packed into one archive they would be 1 write ($0.000050) instead of $34.28.
   ...
-Run it? Expected $4.26, worst case $4.61. [y/N]
+Run it? Expected $35.10, worst case $39.34. [y/N]
 ```
 
-That's the same backup at today's prices. Those writes come to $3.50, about a tenth of the lab's bill. Google's billing report, broken down by SKU, shows where the rest went.
+That's the same backup at today's prices: the writes alone come to $34.28, which is what the lab was billed. Keeping the 60 GB costs about 7 cents a month. In Standard, the same writes would have cost $3.43; packed into one archive first, a fraction of a cent.
 
 ## Install
 
@@ -63,7 +61,7 @@ gcost update                                   # fetch the latest prices
 
 You can write `gcost gcloud storage cp ...`, `gcost storage cp ...` or `gcost cp ...`. Without a terminal to ask in, gcost won't run anything unless you pass `--yes` or `--max-cost` (or set `GCOST_MAX`).
 
-When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-central1`, `--objects 70000`, `--bytes 56GB`. Pass `--egress gcp` if the machine runs in Google Cloud next to the bucket. Pass `--offline` to make no lookups at all.
+When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-central1`, `--objects 685682`, `--bytes 60GB`. Pass `--egress gcp` if the machine runs in Google Cloud next to the bucket. Pass `--offline` to make no lookups at all.
 
 **What it estimates.** `cp`, `mv`, `rsync`, `ls`, `du`, `rm`, `cat`, `objects update` (including class changes), `objects list`, `objects compose`, `buckets update` and `restore`.
 
@@ -84,7 +82,7 @@ For price questions about other services or clouds, try [OpenCloudCosts](https:/
 
 gcost never stops you because it couldn't look something up, and it never lists your bucket to find out. Listing is billed. For each thing it can't read, it falls back, says what it assumed, and lowers its confidence:
 
-- **Bucket settings.** It first tries reading them, which needs `storage.buckets.get`. If it can't, it uses your `--class`/`--location`, then the bucket in your Terraform files. Failing that, it shows a range across storage classes, for example "this could cost $0.35 (Standard) to $4.26 (Archive)".
+- **Bucket settings.** It first tries reading them, which needs `storage.buckets.get`. If it can't, it uses your `--class`/`--location`, then the bucket in your Terraform files. Failing that, it shows a range across storage classes, for example "this could cost $3.43 (Standard) to $35.10 (Archive)".
 - **How many objects a bucket holds.** This comes from Cloud Monitoring and needs `monitoring.timeSeries.list`. Without it, gcost uses `--objects`/`--bytes` or your local files. Failing that, it gives a range up to a stated ceiling, and tells you what listing would cost to find out.
 - **Prices.** If prices are more than 45 days old, every bill says so.
 - **gcloud.** Without gcloud, or without a login, gcost estimates from the command and your files alone.
