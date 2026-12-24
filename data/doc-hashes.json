@@ -1,0 +1,11 @@
+{
+ "https://cloud.google.com/stackdriver/pricing": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+ "https://cloud.google.com/storage/pricing": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+ "https://cloud.google.com/storage/pricing-examples": "3bd3aa7ab6b434f056d502813dd3547dea67d39ab591914a1e01f902338e129c",
+ "https://docs.cloud.google.com/billing/docs/reference/rest/v1/services.skus/list": "df430d38669ad824e9cd6294e5d61e310ea10774112e621cdbde9179b98271ba",
+ "https://docs.cloud.google.com/monitoring/api/metrics_gcp_p_z": "3647c686252e59c83a4ed5db5b17a57cbbef7c65f71b8e010ce4647d90ee4d9c",
+ "https://docs.cloud.google.com/sdk/gcloud/reference/topic/configurations": "e2c40cd39d797887edbbb0ce30878984a21e9b92d9b96027341cb609fc6d7b5d",
+ "https://docs.cloud.google.com/storage/docs/json_api/v1/objects/list": "b976fce2b5fdd34a50df6f756d7fe043b3ca88d0c62baa3b2c7745f073da079d",
+ "https://docs.cloud.google.com/storage/docs/parallel-composite-uploads": "1f6def2d10746c8f7b6d72e25f01a86c575bd2090769b180cd59dbfd00144dd8",
+ "https://docs.cloud.google.com/storage/docs/soft-delete": "eabd6970fed2ef142700449c96738fcd420b9bb1eb675c36aae43ade25f921d7"
+}
