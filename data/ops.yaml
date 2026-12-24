@@ -12,7 +12,8 @@
     "gcloud-properties": "https://docs.cloud.google.com/sdk/gcloud/reference/topic/configurations",
     "monitoring-metrics": "https://docs.cloud.google.com/monitoring/api/metrics_gcp_p_z",
     "monitoring-pricing": "https://cloud.google.com/stackdriver/pricing",
-    "catalog-api": "https://docs.cloud.google.com/billing/docs/reference/rest/v1/services.skus/list"
+    "catalog-api": "https://docs.cloud.google.com/billing/docs/reference/rest/v1/services.skus/list",
+    "gcloud-cp": "https://docs.cloud.google.com/sdk/gcloud/reference/storage/cp"
   },
 
   "methods": {
@@ -68,6 +69,7 @@
     {"id": "resumable", "text": "gcloud uploads files above 8 MiB as resumable uploads (resumable_threshold). A resumable upload is billed as one Class A operation.", "source": "pricing", "checked": "2026-12-24"},
     {"id": "composite", "text": "gcloud splits files of 150 MiB and more (parallel_composite_upload_threshold) into up to 32 components of about 50 MiB, uploads each (one Class A each), composes them (one Class A) and deletes them (free). It does this only when the bucket's default class and the object's class are Standard and the bucket has no retention policy or default event-based hold; checking costs one bucket get. With soft delete on, the deleted components are billed as Standard storage for the retention period.", "source": "composite", "checked": "2026-12-24"},
     {"id": "sliced-download", "text": "gcloud downloads large objects in slices of 5 MiB (up to 10 slices when copying many files, 8 for one file) above 10 MiB (many files) or 50 MiB (one file); each slice is a Class B get.", "source": "gcloud-properties", "checked": "2026-12-24"},
+    {"id": "named-objects", "text": "Before it downloads, reads (cat), copies or deletes a named object (no wildcard, no -r), gcloud reads the object's metadata: one more Class B objects.get. For wildcards and -r the listing supplies it. Observed with gcloud 588.0.0 in gcost's emulator tests; the command's behaviour is described at gcloud-cp.", "source": "gcloud-cp", "checked": "2026-12-24"},
     {"id": "retries", "text": "Requests that fail (307, 4xx, 5xx) are generally not billed. gcloud retries up to 23 times (max_retries).", "source": "pricing", "checked": "2026-12-24"},
     {"id": "minimum-duration", "text": "Nearline, Coldline and Archive have minimum storage durations of 30, 90 and 365 days. Deleting, replacing or moving an object earlier is charged as if it had been stored for the minimum, billed through the Early Delete SKUs. Rewrites (including class changes) replace the object, so they count. Lifecycle class changes and Autoclass buckets don't.", "source": "pricing", "checked": "2026-12-24"},
     {"id": "retrieval", "text": "Reading, copying, moving or rewriting Nearline, Coldline or Archive data costs a retrieval fee per GiB ($0.01, $0.02, $0.05), on top of operations and network. Not in Autoclass buckets, and not for restoring soft-deleted objects.", "source": "pricing", "checked": "2026-12-24"},
@@ -83,14 +85,14 @@
   "commands": {
     "_about": "What each estimated command does, in methods. The estimator in internal/estimate follows this.",
     "cp local->gs":  "per file: 1 objects.insert (one-shot up to 8 MiB, resumable above, composite at 150 MiB+ on Standard buckets); with --no-clobber, 1 objects.get per file first; data to a dual/multi-region bucket pays replication; Nearline/Coldline/Archive commit the minimum duration; replacing a young cold object adds early delete",
-    "cp gs->local":  "listing for wildcards or -r; per object 1 objects.get (more slices for big objects); retrieval fee for cold classes; internet egress per GiB",
-    "cp gs->gs":     "listing for wildcards or -r; per object 1 objects.rewrite at the destination class; retrieval at the source class; transfer between locations; replication into dual/multi-region",
+    "cp gs->local":  "listing for wildcards or -r, else 1 objects.get of a named object's metadata; per object 1 objects.get (more slices for big objects); retrieval fee for cold classes; internet egress per GiB",
+    "cp gs->gs":     "listing for wildcards or -r, else 1 objects.get of a named object's metadata; per object 1 objects.rewrite at the destination class; retrieval at the source class; transfer between locations; replication into dual/multi-region",
     "mv":            "cp, then 1 free objects.delete per source object; the source pays early delete if young, and soft-delete storage",
     "rsync":         "lists the destination (and a cloud source) in full, pages of 1,000; then cp for changed files; with -d, deletes unmatched destination objects",
     "ls":            "no URL: 1 buckets.list; a URL: objects.list pages of 1,000 (one page per 1,000 entries; -r lists every object)",
     "du":            "objects.list of every object, pages of 1,000",
-    "rm":            "listing for wildcards or -r; 1 free objects.delete per object; early delete for young cold objects; soft-delete storage",
-    "cat":           "per object 1 objects.get; retrieval fee; internet egress",
+    "rm":            "listing for wildcards or -r, else 1 objects.get of a named object's metadata; 1 free objects.delete per object; early delete for young cold objects; soft-delete storage",
+    "cat":           "1 objects.get of a named object's metadata, then per object 1 objects.get; retrieval fee; internet egress",
     "objects update":"--storage-class: 1 objects.rewrite per object at the new class, retrieval at the old class, early delete of the old copy if young, a new minimum duration; other changes: 1 objects.patch per object",
     "buckets update":"1 buckets.patch; --default-storage-class changes only new objects",
     "restore":       "1 objects.restore per object at the Standard rate, plus 1 Class A Standard per 1,000 objects for bulk restores"

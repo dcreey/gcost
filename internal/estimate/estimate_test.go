@@ -272,6 +272,28 @@ func TestRemoveYoungArchiveObject(t *testing.T) {
 	near(t, "delete is free", line(t, b, "Delete objects").Cost, 0)
 }
 
+// gcloud reads a named object's metadata before it downloads, reads, copies or deletes it; with a
+// wildcard or -r the listing supplies it (gcloud 588; emulator/ checks it against real gcloud).
+func TestNamedObjectsGetAMetadataRead(t *testing.T) {
+	f := &facts.Fake{Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()},
+		Objects: map[string]*facts.Object{"gs://lab-photos/a.tar": {Size: 1 << 20, Class: "ARCHIVE", Created: now.AddDate(-2, 0, 0)}},
+		Count:   map[string][3]int64{"lab-photos": {10, 10 << 20, 0}}, AsOf: "2026-12-24T11:00:00Z"}
+	for _, cmd := range []string{"cp gs://lab-photos/a.tar ./x", "cat gs://lab-photos/a.tar", "rm gs://lab-photos/a.tar", "cp gs://lab-photos/a.tar gs://lab-photos/b.tar"} {
+		b := bill(t, est(t, f, DefaultOverrides()), "gcloud storage "+cmd)
+		l := line(t, b, "gcloud reads the metadata of gs://lab-photos/a.tar first (objects.get)")
+		if l.Count != 1 || l.Lookup || l.UnitPrice != 0.00005 {
+			t.Errorf("%s: %+v", cmd, l)
+		}
+	}
+	for _, cmd := range []string{"cp -r gs://lab-photos ./x", "rm gs://lab-photos/*", "cat gs://lab-photos/*.txt"} {
+		for _, l := range bill(t, est(t, f, DefaultOverrides()), "gcloud storage "+cmd).Lines {
+			if strings.HasPrefix(l.What, "gcloud reads the metadata") {
+				t.Errorf("%s: the listing supplies the metadata: %+v", cmd, l)
+			}
+		}
+	}
+}
+
 func TestMoveBetweenBuckets(t *testing.T) {
 	eu := archiveBucket()
 	eu.Name, eu.Class, eu.Location = "eu-copy", "STANDARD", pricing.Location{Name: "europe-west1", Type: "region"}

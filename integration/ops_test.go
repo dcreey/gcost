@@ -176,33 +176,37 @@ func TestEveryOp(t *testing.T) {
 		args []string
 		want float64
 	}{
-		// 8 sliced reads of a 1 GiB Archive object, 1 GiB retrieval, 1 GiB internet egress, object and bucket lookups.
+		// 8 sliced reads of a 1 GiB Archive object, gcloud's metadata read first, 1 GiB retrieval, 1 GiB internet
+		// egress, object and bucket lookups.
 		{"download from Archive", []string{"cp", "gs://arch/a.bin", "./out"},
-			8*classB("Archive") + 1*prices["Archive Data Retrieval"] + 1*egress + 2*classB("Archive")},
-		// One rewrite at the destination class, 1 GiB between North America and Europe, three lookups.
+			8*classB("Archive") + classB("Archive") + 1*prices["Archive Data Retrieval"] + 1*egress + 2*classB("Archive")},
+		// One rewrite at the destination class, 1 GiB between North America and Europe, gcloud's metadata read,
+		// three lookups.
 		{"bucket to bucket across regions", []string{"cp", "gs://std/a.bin", "gs://eu/a.bin"},
-			classA("Standard") + prices["GCP Storage Data Transfer between Northern America and Europe"] + 3*classB("Standard")},
+			classA("Standard") + prices["GCP Storage Data Transfer between Northern America and Europe"] + 4*classB("Standard")},
 		// One listing page of the destination; changed files unknown (0 expected), one lookup.
 		{"rsync up", []string{"rsync", "-r", "./photos", "gs://std"}, classA("Standard") + classB("Standard")},
 		// Plus 990 unmatched objects deleted (free) but kept 7 days by soft delete: 0.99 GiB × 7 days.
 		{"rsync -d", []string{"rsync", "-r", "-d", "./photos", "gs://std"},
 			classA("Standard") + 0.99*7*day("Standard Storage US Regional") + classB("Standard")},
-		// Rename: rewrite, free delete, 1 GiB soft-deleted 7 days, two lookups.
+		// Rename: rewrite, free delete, 1 GiB soft-deleted 7 days, gcloud's metadata read, two lookups.
 		{"mv (rename)", []string{"mv", "gs://std/a.bin", "gs://std/b.bin"},
-			classA("Standard") + 7*day("Standard Storage US Regional") + 2*classB("Standard")},
-		// Deleting a 10-day-old 1 GiB object: 7 days soft delete, then early delete for the rest of the minimum.
+			classA("Standard") + 7*day("Standard Storage US Regional") + 3*classB("Standard")},
+		// Deleting a 10-day-old 1 GiB object: 7 days soft delete, then early delete for the rest of the minimum;
+		// gcloud's metadata read, and gcost's two lookups.
 		{"rm young Archive", []string{"rm", "gs://arch/young.bin"},
-			7*day("Archive Storage Iowa") + (365-10-7)*day("Archive Storage Iowa (Early Delete)") + 2*classB("Archive")},
+			7*day("Archive Storage Iowa") + (365-10-7)*day("Archive Storage Iowa (Early Delete)") + 3*classB("Archive")},
 		{"rm young Coldline", []string{"rm", "gs://cold/young.bin"},
-			7*day("Coldline Storage Iowa") + (90-10-7)*day("Coldline Storage Iowa (Early Delete)") + 2*classB("Coldline")},
+			7*day("Coldline Storage Iowa") + (90-10-7)*day("Coldline Storage Iowa (Early Delete)") + 3*classB("Coldline")},
 		{"rm young Nearline", []string{"rm", "gs://near/young.bin"},
-			7*day("Nearline Storage Iowa") + (30-10-7)*day("Nearline Storage Iowa (Early Delete)") + 2*classB("Nearline")},
+			7*day("Nearline Storage Iowa") + (30-10-7)*day("Nearline Storage Iowa (Early Delete)") + 3*classB("Nearline")},
 		// Listing 1,000 objects is one page, billed as Class A at the bucket's class: 10× Standard in Archive.
 		{"ls -r Archive", []string{"ls", "-r", "gs://arch"}, classA("Archive") + classB("Archive")},
 		{"du", []string{"du", "gs://std"}, classA("Standard") + classB("Standard")},
-		{"cat (internet egress)", []string{"cat", "gs://std/a.bin"}, classB("Standard") + egress + 2*classB("Standard")},
+		// One read, gcloud's metadata read first, egress, two lookups.
+		{"cat (internet egress)", []string{"cat", "gs://std/a.bin"}, classB("Standard") + egress + 3*classB("Standard")},
 		{"cat to APAC", []string{"--egress", "apac", "cat", "gs://std/a.bin"},
-			classB("Standard") + prices["Download APAC"] + 2*classB("Standard")},
+			classB("Standard") + prices["Download APAC"] + 3*classB("Standard")},
 		// Class change: rewrite at Coldline, then 90 days of Coldline owed.
 		{"objects update class", []string{"objects", "update", "gs://std/a.bin", "--storage-class=COLDLINE"},
 			classA("Coldline") + 90*day("Coldline Storage Iowa (Early Delete)") + 2*classB("Standard")},

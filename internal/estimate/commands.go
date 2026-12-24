@@ -204,12 +204,23 @@ func (e *Estimator) listing(bk *facts.Bucket, what string, entries, worstEntries
 	e.opLine(Line{What: what + " (objects.list, 1,000 per page)", Rule: "listing-pages"}, "storage.objects.list", bk, bk.Class, n, w, false)
 }
 
+// named adds gcloud's own metadata read of a named object (no wildcard, no -r): gcloud gets the
+// object's metadata (one objects.get) before it downloads, reads, copies or deletes it. A
+// listing gives that metadata for wildcards and -r instead. Seen with gcloud 588 in emulator/.
+func (e *Estimator) named(bk *facts.Bucket, s objectSet, url string) {
+	if s.multi {
+		return
+	}
+	e.opLine(Line{What: "gcloud reads the metadata of " + url + " first (objects.get)", Rule: "named-objects"}, "storage.objects.get", bk, s.class, s.n, s.worstN, false)
+}
+
 // download prices reading cloud objects to this machine.
 func (e *Estimator) download(c *parse.Command, src string, move bool) {
 	bk, s := e.objects(c, src)
 	if s.multi {
 		e.listing(bk, "List "+src, s.n, s.worstN)
 	}
+	e.named(bk, s, src)
 	slices := func(n, b float64) float64 {
 		if n == 0 {
 			return 0
@@ -278,6 +289,7 @@ func (e *Estimator) cloudCopy(c *parse.Command, src, dst string, move bool) {
 	if s.multi {
 		e.listing(sbk, "List "+src, s.n, s.worstN)
 	}
+	e.named(sbk, s, src)
 	e.opLine(Line{What: "Copies (objects.rewrite at the destination class)", Rule: "op-rate-by-class"}, "storage.objects.rewrite", dbk, class, s.n, s.worstN, true)
 	if !sbk.Autoclass {
 		ret, err := e.P.Retrieval(s.class)
@@ -487,6 +499,7 @@ func (e *Estimator) rm(c *parse.Command) {
 		if s.multi {
 			e.listing(bk, "List "+u, s.n, s.worstN)
 		}
+		e.named(bk, s, u)
 		e.deleteCharges(bk, s, "objects")
 		if _, obj := parse.SplitURL(u); obj == "" && c.Recursive() {
 			e.opLine(Line{What: "Delete the bucket (buckets.delete)"}, "storage.buckets.delete", bk, bk.Class, 1, 1, false)
@@ -503,6 +516,7 @@ func (e *Estimator) cat(c *parse.Command) {
 		if s.multi {
 			e.listing(bk, "List "+u, s.n, s.worstN)
 		}
+		e.named(bk, s, u)
 		if c.Flag("range") != "" {
 			e.b.assume("--range reads part of each object; the bill counts whole objects (an upper bound).")
 		}
