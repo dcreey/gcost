@@ -31,6 +31,7 @@ They cover:
 - pending and failed entries counting, and estimates never counting
 - windows rolling over and session limits
 - parallel processes writing the ledger
+- going over the budget: the hook asks (or denies with `GCOST_OVER_BUDGET=deny`), the wrapper refuses without a terminal even with `--yes`, and an approval given through MCP elicitation is used once by the hook and the wrapper, and lapses
 - the burst rule and loops, including gsutil
 - `gcost_spend_status` matching `gcost spend --json`
 - limited permissions

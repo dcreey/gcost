@@ -1,0 +1,197 @@
+# Guardrail every AI agent on your machine
+
+This guide puts every AI agent on one machine behind gcost and one Cloud Storage budget, step by step. If an agent tries to go over the budget, you're asked first, and nothing goes over unless you say yes.
+
+There are three layers, strongest first:
+
+1. **Hooks** in tools that have them (Claude Code, and in preview VS Code Copilot and Gemini CLI). They see every shell command before it runs, and the agent can't skip them.
+2. **The MCP server** (`gcost mcp`) for any agent. It prices a command and asks you when it would pass your budget, but only an agent that calls it is covered.
+3. **A shell backstop** that puts gcost in front of `gcloud`. Scripts are caught too, but a determined agent can get around it.
+
+Outside the machine, give agents least-privilege credentials and set a Google Cloud budget alert. gcost estimates; your bill is what counts.
+
+Throughout, "verified" means checked against the tool's own docs in December 2026. Where a step couldn't be verified, it says to check your tool's docs.
+
+## 0. Install gcost and pick a budget
+
+```sh
+go install github.com/dcreey/gcost@latest
+gcost version
+```
+
+Choose limits that suit you. Examples:
+
+- `5/day`
+- `20/week,50/month`
+- `10/session`: per Claude Code session
+
+## 1. Claude Code, for every project (verified)
+
+Everything goes in your **user** settings, `~/.claude/settings.json`, so it applies to every project.
+
+**Hooks and the budget.** Merge this into the file:
+
+```json
+{
+  "env": {
+    "GCOST_BUDGET": "5/day,20/week",
+    "GCOST_MAX": "1"
+  },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook", "timeout": 60 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }
+    ]
+  }
+}
+```
+
+- `gcost hook` runs before every Bash command:
+  - It's silent for anything without `gcloud storage`.
+  - It asks you before an expensive command, a loop of cloud commands, or a burst of them.
+  - It asks you before anything that would pass your budget, showing the spend so far, the limit, the command's cost and the new total.
+- `GCOST_OVER_BUDGET=deny` in `env` refuses instead of asking.
+- `gcost hook --post` records how each command ended.
+- The `env` block sets variables for every Claude Code session and the processes it starts, which includes these hooks.
+
+**The MCP server at user scope**, so agents can price a command and check the budget before they plan:
+
+```sh
+claude mcp add --scope user gcost -- gcost mcp
+```
+
+The `--` separates Claude Code's options from the server's command.
+
+**Approvals through the MCP server.** Claude Code supports MCP elicitation in interactive sessions. When an agent asks gcost about a command that would pass your budget, Claude Code shows you gcost's question:
+
+- **Yes** approves going over for that one command. It works once, within an hour (`GCOST_APPROVAL_TTL`). The hook and the wrapper then let it through without asking again.
+- In `claude -p` and Agent SDK runs, Claude Code cancels elicitations, so nothing is approved. The hook still asks or refuses.
+
+**Keep agents away from the controls.** Add deny rules to the same file:
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Edit(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Edit(~/Library/Application Support/gcost/**)",
+      "Edit(~/.config/gcost/**)",
+      "Edit(~/.zshrc)",
+      "Edit(~/.bashrc)",
+      "Edit(~/.profile)"
+    ]
+  }
+}
+```
+
+- `Edit(...)` rules cover every built-in tool that writes files, Write included.
+- `~/` paths start from your home folder.
+- gcost's folder is `~/Library/Application Support/gcost` on macOS and `~/.config/gcost` on Linux, unless you set `GCOST_HOME`.
+- Claude Code's docs say these rules also apply to Bash redirections it can analyze. But some Bash commands can still change a denied file. The rules make tampering hard, not impossible, so read what an agent runs before approving it.
+
+**A line for your global instructions,** `~/.claude/CLAUDE.md`:
+
+```markdown
+- Before any `gcloud storage` command that touches more than a few files, estimate it with the gcost MCP tool or `gcost estimate`. If gcost says it goes over my budget, stop and ask me. Never change GCOST_BUDGET, gcost's files or Claude Code's settings yourself.
+```
+
+## 2. Claude Desktop (MCP only)
+
+Claude Desktop has no shell hooks; add the MCP server. Its config file is:
+
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+
+Add:
+
+```json
+{ "mcpServers": { "gcost": { "command": "gcost", "args": ["mcp"] } } }
+```
+
+Then restart Claude Desktop.
+
+The docs I checked don't say whether Claude Desktop supports elicitation. Check your version's docs. Without it, gcost answers `needs_approval: true` and tells the agent to ask you. It approves nothing.
+
+## 3. Other agents
+
+Each tool gets the MCP server, plus its hooks where it has them. Where neither fits, paste [`integrations/agent-instructions.md`](../integrations/agent-instructions.md) into the tool's instruction file. Instructions are advice the agent can ignore, unlike a hook.
+
+| Tool | MCP config | Hooks | Elicitation |
+| --- | --- | --- | --- |
+| VS Code (Copilot) | User: `~/.copilot/mcp-config.json`; workspace: `.mcp.json`: `{"mcpServers": {"gcost": {"type": "stdio", "command": "gcost", "args": ["mcp"], "tools": ["*"]}}}` (verified) | Agent hooks are in preview: a `preToolUse` event in `~/.copilot/hooks/` or `.github/hooks/*.json`. Their input and output differ from Claude Code's, so `gcost hook` can't be used as-is. | Supported during an active turn (verified) |
+| Gemini CLI (and Antigravity) | `~/.gemini/settings.json`: `{"mcpServers": {"gcost": {"command": "gcost", "args": ["mcp"]}}}` (verified for Gemini CLI). For Antigravity, check its docs. | Gemini CLI has `BeforeTool` hooks that can block a tool. Their format differs from Claude Code's, so `gcost hook` can't be used as-is. | Not stated; check its docs |
+| Cursor | Couldn't verify (its docs moved): check your tool's docs for where MCP servers go, and add a stdio server running `gcost mcp` | Check your tool's docs | Check your tool's docs |
+| OpenAI Codex CLI | Couldn't verify: check your tool's docs for its MCP server config, and add a stdio server running `gcost mcp` | Codex mentions lifecycle hooks; check your tool's docs | Check your tool's docs |
+| Any other MCP client | Run `gcost mcp` as a stdio server | — | If the client supports it, gcost asks you; otherwise it returns `needs_approval` |
+
+Where gcost's hook can't run, the shell backstop below is the next line of defence.
+
+## 4. Shell backstop: gcost in front of gcloud
+
+These catch `gcloud storage` run by any program, including tools without hooks. gcost passes non-storage commands straight through, without printing a bill.
+
+**An alias** works only in interactive shells you type into. Agents and scripts usually don't load it. Add it to `~/.zshrc` or `~/.bashrc`:
+
+```sh
+alias gcloud='gcost gcloud'
+```
+
+**A PATH shim** catches scripts and agents' shells too. Put a file named `gcloud` early on your PATH, and tell gcost where the real gcloud is, or it would call itself:
+
+```sh
+mkdir -p ~/.local/gcost-shim
+cat > ~/.local/gcost-shim/gcloud <<'EOF'
+#!/bin/sh
+GCOST_GCLOUD="${GCOST_GCLOUD:-/path/to/google-cloud-sdk/bin/gcloud}" exec gcost gcloud "$@"
+EOF
+chmod +x ~/.local/gcost-shim/gcloud
+# in ~/.zshrc or ~/.profile, before anything else touches PATH:
+export PATH="$HOME/.local/gcost-shim:$PATH"
+```
+
+Find the real path with `command -v gcloud` before adding the shim.
+
+Without a terminal, gcost won't run an estimated command unless the script passes `--yes` or `--max-cost`, or sets `GCOST_MAX`. That will stop unattended scripts until you set one of them. Over the budget, only a person at a terminal, or an approval given through the MCP server, lets a command through. `--yes` doesn't.
+
+**Limits of both.** A determined agent can get around them:
+
+- call the real gcloud by its full path
+- change `PATH`, `GCOST_BUDGET` or `GCOST_HOME` in its own command
+- use the Cloud Storage API directly
+
+The real guards are the hook, which reads its environment from Claude Code and not from the agent, and the permission rules. Outside the machine, the guard is least-privilege credentials.
+
+## 5. Outside the machine
+
+- **Least-privilege credentials.** Don't hand agents your owner account.
+  - Make a service account per agent task, with only the role it needs, on only the bucket it needs. For example, `roles/storage.objectCreator` to upload, or `roles/storage.objectViewer` to read.
+  - Have gcloud impersonate it: `gcloud config set auth/impersonate_service_account SA_EMAIL`.
+  - Give agents no billing, IAM or project-wide roles.
+- **A Google Cloud budget and alerts.** In the Cloud console, under Billing, then Budgets & alerts, set a budget a little above what you expect, with email alerts at 50%, 90% and 100%. A budget only alerts; it doesn't stop spending.
+- **The billing shutoff (optional, drastic).** Google documents disabling billing automatically from a budget notification: [Disable billing usage with notifications](https://cloud.google.com/billing/docs/how-to/disable-billing-with-notifications). It needs a small function triggered by Pub/Sub.
+  - **Warning:** disabling billing stops every paid service in the project. Sites stop serving, and some resources may be deleted if billing stays off.
+  - Use it only on a project where stopping everything is better than any bill. Keep agents' work in its own project, so a shutoff doesn't take your sites down.
+- **Budget data lags.** Google's cost data, and so budget alerts, arrive hours after the usage. A runaway loop can spend for hours before an alert fires. That's why gcost counts on your machine, before the command runs.
+
+## 6. Check it's working
+
+In a new Claude Code session, with the hooks installed:
+
+1. Set a tiny budget for the test. In `~/.claude/settings.json`'s `env`, set `"GCOST_BUDGET": "0.01/day"`, then start a new session.
+2. Ask the agent to estimate, then run, an upload of a folder of a few hundred small files to a bucket (use `--offline` flags, or a test bucket).
+   - Claude Code should ask you: "gcost: over budget… for a total of…".
+   - Answer **No**. Nothing runs.
+3. Ask the agent to use the gcost MCP tool on the same command. Claude Code should show gcost's approval question.
+   - Answer **No**: the agent is told not to run it.
+   - Answer **Yes**: the next matching command runs once, without another budget prompt.
+4. Run `gcost spend` in your own terminal. You should see what ran, what's pending, and the `0.01/day` limit.
+5. In a terminal, `GCOST_BUDGET=0.01/day gcost --yes cp -r ./photos gs://bucket` should ask "Go over the budget and run it?". The same command run without a terminal (`… < /dev/null`) should exit with code 4.
+6. Put your real budget back.
+
+If nothing asks you, check that `gcost` is on the PATH Claude Code uses (`which gcost`), and that the hook entries are in your *user* settings.

@@ -73,7 +73,7 @@ When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-cent
 ### For AI agents
 
 - **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything.
-- **MCP spend check:** its second tool, `gcost_spend_status`, is read-only. It shows what's been spent in each budget window, your limits and what's left. Given an `expected_cost`, it says whether a command or batch of that cost would be allowed, so an agent can check before planning many commands. It records nothing.
+- **MCP spend check:** its second tool, `gcost_spend_status`, shows what's been spent in each budget window, your limits and what's left. Given an `expected_cost`, it says whether a command or batch of that cost would fit, so an agent can check before planning many commands. If it wouldn't fit, gcost asks you to approve going over. Neither tool records spend.
 - **Claude Code:** add both hooks in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any `gcloud storage` command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first, and over your budget it refuses (see [Spending limits](#spending-limits)). Cheaper commands run as usual.
 - **Any agent:** paste [`integrations/agent-instructions.md`](integrations/agent-instructions.md) into its instructions.
 - `--json` gives `confidence`, `min`, `expected`, `max`, every line with its SKU and source, `assumptions`, `unknowns` and `missingPermissions`.
@@ -103,28 +103,46 @@ gcost spend --json --since 2026-12-01
 
 Spend is counted by expected cost. `gcost spend` also shows the worst case. Windows are rolling, so "day" means the last 24 hours, not since midnight. A `/session` limit follows the Claude Code session id in the hook. The wrapper applies it only when `GCOST_SESSION` names a session.
 
-**Over budget.** Before running or allowing a command, gcost adds its expected cost to what's been spent in each window. If that's over a limit, the wrapper refuses with exit code 4 (like `--max-cost`), and the Claude Code hook denies the command with the spend so far, the limit, the command's cost, and how to raise it. `--budget 5/day` adds a limit for one command: it can make the budget stricter, never looser.
+**Over budget, you decide.** Before running or allowing a command, gcost adds its expected cost to what's been spent in each window. If that's over a limit, it asks *you*, showing the spend so far, the limit, the command's cost and the new total:
 
-**Only you can raise it.** gcost reads the budget only from its own environment (`GCOST_BUDGET`), never from the command line it's checking. Set it in your shell profile, or under `"env"` in your *user* Claude Code settings (`~/.claude/settings.json`). Don't let an agent edit that file, your shell profile or gcost's folder: add `Edit` and `Write` deny rules for them in Claude Code's permissions. The hook is the enforcement point for agents. With the wrapper alone, an agent controls its own environment and could change `GCOST_BUDGET` or `GCOST_HOME`, so the wrapper's budget stops runaway scripts and careless agents, not a determined one.
+- The Claude Code hook returns "ask", so Claude Code puts the question to you. The agent can't answer it.
+- The wrapper asks "Go over the budget and run it? [y/N]" when there's a terminal. Without one it refuses with exit code 4, even with `--yes`. Only a person can approve going over.
+- The MCP server asks you through MCP elicitation, when the client supports it (Claude Code does in interactive sessions; VS Code Copilot does during a turn). That happens when an agent prices a command, or checks a planned amount with `gcost_spend_status`, that would go over. A yes is written to the ledger as an approval for that one command, or one command up to that amount. It lapses after an hour (`GCOST_APPROVAL_TTL`). The hook and the wrapper use it once without asking again, and it doesn't raise the budget for anything else. Without elicitation, the server returns `needs_approval: true`, tells the agent to ask you, and approves nothing.
+- `GCOST_OVER_BUDGET=deny` refuses instead of asking, everywhere.
 
-**Claude Code: the two hooks.** Both are in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json):
+`--budget 5/day` adds a limit for one command: it can make the budget stricter, never looser.
+
+**Only you can approve or raise it.** gcost reads the budget only from its own environment (`GCOST_BUDGET`), never from the command line it's checking. Set it in your shell profile, or under `"env"` in your *user* Claude Code settings (`~/.claude/settings.json`). Don't let an agent edit that file, your shell profile or gcost's folder: add `Edit(...)` deny rules for them in Claude Code's permissions (they cover Write too; see [`docs/guardrails.md`](docs/guardrails.md)). The hook is the enforcement point for agents. With the wrapper alone, an agent controls its own environment and could change `GCOST_BUDGET` or `GCOST_HOME`, so the wrapper's budget stops runaway scripts and careless agents, not a determined one.
+
+**Claude Code: the hooks.** They're in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json):
 
 ```json
 {
   "hooks": {
-    "PreToolUse":  [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook", "timeout": 60 }] }],
-    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }]
+    "PreToolUse":         [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook", "timeout": 60 }] }],
+    "PostToolUse":        [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }],
+    "PostToolUseFailure": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }]
   }
 }
 ```
 
-- `gcost hook` (before a Bash command) estimates every `gcloud storage` command in it. It denies the command if it's over budget, asks you if it's expensive, and otherwise stays silent. Whatever it doesn't deny is recorded as `pending`, because it may run.
-- `gcost hook --post` (after the command) marks those entries `ran` or `failed`. It matches by Claude Code's tool call id, or by the session and the exact command. A pending entry that never gets a post (you said no at the prompt, or the post hook isn't installed) keeps counting, because over-counting is the safe side. `gcost spend --clear-pending` stops counting pending entries more than a day old. That's for you to run, not the hook.
+- `gcost hook` (before a Bash command) estimates every `gcloud storage` command in it. It asks you if it's over budget or expensive, and otherwise stays silent. Whatever it lets through or asks about is recorded as `pending`, because it may run.
+- `gcost hook --post` (after the command, and after a failed one) marks those entries `ran` or `failed`. It matches by Claude Code's tool call id, or by the session and the exact command. A pending entry that never gets a post (you said no at the prompt, or the post hook isn't installed) keeps counting, because over-counting is the safe side. `gcost spend --clear-pending` stops counting pending entries more than a day old. That's for you to run, not the hook.
 
 **Repetition and loops.** The hook also asks you first:
 
 - after more than 20 cloud commands in 10 minutes (`GCOST_BURST=20/10m`; `GCOST_BURST=off` turns it off), declined ones included. Once over, every command asks until the window rolls on.
 - when `gcloud storage` (or `gsutil`) runs inside a `for`, `while` or `until` loop, `xargs`, `parallel` or `find -exec`, and gcost can't tell how many times. It suggests one recursive `gcloud storage cp -r` or `rsync -r`, or packing small files into one archive first. Over a literal list (`for f in a b c`), gcost multiplies the cost by the number of items instead.
+
+## Guardrail every AI agent on your machine
+
+[`docs/guardrails.md`](docs/guardrails.md) is a step-by-step guide to putting all AI work on one machine behind gcost and one budget:
+
+- Claude Code for every project: user-level hooks, the budget, the MCP server, and permission rules so agents can't edit the controls
+- Claude Desktop, VS Code Copilot, Gemini CLI, Cursor, Codex and any MCP client
+- a shell backstop in front of `gcloud`, and what it can't stop
+- least-privilege credentials, and Google Cloud budgets and alerts
+- how to check it's working
 
 ## Works with limited permissions
 
