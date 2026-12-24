@@ -41,7 +41,11 @@ They cover:
 
 Large file counts use `--local-files`/`--local-bytes` or small sparse files, never real data. They run in the `Unit tests` job (`go test ./...`), which takes a few seconds in all, well under the 5-minute limit. They're skipped on Windows.
 
-## End-to-end tests (before each release, with the owner's approval)
+## End-to-end tests (block every release)
+
+The `End-to-end tests` workflow, which the release workflow runs first, is the mocked suite in `integration/`: the built binary through every user workflow against a fake gcloud and a local fake Cloud Monitoring. It needs no cloud account and costs nothing. This is the lab's exception to rule 26 for a standalone tool: its end-to-end tests may mock the cloud.
+
+## Cloud check (optional, by hand, with the owner's approval)
 
 `e2e/e2e_test.go` (build tag `e2e`) runs real gcloud on a real bucket. Each test is one thing a person does, and checks gcost's predicted operation counts against what Cloud Storage counted itself: Cloud Monitoring's `storage.googleapis.com/api/request_count`, by method.
 

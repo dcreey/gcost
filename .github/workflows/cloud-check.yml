@@ -1,0 +1,46 @@
+name: 'Cloud check'
+
+# Optional, by hand only: real gcloud against the owner's test bucket (well under $0.01 a run; docs/testing.md).
+# It doesn't gate releases (the mocked End-to-end tests do); run it to check gcost against Google itself,
+# only after the owner approves the "cloud-e2e" environment, because it spends money.
+# Signs in with workload identity federation: no stored key. The provider, service accounts
+# and bucket are repository variables the owner sets (docs/testing.md); until then this job fails.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: 'cloud-check'
+  cancel-in-progress: false
+
+jobs:
+  cloud:
+    name: 'Real gcloud against the test bucket'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 30
+    environment: 'cloud-e2e'
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    steps:
+      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5' # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: false
+      - uses: 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77' # v3.1.0
+        with:
+          workload_identity_provider: '${{ vars.GCOST_WIF_PROVIDER }}'
+          service_account: '${{ vars.GCOST_E2E_SA }}'
+      - name: 'End-to-end tests'
+        env:
+          GCOST_E2E_BUCKET: '${{ vars.GCOST_E2E_BUCKET }}'
+          GCOST_E2E_PROJECT: '${{ vars.GCOST_E2E_PROJECT }}'
+          GCOST_E2E_NOPERM_SA: '${{ vars.GCOST_E2E_NOPERM_SA }}'
+          GCOST_E2E_READONLY_SA: '${{ vars.GCOST_E2E_READONLY_SA }}'
+        run: |
+          test -n "$GCOST_E2E_BUCKET" || { echo "::error::Set the GCOST_E2E_* repository variables (docs/testing.md)"; exit 1; }
+          go test -tags e2e -count=1 -v -timeout 30m ./e2e

@@ -1,29 +1,23 @@
 name: 'End-to-end tests'
 
-# Real gcloud against the owner's test bucket (well under $0.01 a run; docs/testing.md).
-# Runs only by hand or from the release workflow, never on ordinary pushes (lab rule 26),
-# and only after the owner approves the "cloud-e2e" environment, because it spends money.
-# Signs in with workload identity federation: no stored key. The provider, service accounts
-# and bucket are repository variables the owner sets (docs/testing.md); until then this job fails.
+# Lab rule 26: user workflows end to end, blocking releases. The built gcost binary runs every way people and agents
+# use it (wrapper, `gcost estimate` / `confirmed` / `cancel`, the Claude Code hook with real hook JSON, the MCP server
+# over stdio, `gcost spend`) against a fake gcloud and a local fake Cloud Monitoring (integration/), so it needs no
+# cloud account and costs nothing. Runs from the release workflow and by hand. The optional Cloud check workflow runs
+# the same ideas against Google itself.
 on:
   workflow_dispatch:
   workflow_call:
 
 permissions: {}
 
-concurrency:
-  group: 'e2e'
-  cancel-in-progress: false
-
 jobs:
   e2e:
     name: 'End-to-end tests'
     runs-on: 'ubuntu-latest'
-    timeout-minutes: 30
-    environment: 'cloud-e2e'
+    timeout-minutes: 10
     permissions:
       contents: 'read'
-      id-token: 'write'
     steps:
       - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
         with:
@@ -32,16 +26,5 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: false
-      - uses: 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77' # v3.1.0
-        with:
-          workload_identity_provider: '${{ vars.GCOST_WIF_PROVIDER }}'
-          service_account: '${{ vars.GCOST_E2E_SA }}'
-      - name: 'End-to-end tests'
-        env:
-          GCOST_E2E_BUCKET: '${{ vars.GCOST_E2E_BUCKET }}'
-          GCOST_E2E_PROJECT: '${{ vars.GCOST_E2E_PROJECT }}'
-          GCOST_E2E_NOPERM_SA: '${{ vars.GCOST_E2E_NOPERM_SA }}'
-          GCOST_E2E_READONLY_SA: '${{ vars.GCOST_E2E_READONLY_SA }}'
-        run: |
-          test -n "$GCOST_E2E_BUCKET" || { echo "::error::Set the GCOST_E2E_* repository variables (docs/testing.md)"; exit 1; }
-          go test -tags e2e -count=1 -v -timeout 30m ./e2e
+      - name: 'User workflows against a fake gcloud'
+        run: 'go test -count=1 -v ./integration/...'
