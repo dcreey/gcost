@@ -214,7 +214,15 @@ Details: [`docs/updating.md`](docs/updating.md). Design and plans: [`docs/plan.m
 
 ## What it costs
 
-Nothing to use or to run. It runs on your machine. Its own lookups (one bucket read and some Cloud Monitoring reads, free up to 1 million a month) are shown on every bill, and `--offline` skips them. The end-to-end tests cost under $0.001 a run. See [`docs/costs.md`](docs/costs.md).
+Nothing to use or to run. It runs on your machine. The end-to-end tests cost under $0.001 a run. See [`docs/costs.md`](docs/costs.md).
+
+### What gcost costs to run
+
+gcost makes a small, fixed number of lookups per estimate, however many files or objects the command touches. It never lists a bucket.
+
+- **The calls:** `gcloud config list` (local, free); at most 2 bucket reads (`buckets.get`, a Class B operation, $0.0000004 each in Standard); at most 2 reads of named objects (the same price; others are assumed the average size); one access token and 2 Cloud Monitoring queries per bucket counted (free up to 1 million a month). Each one is shown on the bill, and `--offline` skips them all.
+- **The cache:** answers are kept for a day under `$GCOST_HOME/cache/` (`GCOST_CACHE_TTL` or `--cache-ttl`, `0` to turn it off). A repeat estimate makes no calls at all, and the bill says "from cache, 3h old". Use `--refresh` to look again, or `gcost cache clear`. A "permission denied" answer is kept for an hour at most. Access tokens are never written.
+- **Bounds:** for a Bash line with no storage command, the Claude Code hook returns in microseconds without opening anything. The ledger is read back only 32 days, so a big one doesn't slow each command. Walking local files stops at 1 million entries or 2 seconds; past that the bill gives a lower bound at low confidence. Pass `--local-files`/`--local-bytes` for a huge tree.
 
 ## Licence
 

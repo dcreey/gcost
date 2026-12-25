@@ -208,6 +208,8 @@ func opOf(method string, u *url.URL) string {
 			return "" // a resumable upload's data: part of the one objects.insert
 		}
 		return "objects.insert"
+	case strings.HasPrefix(p, "/upload/resumable/"):
+		return "" // fake-gcs-server's resumable session URL: part of the one objects.insert
 	case strings.HasPrefix(p, "/download/storage/v1/b/"):
 		return "objects.get"
 	case strings.HasPrefix(p, "/batch/"):
@@ -334,6 +336,7 @@ func (e *env) gcost(args ...string) (int, string, string) {
 type line struct {
 	What   string  `json:"what"`
 	Count  float64 `json:"count"`
+	Worst  float64 `json:"worstCount"`
 	Unit   string  `json:"unit"`
 	Lookup bool    `json:"lookup"`
 }
@@ -346,24 +349,30 @@ type bill struct {
 var reMethod = regexp.MustCompile(`\((objects|buckets)\.([a-zA-Z]+)`)
 
 // predicted is the operations the bill expects the command itself to make (gcost's own lookups
-// left out), by op.
-func (b *bill) predicted() map[string]float64 {
-	n := map[string]float64{}
+// left out), by op: expected and worst case.
+func (b *bill) predicted() (n, worst map[string]float64) {
+	n, worst = map[string]float64{}, map[string]float64{}
 	for _, l := range b.Lines {
 		if l.Lookup || l.Unit != "operations" {
 			continue
 		}
 		if m := reMethod.FindStringSubmatch(l.What); m != nil {
 			n[m[1]+"."+m[2]] += l.Count
+			w := l.Worst
+			if w < l.Count {
+				w = l.Count
+			}
+			worst[m[1]+"."+m[2]] += w
 		}
 	}
-	return n
+	return n, worst
 }
 
 // result is one command run both ways: estimated, then run through the wrapper.
 type result struct {
 	bill      bill
 	predicted map[string]float64
+	worst     map[string]float64
 	counted   map[string]float64 // the command's own requests: the wrapper's, less gcost's lookups
 	overhead  map[string]float64 // gcloud requests gcost doesn't price (storage layout, managed folders)
 	code      int
@@ -400,14 +409,17 @@ func (e *env) run(flags []string, cmd ...string) result {
 			r.counted[op] = n
 		}
 	}
-	r.predicted = r.bill.predicted()
+	r.predicted, r.worst = r.bill.predicted()
 	return r
 }
 
 // tolerance is what gcloud may legitimately send beyond gcost's prediction, with the reason.
+// upToWorst: gcost can't count the objects (a prefix), so anything from the expected count to the
+// bill's worst case is right.
 type tolerance struct {
-	extra  map[string]float64
-	reason string
+	extra     map[string]float64
+	reason    string
+	upToWorst bool
 }
 
 // compare checks every op: counted must be at least predicted and at most predicted plus the
@@ -427,15 +439,19 @@ func (e *env) compare(name string, r result, tol tolerance) {
 	}
 	sort.Strings(names)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s: op, predicted, counted\n", name)
+	fmt.Fprintf(&b, "%s: op, predicted, worst, counted\n", name)
 	for _, op := range names {
 		p, c, x := r.predicted[op], r.counted[op], tol.extra[op]
-		mark := ""
-		if c < p || c > p+x {
-			mark = "  <-- differs"
-			e.t.Errorf("%s: %s predicted %v, gcloud sent %v (allowed extra %v: %s)", name, op, p, c, x, tol.reason)
+		hi := p
+		if tol.upToWorst {
+			hi = r.worst[op]
 		}
-		fmt.Fprintf(&b, "  %-18s %6v %6v%s\n", op, p, c, mark)
+		mark := ""
+		if c < p || c > hi+x {
+			mark = "  <-- differs"
+			e.t.Errorf("%s: %s predicted %v (worst %v), gcloud sent %v (allowed extra %v: %s)", name, op, p, r.worst[op], c, x, tol.reason)
+		}
+		fmt.Fprintf(&b, "  %-18s %6v %6v %6v%s\n", op, p, r.worst[op], c, mark)
 	}
 	if len(r.overhead) > 0 {
 		fmt.Fprintf(&b, "  gcloud overhead gcost doesn't price: %v\n", r.overhead)
@@ -452,10 +468,18 @@ func (e *env) mustRun(name string, r result) {
 
 func none() tolerance { return tolerance{} }
 
-// extraLists: gcloud lists a cloud prefix once more to expand it (prefix=photos, delimiter=/), and
-// checks whether a destination is a folder. gcost prices the listing it needs for the objects.
+// extraLists: listings gcloud sends beyond those gcost prices.
 func extraLists(n float64, why string) tolerance {
-	return tolerance{extra: map[string]float64{"objects.list": n, "objects.get": 1}, reason: why}
+	return tolerance{extra: map[string]float64{"objects.list": n}, reason: why}
+}
+
+// prefix: gcost can't count a prefix's objects without listing, so it expects 0 objects (at least
+// one listing page) and puts the whole bucket in the worst case. gcloud also expands the prefix
+// with a delimiter listing.
+func prefix(lists float64, why string) tolerance {
+	t := extraLists(lists, why)
+	t.upToWorst = true
+	return t
 }
 
 // Uploads: one file, several named files, and a folder.
@@ -472,7 +496,7 @@ func TestUploads(t *testing.T) {
 
 	r = e.run(flags, "cp", "photos/f0000.jpg", "photos/f0001.jpg", "photos/f0002.jpg", "gs://up-one/three/")
 	e.mustRun("three files", r)
-	e.compare("cp three named files up", r, extraLists(1, "gcloud checks whether the destination gs://up-one/three/ is a folder: a get (404, not billed) and a one-page listing"))
+	e.compare("cp three named files up", r, none()) // the destination-folder listing is priced (gcloud-checks)
 
 	r = e.run(flags, "cp", "-r", "photos", "gs://up-one/")
 	e.mustRun("folder", r)
@@ -498,7 +522,14 @@ func TestDownloads(t *testing.T) {
 
 	r = e.run([]string{"--objects", "25", "--bytes", "200"}, "cp", "-r", "gs://down-many", "out2/")
 	e.mustRun("bucket", r)
-	e.compare("cp -r bucket down (25 objects)", r, extraLists(2, "gcloud lists once more with a delimiter to expand the source"))
+	e.compare("cp -r bucket down (25 objects)", r, none())
+
+	e.object("down", "photos/p1.jpg", []byte("1"))
+	e.object("down", "photos/p2.jpg", []byte("2"))
+	os.MkdirAll(filepath.Join(e.work, "out3"), 0o755)
+	r = e.run([]string{"--objects", "3", "--bytes", "7"}, "cp", "-r", "gs://down/photos", "out3/")
+	e.mustRun("prefix", r)
+	e.compare("cp -r prefix down (2 of 3 objects)", r, prefix(0, ""))
 
 	r = e.run([]string{"--objects", "1", "--bytes", "5"}, "cat", "gs://down/a.txt")
 	e.mustRun("cat", r)
@@ -516,7 +547,13 @@ func TestBucketToBucket(t *testing.T) {
 	r := e.run([]string{"--objects", "25", "--bytes", "200"}, "cp", "-r", "gs://b2b-src", "gs://b2b-dst/")
 	e.mustRun("b2b", r)
 	e.compare("cp -r bucket to bucket (25 objects)", r,
-		extraLists(3, "gcloud expands the source with a delimiter listing, and lists it twice for a cloud-to-cloud copy"))
+		none()) // gcloud lists the source twice: priced
+
+	e.object("b2b-src", "other.txt", []byte("x"))
+	r = e.run([]string{"--objects", "26", "--bytes", "201"}, "cp", "-r", "gs://b2b-src/photos", "gs://b2b-dst/again/")
+	e.mustRun("b2b prefix", r)
+	e.compare("cp -r prefix bucket to bucket (25 of 26 objects)", r,
+		prefix(3, "copying a prefix into a folder, gcloud lists more: up to 3 pages beyond the two source listings and the expansion (seen against the test fake; to be confirmed against fake-gcs-server)"))
 }
 
 // rsync: new files, a run with nothing to do, one new file, and one deletion.
@@ -596,8 +633,7 @@ func TestRemoveAndMove(t *testing.T) {
 
 	r = e.run(flags, "mv", "gs://rm/move.txt", "gs://mv-dst/move.txt")
 	e.mustRun("mv across buckets", r)
-	e.compare("mv to another bucket", r, tolerance{extra: map[string]float64{"objects.get": 2, "objects.list": 4},
-		reason: "gcloud checks the source and destination names before a move"})
+	e.compare("mv to another bucket", r, none()) // gcloud's name checks are priced (gcloud-checks)
 
 	r = e.run([]string{"--objects", "25", "--bytes", "25"}, "rm", "gs://rm-all/**")
 	if r.code != 0 && strings.Contains(r.stderr, "managedFolders") {
@@ -605,7 +641,16 @@ func TestRemoveAndMove(t *testing.T) {
 	} else {
 		e.mustRun("rm -r", r)
 	}
-	e.compare("rm every object (25)", r, extraLists(3, "gcloud may list again (with versions) before deleting"))
+	e.compare("rm every object (25)", r, none())
+
+	e.object("rm", "photos/a.jpg", []byte("1"))
+	e.object("rm", "photos/b.jpg", []byte("2"))
+	r = e.run([]string{"--objects", "3", "--bytes", "4"}, "rm", "-r", "gs://rm/photos")
+	if r.code != 0 && strings.Contains(r.stderr, "managedFolders") {
+		t.Skipf("gcloud's managed-folder listing isn't in this emulator: %s", lastLine(r.stderr))
+	}
+	e.mustRun("rm -r prefix", r)
+	e.compare("rm -r prefix (2 of 3 objects)", r, prefix(2, "gcloud lists a prefix again (with versions) before deleting it recursively: up to 2 more pages"))
 }
 
 // mv within a bucket: gcloud 588 uses objects.move (one Class A), where gcost prices a rewrite
@@ -615,8 +660,10 @@ func TestRename(t *testing.T) {
 	e.bucket("ren")
 	e.object("ren", "a.txt", []byte("hello"))
 	r := e.run([]string{"--objects", "1", "--bytes", "5"}, "mv", "gs://ren/a.txt", "gs://ren/b.txt")
-	if r.code != 0 {
-		t.Skipf("fake-gcs-server doesn't support this rename (objects.move?): %s", lastLine(r.stderr))
+	if r.code != 0 || e.metadata("ren", "b.txt")["name"] == nil {
+		// fake-gcs-server 1.56.1 has no objects.move route; a POST to .../moveTo/... reaches its
+		// object update instead. Cross-bucket mv (rewrite + delete) is in TestRemoveAndMove.
+		t.Skipf("the emulator didn't rename with objects.move (fake-gcs-server 1.56.1 has no moveTo route): %s", lastLine(r.stderr+" "))
 	}
 	if n := r.counted["objects.move"]; n > 0 {
 		delete(r.counted, "objects.move")
@@ -624,8 +671,7 @@ func TestRename(t *testing.T) {
 		r.counted["objects.delete"] += n
 		t.Logf("gcloud renamed with objects.move ×%v (counted here as rewrite + delete, the same cost)", n)
 	}
-	e.compare("mv within a bucket", r, tolerance{extra: map[string]float64{"objects.get": 3, "objects.list": 4},
-		reason: "gcloud checks the source and destination names before a move"})
+	e.compare("mv within a bucket", r, none()) // gcloud's name checks are priced (gcloud-checks)
 }
 
 // What fake-gcs-server can't show; these stay in the fake-gcloud suite (integration/).

@@ -58,25 +58,35 @@ Without `GCOST_EMULATOR_URL` the package skips. The `End-to-end tests` workflow 
 
 **Nothing reaches Google.** gcloud runs from a temporary `CLOUDSDK_CONFIG` with `auth/disable_credentials`, `api_endpoint_overrides/storage` pointing at the proxy, and update checks, usage reporting and the GCE metadata check off (as environment variables too, so they hold from gcloud's first call). Every proxy variable points at a tripwire server in the test: any request for anywhere but 127.0.0.1 is refused and fails the run. Before anything runs, a guard reads the override and the credentials setting back from gcloud and stops if either isn't in effect. (The tripwire caught gcloud's first-run update check to dl.google.com while this was being written.)
 
-**What's compared.** For each command, every op: gcloud must send at least what gcost predicted, and at most that plus a documented extra where gcloud legitimately sends more:
+**What's compared.** For each command, every op: gcloud must send at least what gcost expected, and at most that plus a documented extra. Where gcost can't count the objects (a prefix), anything up to the bill's worst case is right. Only listings ever get an extra, each with its reason in the test.
 
-| Command | Predicted = counted | gcloud's extras (allowed, not priced) |
+**Where the numbers come from.** The table below was measured with gcloud 588.0.0 against a small GCS fake written while building this suite (not committed), because Docker isn't available on the machine it was written on. fake-gcs-server itself first runs in CI. Its source at 1.56.1 has `maxResults`/`pageToken` paging (gcloud asks for 1,000), keeps custom metadata on multipart uploads, gives `mediaLink`, and answers `storageLayout`. It has no `objects.move` route and no managed folders, so the rename and `rm -r` cases skip if gcloud's request fails or the object didn't move. Update this table from the first CI run.
+
+| Command | gcost expected (worst) = gcloud sent | Documented extra |
 | --- | --- | --- |
-| cp one file, three named files, a 25-file folder up | objects.insert 1, 3, 25 | three named files into `gs://b/three/`: a one-page listing (and a 404 get) to check whether the destination is a folder |
-| cp a named object down; cat it | objects.get 2 (the metadata read, then the media read) | — |
-| cp -r a 25-object bucket down | objects.list 1, objects.get 25 | up to 2 more listings to expand the source |
-| cp -r bucket to bucket | objects.rewrite 25, objects.list 1 | up to 3 more listings |
-| rsync into an empty bucket | objects.insert 25, objects.list 1 | 1 more listing |
-| rsync again, one new file, one deletion | 0, 1 insert, 1 delete | skipped if the emulator doesn't keep gcloud's file-time metadata |
-| ls one level, ls -r, du of 1,200 flat objects | objects.list 2, 2, 2 | one level: gcost expects 1 page (worst case 2) |
-| rm a named object; rm every object | get 1 + delete 1; delete 25 + list 1 | up to 3 more listings |
-| mv to another bucket; mv within a bucket | rewrite 1 + delete 1 (within a bucket gcloud uses objects.move: one Class A, the same cost) | up to 2 or 3 more gets and 4 listings: gcloud checks the names first |
+| cp one file up | insert 1 | — |
+| cp three named files into `gs://b/three/` | insert 3, list 1 (the destination-folder check, priced) | — |
+| cp -r a 25-file folder up | insert 25 | — |
+| cp a named object down; cat it | get 2 (the metadata read, then the media read) | — |
+| cp -r a 25-object bucket down | list 1, get 25 | — |
+| cp -r a prefix down (2 of 3 objects) | list 2 (1 + the prefix expansion), get 0 (worst 4): sent 2 | — |
+| cp -r bucket to bucket (25) | list 2 (gcloud lists the source twice, priced), rewrite 25 | — |
+| cp -r a prefix bucket to bucket (25 of 26) | list 3, rewrite 0 (worst 29): sent list 6, rewrite 25 | up to 3 listings |
+| rsync into an empty bucket (25) | insert 25, list 1: sent list 2 | 1 listing (the folder check) |
+| rsync again, one new file, a deletion | not yet run: the test fake didn't keep file times | — |
+| ls one level, ls -r, du of 1,200 flat objects | list 1 (worst 2), 2, 2: sent 2, 2, 2 | — |
+| rm a named object | get 1, delete 1 | — |
+| rm every object (25) | list 1, delete 25 | — |
+| rm -r a prefix (2 of 3) | list 2, delete 0 (worst 3): sent list 4, delete 2 | up to 2 listings (versions) |
+| mv to another bucket; mv within a bucket | get 3, list 4 (gcloud's name checks, priced), rewrite 1, delete 1 | within a bucket gcloud uses objects.move (one Class A, the same cost as rewrite + delete) |
 
 `buckets.getStorageLayout` (gcloud's zonal-bucket check, cached per process, so 1 to 11 per command here) and managed-folder listings are logged as overhead, not compared. Whether Cloud Storage bills getStorageLayout is for the Cloud check to show.
 
 **Skipped, kept in the fake-gcloud suite:** parallel composite uploads (turned off here), storage classes, retrieval and early delete (the emulator ignores classes), soft delete (not in the emulator), sliced downloads (they need objects above 10 MiB).
 
-**What it found.** gcloud reads a named object's metadata (one Class B objects.get) before downloading, reading, copying or deleting it. gcost didn't predict that; it does now (rule `named-objects`).
+**What it found, now priced:** gcloud reads a named object's metadata before downloading, reading, copying or deleting it (rule `named-objects`); a listing is at least one page, even of a prefix gcost can't count; gcloud expands a prefix with one more listing, lists the source twice for a cloud-to-cloud copy, checks a folder destination for several sources, and checks names before a move (rule `gcloud-checks`).
+
+**Cache off.** The emulator, integration and end-to-end harnesses set `GCOST_CACHE_TTL=0`, so every run makes its real lookups (the emulator subtracts the estimate's lookups from the wrapper's). The cache's own tests turn it on.
 
 ## Cloud check (optional, by hand, with the owner's approval)
 
