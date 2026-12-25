@@ -169,7 +169,7 @@ ungrant() {
 }
 budget() { # budget PROJECT AMOUNT
 	step "Monthly budget of $2 $CUR for $1: emails at 50% and 90%, the service acts at 100%" \
-		gcloud billing budgets create --billing-account="$BA" --display-name="$PREFIX: $1" \
+		gcloud billing budgets create --billing-project="$G" --billing-account="$BA" --display-name="$PREFIX: $1" \
 		--budget-amount="$2$CUR" --calendar-period=month --filter-projects="projects/$1" \
 		--credit-types-treatment=exclude-all-credits \
 		--threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 \
@@ -179,9 +179,9 @@ project_budget() { budget "$1" "$PAMOUNT"; }
 
 delete_budgets() { # delete_budgets FILTER
 	capture BUDGETS "billingAccounts/$BA/budgets/BUDGET_ID" "Find the kill switch's budgets ($1)" \
-		gcloud billing budgets list --billing-account="$BA" --filter="displayName~'^$1'" --format='value(name)'
+		gcloud billing budgets list --billing-project="$G" --billing-account="$BA" --filter="displayName~'^$1'" --format='value(name)'
 	for b in $BUDGETS; do
-		step "Delete budget $b" gcloud billing budgets delete "$b" --quiet
+		step "Delete budget $b" gcloud billing budgets delete --billing-project="$G" "$b" --quiet
 	done
 }
 
@@ -244,12 +244,12 @@ setup)
 	each_project project_budget
 	# The total budget covers the whole billing account: no project filter.
 	step "Monthly budget of $TAMOUNT $CUR for the whole billing account: emails at 50% and 90%, the service acts at 100%" \
-		gcloud billing budgets create --billing-account="$BA" --display-name="$PREFIX total" \
+		gcloud billing budgets create --billing-project="$G" --billing-account="$BA" --display-name="$PREFIX total" \
 		--budget-amount="$TAMOUNT$CUR" --calendar-period=month --credit-types-treatment=exclude-all-credits \
 		--threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 \
 		--notifications-rule-pubsub-topic="projects/$G/topics/$TOPIC"
 	capture BUDGETS "" "Read the budgets back to check their amounts" \
-		gcloud billing budgets list --billing-account="$BA" --filter="displayName~'^$PREFIX'" \
+		gcloud billing budgets list --billing-project="$G" --billing-account="$BA" --filter="displayName~'^$PREFIX'" \
 		--format='value(displayName,amount.specifiedAmount.units,amount.specifiedAmount.currencyCode)'
 	if [ "$APPLY" = 1 ]; then
 		check_line() {

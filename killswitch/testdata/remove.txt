@@ -1,8 +1,8 @@
 Plan only: nothing runs. Add --apply to run these commands, in order.
 1. Find the kill switch's budgets (gcost-killswitch)
-   BUDGETS=$(gcloud billing budgets list --billing-account=BILLING_ACCOUNT '--filter=displayName~'\''^gcost-killswitch'\''' '--format=value(name)')
+   BUDGETS=$(gcloud billing budgets list --billing-project=gcost-killswitch-guard --billing-account=BILLING_ACCOUNT '--filter=displayName~'\''^gcost-killswitch'\''' '--format=value(name)')
 2. Delete budget billingAccounts/BILLING_ACCOUNT/budgets/BUDGET_ID
-   gcloud billing budgets delete billingAccounts/BILLING_ACCOUNT/budgets/BUDGET_ID --quiet
+   gcloud billing budgets delete --billing-project=gcost-killswitch-guard billingAccounts/BILLING_ACCOUNT/budgets/BUDGET_ID --quiet
 3. Delete the usage check
    gcloud scheduler jobs delete killswitch-check --location=us-central1 --project=gcost-killswitch-guard --quiet
 4. Delete the push subscription
