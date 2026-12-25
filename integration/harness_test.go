@@ -219,7 +219,13 @@ type Bill struct {
 	Missing    []struct {
 		Permission string `json:"permission"`
 	} `json:"missingPermissions"`
-	Lines []Line `json:"lines"`
+	Lines   []Line `json:"lines"`
+	Buckets []struct {
+		Source       string `json:"source"`
+		FromCache    string `json:"fromCache"`
+		CountsCached string `json:"countsCached"`
+	} `json:"buckets"`
+	Assumptions []string `json:"assumptions"`
 }
 
 type Line struct {

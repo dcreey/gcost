@@ -175,6 +175,7 @@ func environ(home string) []string {
 		"GCOST_GCLOUD=" + gcloud,
 		"GCOST_MONITORING_URL=" + tripwire.URL,
 		"GCOST_BURST=off",
+		"GCOST_CACHE_TTL=0", // the wrapper must make the same lookups as the estimate, to subtract them
 		"NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
 	}
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"} {

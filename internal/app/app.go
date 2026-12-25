@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dcreey/gcost/data"
 	"github.com/dcreey/gcost/internal/catalog"
@@ -20,6 +21,15 @@ import (
 
 // Version is set at release time with -ldflags "-X github.com/dcreey/gcost/internal/app.Version=v1.2.3".
 var Version = "dev"
+
+// CacheDir is where gcost keeps its lookups: $GCOST_HOME/cache.
+func CacheDir() (string, error) {
+	d, err := ledger.Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, "cache"), nil
+}
 
 // UserPricesPath is where `gcost update` writes fresher prices.
 func UserPricesPath() string {
@@ -58,11 +68,14 @@ type Flags struct {
 	DryRun  bool           // estimate only: runs nothing, records nothing (--dry-run, --no-hold)
 	Budget  []ledger.Limit // from --budget: added to GCOST_BUDGET's limits, so it can only tighten them
 	Ov      estimate.Overrides
+	// CacheTTL is how long gcost reuses its own lookups (GCOST_CACHE_TTL, --cache-ttl; 0: off).
+	CacheTTL time.Duration
+	Refresh  bool // --refresh: look up again, ignoring the cache (and refill it)
 }
 
 // DefaultFlags reads GCOST_MAX.
 func DefaultFlags() Flags {
-	f := Flags{MaxCost: -1, Ov: estimate.DefaultOverrides()}
+	f := Flags{MaxCost: -1, Ov: estimate.DefaultOverrides(), CacheTTL: facts.CacheTTLFromEnv()}
 	if v := os.Getenv("GCOST_MAX"); v != "" {
 		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil {
 			f.MaxCost = n
@@ -109,6 +122,13 @@ func ParseFlags(args []string, f *Flags) ([]string, error) {
 			f.JSON = true
 		case "--offline":
 			f.Ov.NoLookup = true
+		case "--refresh":
+			f.Refresh = true
+		case "--cache-ttl":
+			var v string
+			if v, err = val(name); err == nil {
+				f.CacheTTL, err = facts.ParseTTL(v)
+			}
 		case "--dry-run", "--no-hold":
 			f.DryRun = true
 		case "--budget":
@@ -191,13 +211,27 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 	if err != nil {
 		return nil, nil, err
 	}
+	var cache *facts.Cached
 	if src == nil {
-		live := facts.NewLive()
-		src = live
+		src = facts.NewLive()
+		if f.CacheTTL > 0 && !f.Ov.NoLookup {
+			if dir, err := CacheDir(); err == nil {
+				cache = &facts.Cached{Inner: src, Dir: dir, TTL: f.CacheTTL, Refresh: f.Refresh, Now: ledger.Clock}
+				src = cache
+			}
+		}
 	}
 	e := estimate.New(p, o, src, f.Ov)
 	e.Now = ledger.Clock() // GCOST_NOW in the integration tests, else the time now
 	b := e.Estimate(cmd)
+	if cache != nil && (cmd.Name == "buckets update" || cmd.Name == "buckets create" || cmd.Name == "buckets delete") {
+		// The bucket is about to change: don't price the next command from its old settings.
+		for _, bk := range strings.Split(BucketsIn(cmd.Args), ",") {
+			if bk != "" {
+				cache.Forget(bk)
+			}
+		}
+	}
 	if psrc != "embedded" {
 		b.PricesSource += " (updated copy " + psrc + ")"
 	} else {

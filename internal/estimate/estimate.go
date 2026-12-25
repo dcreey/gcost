@@ -405,6 +405,12 @@ func (e *Estimator) countsMaybe(bk *facts.Bucket, quiet bool) bool {
 				msg := err.Error()
 				r.notes = append(r.notes, func(b *Bill) { b.warn("Couldn't read gs://" + name + "'s object count: " + msg) })
 			}
+			if r.countsOK && r.bk.CountsCached != "" {
+				age := r.bk.CountsCached
+				r.notes = append(r.notes, func(b *Bill) {
+					b.assume("gs://" + name + "'s object count is " + age + " (GCOST_CACHE_TTL; --refresh to read it again).")
+				})
+			}
 			if r.countsOK {
 				if t, err := time.Parse(time.RFC3339, r.bk.CountsAsOf); err == nil && e.Now.Sub(t) > 24*time.Hour {
 					age := int(e.Now.Sub(t).Hours())

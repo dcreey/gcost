@@ -72,12 +72,14 @@ Flags (before the command):
   --soft-delete-days N     the bucket's soft-delete retention
   --egress DEST            where downloads go: worldwide (default), apac, china, australia, gcp
   --offline                make no lookups at all (no gcloud, no Cloud Monitoring)
+  --cache-ttl TTL          reuse gcost's own lookups this long (24h default, also GCOST_CACHE_TTL; 0: off)
+  --refresh                look up again now, ignoring the cache
 
 Every command gcost runs is recorded in a local ledger (GCOST_HOME, default the user config
 folder's gcost/ledger.jsonl). "gcost estimate" places a hold: it counts toward the budget at
 once, until "gcost confirmed <hold> --exit $?" records how the command ended, "gcost cancel
 <hold>" releases it, or it expires unconfirmed after 15 minutes (GCOST_HOLD_TTL). See
-"Spending limits" in the README.
+"Spending limits" in the README. "gcost cache clear" forgets the cached lookups.
 
 Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-cost or the budget;
 5 not estimated with --max-cost; 127 gcloud missing.
@@ -118,6 +120,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return confirmed(args[1:], stdout, stderr)
 	case "cancel":
 		return cancel(args[1:], stdout, stderr)
+	case "cache":
+		if len(args) != 2 || args[1] != "clear" {
+			fmt.Fprintln(stderr, "usage: gcost cache clear")
+			return exitUsage
+		}
+		dir, err := app.CacheDir()
+		if err == nil {
+			var n int
+			if n, err = facts.ClearCache(dir); err == nil {
+				fmt.Fprintf(stdout, "Cleared %d cached lookups from %s.\n", n, dir)
+				return 0
+			}
+		}
+		fmt.Fprintln(stderr, "gcost cache clear:", err)
+		return 1
 	}
 	return wrap(args, stdin, stdout, stderr)
 }

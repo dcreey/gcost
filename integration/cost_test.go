@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dcreey/gcost/internal/estimate"
 )
@@ -112,4 +113,58 @@ func TestLookupsAreConstant(t *testing.T) {
 		t.Errorf("20 buckets: %d bucket describes, want at most %d", buckets, estimate.MaxBucketLookups)
 	}
 	t.Logf("rm across 20 buckets: %d gcloud calls %v, %d Monitoring requests", len(c.gcloud), c.gcloud, c.monitoring)
+}
+
+// With the cache on, a second identical estimate within the TTL makes no gcloud call and no
+// Monitoring request at all, through the estimate command and the hook; the bill says where its
+// facts came from. Past the TTL, or with --refresh, gcost looks again.
+func TestCachedLookups(t *testing.T) {
+	e := newEnv(t)
+	e.vars["GCOST_CACHE_TTL"] = "24h"
+	e.bucket("dst", "NEARLINE", "us-central1", "region", 7)
+	e.objects("dst", 5, 500)
+	e.files("photos", 10, 1000)
+	e.estimate("cp", "-r", "photos", "gs://dst/")
+	first, hits := len(e.log()), e.hits
+	if first == 0 || hits == 0 {
+		t.Fatalf("the first estimate made no lookups: %d %d", first, hits)
+	}
+	e.now = e.now.Add(3 * time.Hour)
+	b := e.estimate("cp", "-r", "photos", "gs://dst/")
+	if len(e.log()) != first || e.hits != hits {
+		t.Fatalf("a second estimate within the TTL made calls: %v, %d Monitoring", e.log()[first:], e.hits-hits)
+	}
+	if !strings.Contains(b.Buckets[0].Source, "from cache, 3h old") || !anyHas(b.Assumptions, "object count is from cache, 3h old") {
+		t.Errorf("the bill must say the facts are cached: %q %v", b.Buckets[0].Source, b.Assumptions)
+	}
+	for _, l := range b.Lines {
+		if l.Lookup {
+			t.Errorf("a cache hit is billed: %+v", l)
+		}
+	}
+	if d, _ := e.hook(false, "s", "t1", "gcloud storage cp -r photos gs://dst/", nil); len(e.log()) != first || e.hits != hits {
+		t.Fatalf("the hook made calls with a warm cache (%s): %v", d, e.log()[first:])
+	}
+	e.estimate("--refresh", "cp", "-r", "photos", "gs://dst/")
+	if len(e.log()) == first {
+		t.Fatal("--refresh made no lookups")
+	}
+	n := len(e.log())
+	e.now = e.now.Add(25 * time.Hour) // past the TTL since the refresh
+	e.estimate("cp", "-r", "photos", "gs://dst/")
+	if len(e.log()) == n {
+		t.Fatal("no lookups after the TTL")
+	}
+	if code, out, _ := e.gcost("", "cache", "clear"); code != 0 || !strings.Contains(out, "Cleared") {
+		t.Fatalf("cache clear: %d %s", code, out)
+	}
+}
+
+func anyHas(list []string, sub string) bool {
+	for _, s := range list {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }
