@@ -1,8 +1,8 @@
 # gcost
 
-**See what a `gcloud storage` command will cost before it runs.**
+**See what a Google Cloud command will cost before it runs: `gcloud storage`, `gsutil`, `bq`, and the `gcloud` commands that create things you pay for.**
 
-Google Cloud Storage bills every upload, download, listing and early delete. A command that touches thousands of files can cost real money, and nothing tells you first. gcost puts a price in front of the command and asks before running it. It's free, open source (MIT), and one small program with no dependencies. It's made for people and especially for AI agents, which run cloud commands without seeing a price.
+Google Cloud Storage bills every upload, download, listing and early delete, BigQuery bills the data a query scans, and a virtual machine or database bills by the hour until you delete it. One command can cost real money, and nothing tells you first. gcost puts a price in front of the command and asks before running it. It's free, open source (MIT), and one small program with no dependencies. It's made for people and especially for AI agents, which run cloud commands without seeing a price.
 
 Project page: https://usefulailab.org/projects/gcost
 
@@ -76,7 +76,7 @@ When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-cent
 
 gcost prices `bq` commands too: through the wrapper (a `bq` script beside the others), the Claude Code hook, `gcost estimate bq ...` and the MCP tool.
 
-- **`bq query`:** gcost runs `bq query --dry_run` on the same query, project and location (free: "you are not charged for performing a dry run", [Google](https://docs.cloud.google.com/bigquery/docs/running-queries)) and prices the bytes it would read at the on-demand rate, $6.25 per TiB in the `us` multi-region, with BigQuery's 10 MB minimum per table. The dry run is cached like gcost's other lookups (`GCOST_CACHE_TTL`). An approval covers that exact query text, project and location, once.
+- **`bq query`:** gcost runs `bq query --dry_run` on the same query, project and location (free: "you are not charged for performing a dry run", [Google](https://docs.cloud.google.com/bigquery/docs/running-queries)) and prices the bytes it would read at the on-demand rate, $6.25 per TiB in the `us` multi-region, with BigQuery's 10 MB minimum per table. The dry run is cached like gcost's other lookups (`GCOST_CACHE_TTL`, a day by default), so if a table grows within that time the estimate for the same query can be too low; `GCOST_CACHE_TTL=0` always asks again. An approval covers that exact query text, project and location, once.
   - It doesn't subtract the 1 TiB a month free tier (gcost can't see how much of it is used). On reservations or editions you pay for slots instead, so the price is an upper bound. `LIMIT` doesn't lower it.
   - **Unknown, so it asks:** a query on stdin (gcost won't take stdin from bq), `$` or a backtick in the query when the hook or MCP sees it before the shell runs (the wrapper sees the final text), an unknown flag or a `--flagfile` that sets flags, a statement type the per-TiB rate doesn't settle (scripts, `CALL`, `EXPORT DATA`, models), a dry run that gives only a lower bound, a failed dry run, a dry run that says 0 bytes over tables (row-level security, some external tables), a location gcost has no price for (only `us` so far), and a `--schedule`d query. With `--maximum_bytes_billed`, that's the worst case; add it to cap any query.
   - gcost adds `--dry_run` to its own command; it never edits yours. If bq's answer doesn't say it was a dry run, gcost doesn't trust it.
@@ -102,6 +102,8 @@ Every other `gcloud` command goes through gcost too (wrapper, hook, `gcost estim
 **Prices.** The table has VM vCPU and memory for the E2, N1, N2, N2D, T2D, C3, C3D and C4 families and the shared-core types, Cloud SQL (Enterprise edition), persistent disks, local SSD, IP addresses and the GKE fee, all in `us-central1` (each row cites its page and date; the kill switch uses the same table). The VM, shared-core and Cloud Run rates were carried over from the kill switch's earlier table (recorded 24 December 2026); the Cloud SQL, disk, IP and GKE rates were read from Google's pages on 25 December 2026, and the disk rates' region label is assumed. Custom machine types, other families (N4, GPUs) and other regions ask until the owner runs `go run ./tools/fetchprices -rates`, which adds them from the free Cloud Billing Catalog API.
 
 **Running resources and your budget.** A create holds `GCOST_RUNNING_HORIZON` of its cost (default 24h) against the budget. If it's still running after that, gcost keeps counting it by the hour: in each budget window it counts the larger of that hold and its rate over the hours it ran in the window, so a VM left on for a week counts a full day in every daily window and the week in a monthly one. A create that failed counts too (it may exist). Only a delete through gcost that succeeds, naming the same kind, project, location and name, ends it; the delete says how much a day it saves. `gcost spend` lists what's running and what it costs a day. If you deleted something another way (the console), `gcost gone <name>` (the person, in a terminal) stops it counting. Stopping a VM doesn't end the count (its disks and address are still billed), so it over-counts until the delete.
+
+A create gcost can't price, run after you approve it, counts once as `GCOST_UNKNOWN_COST` (default $0.10) and isn't listed as running, so the ledger under-counts it. Watch those yourself.
 
 ### For AI agents
 
@@ -270,7 +272,7 @@ gcost spend --json --since 2026-12-01
 | A command that ran (`ran`) | `gcost estimate --no-hold`, `--dry-run`, `gcost_spend_status` |
 | A command that failed (`failed`): it may have written part of its files first | A hold that expired unconfirmed, or was cancelled |
 | A live hold: placed, not yet confirmed, cancelled or expired | A prompt you answered no (recorded as `declined`, for the repetition count only) |
-| A command gcost can't price: its worst case, or `GCOST_UNKNOWN_COST` (default $0.10), and it says so | A command gcost refused, and non-storage gcloud commands |
+| A command gcost can't price: its worst case, or `GCOST_UNKNOWN_COST` (default $0.10), and it says so | A command gcost refused, free commands, and ones it doesn't know |
 
 Spend is counted by expected cost. `gcost spend` also shows the worst case. Windows are rolling, so "day" means the last 24 hours, not since midnight. A `/session` limit follows the Claude Code session id in the hook. The wrapper applies it only when `GCOST_SESSION` names a session.
 
@@ -327,11 +329,11 @@ Google's cost figures, and the budget alerts built on them, arrive hours after t
 | --- | --- | --- |
 | Cloud Monitoring request counts (all 1,000 writes) | 03:29:15, on our first check, so possibly sooner | under 5 minutes |
 | gcost's kill switch check (every 15 minutes) | 03:30:58 | 6.5 minutes |
-| Google's budget messages | cost went from $0.19 to $0.20 at 11:11:20 | first movement after 7 h 47 min (still being measured) |
+| Google's budget messages | cost went from $0.19 to $0.20 at 11:11:20 | first movement after 7 h 47 min; the full $0.05 not there after 16 hours (still being measured) |
 
 The limits of this test:
 - **It's one test.** Delays vary by service and by day.
-- **The full $0.05 still hadn't shown up** in the budget messages by 12:03 UTC, more than 8.5 hours after the upload.
+- **The full $0.05 still hadn't shown up** in the budget messages by 19:51 UTC, more than 16 hours after the upload.
 - **The first cent may not be ours.** We can't tell whether it came from this test.
 - **Fresh messages, stale figures.** Budget messages arrived about every 25 minutes, but the cost in them was old.
 
