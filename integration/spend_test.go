@@ -54,7 +54,7 @@ func TestWrapperManyDimesHitTheBudget(t *testing.T) {
 	e.vars["GCOST_BUDGET"] = "1/day"
 	n := int(1 / each) // how many fit
 	for i := 0; i < n; i++ {
-		e.now = T0.Add(time.Duration(i) * time.Minute)
+		e.setNow(T0.Add(time.Duration(i) * time.Minute))
 		if code, _, errs := e.gcost("", append([]string{"--max-cost", "1"}, dime...)...); code != 0 {
 			t.Fatalf("command %d: %d %s", i+1, code, errs)
 		}
@@ -73,7 +73,7 @@ func TestWrapperManyDimesHitTheBudget(t *testing.T) {
 		}
 	}
 	// A day later the window has rolled.
-	e.now = T0.Add(25 * time.Hour)
+	e.setNow(T0.Add(25 * time.Hour))
 	if code, _, errs := e.gcost("", append([]string{"--max-cost", "1"}, dime...)...); code != 0 {
 		t.Fatalf("next day: %d %s", code, errs)
 	}
@@ -88,7 +88,7 @@ func TestHookManyDimesHitTheBudget(t *testing.T) {
 	n := int(1 / each)
 	bash := map[string]any{"stdout": "", "stderr": "", "interrupted": false, "isImage": false}
 	for i := 0; i < n; i++ {
-		e.now = T0.Add(time.Duration(i) * time.Minute)
+		e.setNow(T0.Add(time.Duration(i) * time.Minute))
 		id := fmt.Sprintf("toolu_%02d", i)
 		if d, r := e.hook(false, "sess", id, cmd, nil); d != "" {
 			t.Fatalf("command %d: %s %s", i+1, d, r)
@@ -134,7 +134,7 @@ func TestHoldsAndFailedCount(t *testing.T) {
 		t.Fatalf("a live hold and a failed run both count: %+v holds %d failed %d", day, len(s.Holds), s.Failed)
 	}
 	// 15 minutes on, the unconfirmed hold has expired: listed as unconfirmed, no longer counted.
-	e.now = T0.Add(15 * time.Minute)
+	e.setNow(T0.Add(15 * time.Minute))
 	s = spendJSON(t, e)
 	if len(s.Holds) != 0 || len(s.Unconfirmed) != 1 || window(s, "day").Commands != 1 {
 		t.Fatalf("%+v", s)
@@ -172,7 +172,7 @@ func TestWindowsRoll(t *testing.T) {
 		{8 * 24 * time.Hour, 0, 0, 1, 1},
 		{31 * 24 * time.Hour, 0, 0, 0, 1},
 	} {
-		e.now = T0.Add(c.after)
+		e.setNow(T0.Add(c.after))
 		s := spendJSON(t, e)
 		got := []int{window(s, "day").Commands, window(s, "week").Commands, window(s, "month").Commands, window(s, "all").Commands}
 		if !reflect.DeepEqual(got, []int{c.day, c.week, c.month, c.all}) {
@@ -180,7 +180,7 @@ func TestWindowsRoll(t *testing.T) {
 		}
 	}
 	// --since leaves out what came before.
-	e.now = T0.Add(40 * 24 * time.Hour)
+	e.setNow(T0.Add(40 * 24 * time.Hour))
 	e.gcost("", append([]string{"--yes"}, dime...)...)
 	s := spendJSON(t, e, "--since", T0.Add(39*24*time.Hour).Format("2006-01-02"))
 	if w := s.Windows[len(s.Windows)-1]; w.Commands != 1 || w.Expected > each*1.01 {
@@ -240,7 +240,7 @@ func TestBurstAsksAfterN(t *testing.T) {
 	if d != "ask" || !strings.Contains(r, "5 cloud storage commands") {
 		t.Fatalf("%s %s", d, r)
 	}
-	e.now = T0.Add(11 * time.Minute)
+	e.setNow(T0.Add(11 * time.Minute))
 	if d, _ := e.hook(false, "s", "", "gcloud storage ls gs://std", nil); d != "" {
 		t.Fatal("the window rolled")
 	}
@@ -402,7 +402,7 @@ func TestMCPHoldAdoptedByHookAndWrapper(t *testing.T) {
 	}
 	// Expired holds aren't adopted.
 	mcpEstimate(t, e, cmd, accept)
-	e.now = e.now.Add(16 * time.Minute)
+	e.setNow(e.now.Add(16 * time.Minute))
 	if code, _, _ := e.gcost("", "--yes", "cp", "-r", "./photos", "gs://arch"); code != 4 {
 		t.Fatal("expired hold used")
 	}
@@ -426,7 +426,7 @@ func TestEstimateRunConfirmUnderTheHook(t *testing.T) {
 	if code, out, _ := e.gcost("", "confirmed", m[1], "--exit", "0"); code != 0 || !strings.Contains(out, "already confirmed") {
 		t.Fatalf("%d %s", code, out)
 	}
-	e.now = T0.Add(time.Hour)
+	e.setNow(T0.Add(time.Hour))
 	if day := window(spendJSON(t, e), "day"); day.Commands != 1 || day.Expected > each*1.01 {
 		t.Fatalf("counted once: %+v", day)
 	}
@@ -449,7 +449,7 @@ func TestMCPEstimateConfirmCancel(t *testing.T) {
 	if code, out, _ := e.gcost(req, "mcp"); code != 0 || !strings.Contains(out, "confirmed: ran") || !strings.Contains(out, "released") {
 		t.Fatalf("%d %s", code, out)
 	}
-	e.now = T0.Add(time.Hour)
+	e.setNow(T0.Add(time.Hour))
 	if day := window(spendJSON(t, e), "day"); day.Commands != 1 || day.Expected > each*1.01 {
 		t.Fatalf("one confirmed, one released: %+v", day)
 	}
@@ -562,7 +562,7 @@ func TestDeniedCommandsExpireAndThenAsk(t *testing.T) {
 	e.files("photos", 2000, 1000)
 	cmd := "gcloud storage cp -r ./photos gs://arch"
 	for i := 0; i < 3; i++ {
-		e.now = T0.Add(time.Duration(i) * 20 * time.Minute)
+		e.setNow(T0.Add(time.Duration(i) * 20 * time.Minute))
 		if d, r := e.hook(false, "s", fmt.Sprintf("t%d", i), cmd, nil); d != "" {
 			t.Fatalf("%d: %s %s", i, d, r)
 		}
@@ -570,7 +570,7 @@ func TestDeniedCommandsExpireAndThenAsk(t *testing.T) {
 			t.Fatal("a hold counts at once")
 		}
 	}
-	e.now = T0.Add(time.Hour)
+	e.setNow(T0.Add(time.Hour))
 	s := spendJSON(t, e)
 	if window(s, "day").Commands != 0 || len(s.Unconfirmed) != 3 {
 		t.Fatalf("expired: %+v %d", window(s, "day"), len(s.Unconfirmed))
@@ -593,7 +593,7 @@ func TestOldPendingRecordsMigrate(t *testing.T) {
 		t.Fatalf("a live hold: %+v", s)
 	}
 	e.hook(true, "s", "told", "gcloud storage cp -r ./photos gs://arch", map[string]any{"stdout": ""})
-	e.now = T0.Add(time.Hour)
+	e.setNow(T0.Add(time.Hour))
 	if es := e.entries(); len(es) != 1 || es[0].State != ledger.Ran || window(spendJSON(t, e), "day").Commands != 1 {
 		t.Fatalf("%+v", es)
 	}

@@ -18,7 +18,7 @@ func TestLookupsAreConstant(t *testing.T) {
 		monitoring int
 	}
 	measure := func(e *env, args ...string) calls {
-		before, hits := len(e.log()), e.hits
+		before, hits := len(e.log()), e.hits.Load()
 		e.estimate(args...)
 		e.lookupsOnly()
 		var c calls
@@ -26,7 +26,7 @@ func TestLookupsAreConstant(t *testing.T) {
 			f := strings.Fields(l)
 			c.gcloud = append(c.gcloud, strings.Join(f[:min(3, len(f))], " "))
 		}
-		c.monitoring = e.hits - hits
+		c.monitoring = int(e.hits.Load() - hits)
 		return c
 	}
 	check := func(name string, got []calls, maxGcloud int) {
@@ -34,6 +34,11 @@ func TestLookupsAreConstant(t *testing.T) {
 		for i, c := range got {
 			if fmt.Sprint(c) != fmt.Sprint(got[0]) {
 				t.Errorf("%s: run %d made %v, run 0 made %v", name, i, c, got[0])
+			}
+			for _, g := range c.gcloud {
+				if strings.HasPrefix(g, "config") {
+					t.Errorf("%s: ran gcloud %s; gcloud's settings are read from its files", name, g)
+				}
 			}
 			if len(c.gcloud) > maxGcloud {
 				t.Errorf("%s: %d gcloud calls (%v), want at most %d", name, len(c.gcloud), c.gcloud, maxGcloud)
@@ -51,7 +56,7 @@ func TestLookupsAreConstant(t *testing.T) {
 		e.files("photos", n, 1000)
 		up = append(up, measure(e, "cp", "-r", "photos", "gs://dst/"))
 	}
-	check("cp -r of 1, 100, 10,000 files", up, 4) // config, describe, token (+ nothing per file)
+	check("cp -r of 1, 100, 10,000 files", up, 2) // describe, token (+ nothing per file)
 
 	// rsync the same way, and a bucket-to-bucket copy of 1, 1,000 and 1,000,000 objects.
 	var sy, b2b []calls
@@ -65,8 +70,8 @@ func TestLookupsAreConstant(t *testing.T) {
 		sy = append(sy, measure(e, "rsync", "-r", "--delete-unmatched-destination-objects", "photos", "gs://dst/p"))
 		b2b = append(b2b, measure(e, "cp", "-r", "gs://src/*", "gs://dst/"))
 	}
-	check("rsync with deletes", sy, 4)
-	check("bucket to bucket of 1 to 1,000,000 objects", b2b, 5) // two buckets, one token
+	check("rsync with deletes", sy, 2)
+	check("bucket to bucket of 1 to 1,000,000 objects", b2b, 3) // two buckets, one token
 
 	// rm of 1, 10 and 100 named objects: at most MaxObjectLookups object describes.
 	var rm []calls
@@ -125,14 +130,14 @@ func TestCachedLookups(t *testing.T) {
 	e.objects("dst", 5, 500)
 	e.files("photos", 10, 1000)
 	e.estimate("cp", "-r", "photos", "gs://dst/")
-	first, hits := len(e.log()), e.hits
+	first, hits := len(e.log()), e.hits.Load()
 	if first == 0 || hits == 0 {
 		t.Fatalf("the first estimate made no lookups: %d %d", first, hits)
 	}
-	e.now = e.now.Add(3 * time.Hour)
+	e.setNow(e.now.Add(3 * time.Hour))
 	b := e.estimate("cp", "-r", "photos", "gs://dst/")
-	if len(e.log()) != first || e.hits != hits {
-		t.Fatalf("a second estimate within the TTL made calls: %v, %d Monitoring", e.log()[first:], e.hits-hits)
+	if len(e.log()) != first || e.hits.Load() != hits {
+		t.Fatalf("a second estimate within the TTL made calls: %v, %d Monitoring", e.log()[first:], e.hits.Load()-hits)
 	}
 	if !strings.Contains(b.Buckets[0].Source, "from cache, 3h old") || !anyHas(b.Assumptions, "object count is from cache, 3h old") {
 		t.Errorf("the bill must say the facts are cached: %q %v", b.Buckets[0].Source, b.Assumptions)
@@ -142,7 +147,7 @@ func TestCachedLookups(t *testing.T) {
 			t.Errorf("a cache hit is billed: %+v", l)
 		}
 	}
-	if d, _ := e.hook(false, "s", "t1", "gcloud storage cp -r photos gs://dst/", nil); len(e.log()) != first || e.hits != hits {
+	if d, _ := e.hook(false, "s", "t1", "gcloud storage cp -r photos gs://dst/", nil); len(e.log()) != first || e.hits.Load() != hits {
 		t.Fatalf("the hook made calls with a warm cache (%s): %v", d, e.log()[first:])
 	}
 	e.estimate("--refresh", "cp", "-r", "photos", "gs://dst/")
@@ -150,7 +155,7 @@ func TestCachedLookups(t *testing.T) {
 		t.Fatal("--refresh made no lookups")
 	}
 	n := len(e.log())
-	e.now = e.now.Add(25 * time.Hour) // past the TTL since the refresh
+	e.setNow(e.now.Add(25 * time.Hour)) // past the TTL since the refresh
 	e.estimate("cp", "-r", "photos", "gs://dst/")
 	if len(e.log()) == n {
 		t.Fatal("no lookups after the TTL")

@@ -165,14 +165,43 @@ func TestMonitoringErrors(t *testing.T) {
 }
 
 func TestGcloudProps(t *testing.T) {
-	l := &Live{Run: fakeRun(t, map[string]string{"config list": `{"core":{"project":"p"},"storage":{"parallel_composite_upload_enabled":"False","resumable_threshold":"16Mi"}}`})}
+	// gcloud's own files, in its order: installation properties, the active configuration, then
+	// CLOUDSDK_STORAGE_* variables. No gcloud is run.
+	sdk, cfg := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(sdk, "bin"), 0o755)
+	gcloud := filepath.Join(sdk, "bin", "gcloud")
+	os.WriteFile(gcloud, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	os.WriteFile(filepath.Join(sdk, "properties"), []byte("[storage]\nresumable_threshold = 8Mi\nsliced_object_download_threshold = 1Gi\n"), 0o644)
+	os.MkdirAll(filepath.Join(cfg, "configurations"), 0o755)
+	os.WriteFile(filepath.Join(cfg, "active_config"), []byte("work\n"), 0o644)
+	os.WriteFile(filepath.Join(cfg, "configurations", "config_work"), []byte("[core]\nproject = p\nresumable_threshold = no\n\n[storage]\nparallel_composite_upload_enabled = False\nresumable_threshold = 16Mi\n"), 0o644)
+	os.WriteFile(filepath.Join(cfg, "configurations", "config_other"), []byte("[storage]\nresumable_threshold = 99Mi\n"), 0o644)
+	t.Setenv("GCOST_GCLOUD", gcloud)
+	t.Setenv("CLOUDSDK_CONFIG", cfg)
+	t.Setenv("CLOUDSDK_ACTIVE_CONFIG_NAME", "")
+	t.Setenv("CLOUDSDK_STORAGE_SLICED_OBJECT_DOWNLOAD_MAX_COMPONENTS", "4")
+
+	called := false
+	l := &Live{Run: func(args ...string) ([]byte, error) { called = true; return nil, errors.New("no") }}
 	p := l.Gcloud()
-	if p["parallel_composite_upload_enabled"] != "False" || p["resumable_threshold"] != "16Mi" {
-		t.Error(p)
+	want := map[string]string{"parallel_composite_upload_enabled": "False", "resumable_threshold": "16Mi",
+		"sliced_object_download_threshold": "1Gi", "sliced_object_download_max_components": "4"}
+	for k, v := range want {
+		if p[k] != v {
+			t.Errorf("%s = %q, want %q (all: %v)", k, p[k], v, p)
+		}
 	}
-	broken := &Live{Run: fakeRun(t, map[string]string{"config list": "ERR:boom"})}
-	if len(broken.Gcloud()) != 0 {
-		t.Error("a failed config read must give no settings, not fail")
+	if called {
+		t.Error("reading properties must not run gcloud")
+	}
+	t.Setenv("CLOUDSDK_ACTIVE_CONFIG_NAME", "other")
+	if got := ReadGcloudProps()["resumable_threshold"]; got != "99Mi" {
+		t.Errorf("CLOUDSDK_ACTIVE_CONFIG_NAME: %q", got)
+	}
+	t.Setenv("CLOUDSDK_CONFIG", t.TempDir())
+	t.Setenv("GCOST_GCLOUD", filepath.Join(t.TempDir(), "missing"))
+	if got := ReadGcloudProps(); len(got) != 1 { // only the CLOUDSDK_STORAGE_ variable
+		t.Errorf("no files must give only the variables, not fail: %v", got)
 	}
 }
 
@@ -240,5 +269,23 @@ func TestWalkStopsAtItsBounds(t *testing.T) {
 	l, _ = WalkLocal([]string{big}, true)
 	if !l.Truncated || l.Files >= 3000 {
 		t.Fatalf("timed walk: files %d truncated %v", l.Files, l.Truncated)
+	}
+}
+
+// BenchmarkWalkLocal sizes a 10,000-file tree (100 folders of 100 files).
+func BenchmarkWalkLocal(b *testing.B) {
+	dir := b.TempDir()
+	for i := 0; i < 100; i++ {
+		sub := filepath.Join(dir, fmt.Sprintf("d%03d", i))
+		os.Mkdir(sub, 0o755)
+		for j := 0; j < 100; j++ {
+			os.WriteFile(filepath.Join(sub, fmt.Sprintf("f%03d", j)), []byte("x"), 0o644)
+		}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if l, _ := WalkLocal([]string{dir}, true); l.Files != 10000 {
+			b.Fatal(l.Files)
+		}
 	}
 }

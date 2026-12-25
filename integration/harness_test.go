@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ type env struct {
 	mu    sync.Mutex
 	count map[string][2]int64 // bucket -> objects, bytes
 	deny  bool                // Monitoring answers 403
-	hits  int                 // Monitoring requests
+	hits  atomic.Int64        // Monitoring requests (the fake server counts them on its own goroutines)
 }
 
 func newEnv(t *testing.T) *env {
@@ -74,11 +75,19 @@ func newEnv(t *testing.T) *env {
 
 var bucketLabel = regexp.MustCompile(`bucket_name="([^"]+)"`)
 
+// setNow moves the fake clock (GCOST_NOW, and the time the fake Monitoring reports) under the lock
+// the fake server's goroutines take.
+func (e *env) setNow(t time.Time) {
+	e.mu.Lock()
+	e.now = t
+	e.mu.Unlock()
+}
+
 // monitoring answers timeSeries.list for storage/v2/total_count and total_bytes.
 func (e *env) monitoring(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.hits++
+	e.hits.Add(1)
 	if r.Header.Get("Authorization") != "Bearer fake-token" {
 		http.Error(w, "no token", 401)
 		return

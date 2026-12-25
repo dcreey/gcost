@@ -260,8 +260,8 @@ func TestLimitedPermissions(t *testing.T) {
 	for _, m := range b.Missing {
 		found = found || m.Permission == "monitoring.timeSeries.list"
 	}
-	if !found || b.Worst <= b.Expected || e.hits == 0 {
-		t.Fatalf("monitoring denied: %+v (hits %d)", b, e.hits)
+	if !found || b.Worst <= b.Expected || e.hits.Load() == 0 {
+		t.Fatalf("monitoring denied: %+v (hits %d)", b, e.hits.Load())
 	}
 	e.lookupsOnly()
 }

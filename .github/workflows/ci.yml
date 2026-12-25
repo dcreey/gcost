@@ -35,7 +35,7 @@ jobs:
       - name: 'go vet (unit and end-to-end code)'
         run: 'go vet ./... && go vet -tags e2e ./e2e && go vet -tags emulator ./emulator'
       - name: 'Unit tests'
-        run: 'go test -count=1 ./...'
+        run: 'go test -race -count=1 ./...'
       - name: 'Build'
         run: 'go build -trimpath -o gcost .'
       - name: 'The photo-backup example still prices as documented'
