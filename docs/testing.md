@@ -39,7 +39,7 @@ They cover:
 - limited permissions
 - the README's $34 backup, refused under a $5 budget
 - inputs gcost can't see (`integration/unknown_test.go`): the live `$B` upload after a `cd`, `$(...)`, backticks, missing paths, stdin, a `cd` gcost can't follow, prefix copies gated on the worst case, MCP elicitation and the wrapper's ask
-- the PATH wrapper (`integration/wrapper_test.go`), through real `/bin/sh` lines with the README's two wrapper scripts first on `PATH` and the fake gcloud (also linked as `gsutil`) behind them:
+- the PATH wrapper (`integration/wrapper_test.go`), through real `/bin/sh` lines with the two wrapper scripts first on `PATH`, made by running the README's snippet (and checked to match the script the README shows, so the docs can't drift), and the fake gcloud (also linked as `gsutil`) behind them:
   - files made earlier in the same line, and a folder that holds 3 files and then grows
   - variables, `$(...)` and `cd`
   - a `gcost estimate` hold for 3 files not covering the upload once the folder holds 500, and gcloud's own flags (`--location`, `--json`, `--yes`, `--quiet`) reaching it unchanged
@@ -50,9 +50,11 @@ They cover:
   - the local counting limit (`GCOST_MAX_LOCAL_FILES`) never passing at the partial count
   - estimate first, then over `GCOST_MAX`, then approved: the approved hold is used once and the estimate's hold released (counted once); a flag gcost doesn't know before a plain word asks; the wrapper's own prompt refusing a yes on a pseudo-terminal in an agent's shell
   - the session mark written only when `gcloud` and `gsutil` really are the scripts (not with the folder behind another gcloud, or a `gcloud` function)
-  - exit codes, SIGTERM passed on and settled (exit 143), a signal reaching a passed-through command directly, and the prompt at a terminal
+  - exit codes; Ctrl-C and SIGTERM to the process group (gcloud stops, the hold is settled failed with 130 or 143), SIGTERM to the script alone (gcloud finishes and is recorded), SIGKILL (the open hold keeps counting an hour later); a signal reaching a passed-through command directly; the prompt at a terminal
+  - two uploads at once; gcost missing (exit 127, gcloud never starts, storage or not); `gcost before` failing (nothing runs); `gcost after` failing (gcloud's exit code stands)
+  - `gcost before` printing only the hold id, nothing for other commands, never reading stdin; the hook asking about `gcost after` by hand
   - pass-through: output, stdin, exit code, nothing recorded, and the time added per call
-  - no recursion: lookups go to the real gcloud and aren't recorded; no real gcloud, or `GCOST_GCLOUD` naming the wrapper, fails with exit 127
+  - no recursion: lookups go to the real gcloud and aren't recorded; with no real gcloud on `PATH`, or `GCOST_GCLOUD` naming a script, no lookup goes through the wrapper
   - the SessionStart hook's PATH line, the hook leaving wrapped calls alone (counted once), the bypasses it asks about, and the hook pricing as before before Claude's shell has run the env file, when the scripts were never made, or after they're deleted
 
 Large file counts use `--local-files`/`--local-bytes` or small sparse files, never real data. They run in the `Unit tests` job (`go test ./...`), which takes a few seconds in all, well under the 5-minute limit. They're skipped on Windows.

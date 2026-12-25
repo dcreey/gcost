@@ -145,12 +145,12 @@ Where gcost's hook can't run, the shell backstop below is the next line of defen
 
 The hook judges a Bash line before any of it runs. The wrapper judges each `gcloud` and `gsutil` call as it runs, so it also catches files made earlier in the same line, and scripts and tools that call gcloud. The README explains it in full ([the PATH wrapper](../README.md#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
 
-The wrapper is two sh scripts, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder, each `exec gcost --shim gcloud "$@"` (or `gsutil`). The README shows how to make them.
+The wrapper is two small sh scripts, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder. Each runs `gcost before`, then the real tool, then `gcost after`. The README has a snippet that makes them with the real tools' paths.
 
 - **For Claude Code only:** add the SessionStart hook from section 1 and start a new session. It puts the folder first on `PATH` for Claude's Bash commands through `CLAUDE_ENV_FILE`, and the PreToolUse hook then leaves `gcloud` calls to the wrapper.
 - **For every shell (optional):** put the folder first on `PATH` in `~/.zshrc` or `~/.profile`, after anything else that changes `PATH`.
 
-gcost passes commands that aren't storage straight to the real gcloud. A storage command that fits under `GCOST_MAX` and the budget runs. Otherwise, in a terminal gcost asks. Without one it runs nothing, exits 6, and prints a request id; you approve it with `gcost approve <id>` in your own terminal, once. `--yes` doesn't approve it.
+Commands that aren't storage go straight to the real gcloud. A storage command that fits under `GCOST_MAX` and the budget runs. Otherwise, in a terminal gcost asks. Without one it runs nothing, exits 6, and prints a request id; you approve it with `gcost approve <id>` in your own terminal, once. `--yes` doesn't approve it.
 
 **Limits.** gcost runs as your user, so a determined agent can still get around it:
 

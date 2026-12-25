@@ -89,8 +89,12 @@ func (e Entry) Unconfirmed(now time.Time) bool { return e.State == Held && !e.Li
 
 // Counts reports whether the entry counts toward spend at now: a live hold, or a confirmed run.
 // A failed command counts too: gcloud may have copied 9,000 of 10,000 files before it failed, and
-// those writes are billed.
-func (e Entry) Counts(now time.Time) bool { return e.State == Ran || e.State == Failed || e.Live(now) }
+// those writes are billed. So does a wrapper's hold that was never confirmed: the wrapper holds
+// only just before gcloud starts, so one left open means gcost or its script was killed (SIGKILL)
+// while gcloud ran, or the run outlasted the hold.
+func (e Entry) Counts(now time.Time) bool {
+	return e.State == Ran || e.State == Failed || e.Live(now) || e.State == Held && e.Source == Wrapper
+}
 
 // HoldTTL is how long an unconfirmed hold counts: GCOST_HOLD_TTL (a duration), default 15
 // minutes, longer than Claude Code's 10-minute limit on a Bash command.

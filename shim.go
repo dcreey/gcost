@@ -1,19 +1,14 @@
 package main
 
 // The PATH wrapper's parts of gcost: two sh scripts named gcloud and gsutil, first on PATH, run
-// `exec gcost --shim gcloud "$@"` (see wrap). gcost sees each call as it happens, with its real
-// arguments and working directory.
+// `gcost before`, the real tool, then `gcost after` (see wrap). gcost sees each call as it
+// happens, with its real arguments and working directory.
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"os/signal"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/dcreey/gcost/internal/estimate"
 	"github.com/dcreey/gcost/internal/ledger"
@@ -95,73 +90,6 @@ func shimArgs(name string, args []string) ([]string, bool) {
 		out = append(out, r)
 	}
 	return out, true
-}
-
-// passThrough runs the real tool in gcost's place: same arguments, environment, terminal,
-// signals and exit code. On Unix it replaces the gcost process, so nothing is added after start.
-func passThrough(real string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if stdin == os.Stdin && stdout == os.Stdout && stderr == os.Stderr {
-		if err := execve(real, args); err != errNoExec {
-			fmt.Fprintf(stderr, "gcost: couldn't run %s: %v\n", real, err) // returns only on failure
-			return exitNoGcloud
-		}
-	}
-	return runReal(real, args, stdin, stdout, stderr, func(int) {})
-}
-
-// runReal runs the real tool as a child, passing on signals, calls settle with its exit code
-// (128+n when a signal ended it, which the shell reads as that signal) and returns that code.
-func runReal(bin string, args []string, stdin io.Reader, stdout, stderr io.Writer, settle func(int)) int {
-	cmd := exec.Command(bin, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
-	defer signal.Stop(sigs)
-	if err := cmd.Start(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(stderr, "gcost: %s is not installed (https://cloud.google.com/sdk/docs/install).\n", bin)
-			return exitNoGcloud
-		}
-		fmt.Fprintln(stderr, "gcost:", err)
-		return 1
-	}
-	done := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case s := <-sigs:
-				if s == syscall.SIGINT || s == syscall.SIGQUIT {
-					// Ctrl-C reaches the whole foreground group, the child included; pass it on
-					// only if the child didn't get it (sent to gcost alone).
-					select {
-					case <-done:
-						return
-					case <-time.After(200 * time.Millisecond):
-					}
-				}
-				_ = cmd.Process.Signal(s)
-			case <-done:
-				return
-			}
-		}
-	}()
-	err := cmd.Wait()
-	close(done)
-	code := 0
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-	case errors.As(err, &ee):
-		code = ee.ExitCode()
-		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			code = 128 + int(ws.Signal())
-		}
-	default:
-		fmt.Fprintln(stderr, "gcost:", err)
-		code = 1
-	}
-	settle(code)
-	return code
 }
 
 // shellJoin writes arguments as a shell would need them, for showing the command.

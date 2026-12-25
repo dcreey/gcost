@@ -10,25 +10,49 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/dcreey/gcost/internal/ledger"
 )
 
-// The PATH wrapper, end to end: the README's two scripts (gcloud and gsutil, each
-// `exec gcost --shim <tool> "$@"`) in $GCOST_HOME/wrapper/bin, and every test runs real shell
-// lines (/bin/sh) with them first on PATH and the fake gcloud behind them, as Claude's Bash does
-// after the SessionStart hook. Stdin is a pipe, never a terminal, as in an agent's shell.
+// The PATH wrapper, end to end: the README's snippet makes the two scripts (gcloud and gsutil:
+// gcost before, the real tool, gcost after) in $GCOST_HOME/wrapper/bin, and every test runs real
+// shell lines (/bin/sh) with them first on PATH and the fake gcloud behind them, as Claude's Bash
+// does after the SessionStart hook. Stdin is a pipe, never a terminal, as in an agent's shell.
 
-// writeScripts writes the wrapper scripts as the README says.
-func writeScripts(t *testing.T, dir string) {
+// readmeBlock returns the README's sh code block that starts with first.
+func readmeBlock(t *testing.T, first string) string {
 	t.Helper()
-	os.MkdirAll(dir, 0o755)
-	for _, tool := range []string{"gcloud", "gsutil"} {
-		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\nexec gcost --shim "+tool+" \"$@\"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	b, err := os.ReadFile(filepath.Join("..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(string(b), "```sh\n"+first)
+	if i < 0 {
+		t.Fatalf("no README block starting %q", first)
+	}
+	block := string(b)[i+6:]
+	return block[:strings.Index(block, "```")]
+}
+
+// writeScripts runs the README's snippet, with only its folder changed, and checks that the
+// gcloud script it makes is the one the README shows.
+func writeScripts(t *testing.T, e *env, dir string) {
+	t.Helper()
+	snippet := readmeBlock(t, `D="$HOME/Library/Application Support/gcost/wrapper/bin"`)
+	first, rest, _ := strings.Cut(snippet, "\n")
+	_ = first
+	cmd := exec.Command("/bin/sh", "-c", "D='"+dir+"'\n"+rest)
+	cmd.Env = append(e.environ(), "PATH="+bin+":/usr/bin:/bin")
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) > 0 {
+		t.Fatalf("README snippet: %v %s", err, out)
+	}
+	shown := readmeBlock(t, "#!/bin/sh\nreal='/opt/homebrew/bin/gcloud'")
+	shown = strings.Replace(shown, "/opt/homebrew/bin/gcloud", filepath.Join(bin, "gcloud"), 1)
+	if got, _ := os.ReadFile(filepath.Join(dir, "gcloud")); string(got) != shown {
+		t.Fatalf("the snippet's script isn't the README's:\n%s\n---\n%s", got, shown)
 	}
 }
 
@@ -38,7 +62,7 @@ func wrapEnv(t *testing.T) (*env, string) {
 	e.bucket("arch", "ARCHIVE", "us-central1", "region", 7)
 	e.objects("arch", 0, 0)
 	dir := filepath.Join(e.home, "wrapper", "bin")
-	writeScripts(t, dir)
+	writeScripts(t, e, dir)
 	e.vars["PATH"] = dir + ":" + bin + ":/usr/bin:/bin"
 	return e, dir
 }
@@ -406,29 +430,150 @@ func TestWrapperExitCodes(t *testing.T) {
 	}
 }
 
-// A signal sent to the wrapper reaches gcloud; the hold is settled; the shell sees the signal.
+// startScript starts the wrapper's gcloud script in its own process group, and waits until the
+// fake gcloud has started.
+func (e *env) startScript(dir string, args ...string) *exec.Cmd {
+	e.t.Helper()
+	os.Remove(filepath.Join(e.fake, "started"))
+	os.Remove(filepath.Join(e.fake, "signals"))
+	cmd := exec.Command(filepath.Join(dir, "gcloud"), args...)
+	cmd.Dir, cmd.Env = e.work, e.environ()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		e.t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(filepath.Join(e.fake, "started")); err == nil {
+			return cmd
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	e.t.Fatal("gcloud never started")
+	return nil
+}
+
+func exitOf(cmd *exec.Cmd) int {
+	cmd.Wait()
+	return cmd.ProcessState.ExitCode()
+}
+
+// Signals: Ctrl-C or SIGTERM to the process group stops gcloud, and the script still records how
+// it ended (counted); SIGTERM to the script alone lets gcloud finish, then records it; after
+// SIGKILL the hold stays open and keeps counting.
 func TestWrapperSignals(t *testing.T) {
-	e, _ := wrapEnv(t)
+	e, dir := wrapEnv(t)
 	e.files("files", 3, 10)
-	os.WriteFile(filepath.Join(e.fake, "sleep"), []byte("20"), 0o644)
-	started := filepath.Join(e.fake, "started")
-	line := `gcloud storage cp -r files gs://arch/ & p=$!; i=0; while [ ! -f '` + started + `' ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; kill -TERM $p; wait $p; echo "exit $?"`
-	code, out, errs := e.sh(line, "")
-	if code != 0 || !strings.Contains(out, "exit 143") {
-		t.Fatalf("%d %s %s", code, out, errs)
+	sleep := filepath.Join(e.fake, "sleep")
+	cp := []string{"storage", "cp", "-r", "files", "gs://arch/"}
+	os.WriteFile(sleep, []byte("20"), 0o644)
+	for i, c := range []struct {
+		sig  syscall.Signal
+		code int
+		got  string
+	}{{syscall.SIGINT, 130, "interrupt"}, {syscall.SIGTERM, 143, "terminated"}} {
+		cmd := e.startScript(dir, cp...)
+		syscall.Kill(-cmd.Process.Pid, c.sig)
+		if code := exitOf(cmd); code != c.code {
+			t.Fatalf("%v to the group: exit %d", c.sig, code)
+		}
+		if b, _ := os.ReadFile(filepath.Join(e.fake, "signals")); !strings.Contains(string(b), c.got) {
+			t.Fatalf("gcloud got %q", b)
+		}
+		if es := e.held(); len(es) != i+1 || es[i].State != ledger.Failed || *es[i].Exit != c.code {
+			t.Fatalf("%v: %+v", c.sig, es)
+		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(e.fake, "signals")); !strings.Contains(string(b), "terminated") {
-		t.Fatalf("gcloud got %q", b)
+	os.WriteFile(sleep, []byte("1"), 0o644)
+	cmd := e.startScript(dir, cp...)
+	cmd.Process.Signal(syscall.SIGTERM) // the script alone: gcloud finishes
+	if code := exitOf(cmd); code != 0 {
+		t.Fatalf("SIGTERM to the script: exit %d", code)
 	}
-	if es := e.held(); len(es) != 1 || es[0].State != ledger.Failed || *es[0].Exit != 143 {
+	if es := e.held(); len(es) != 3 || es[2].State != ledger.Ran {
 		t.Fatalf("%+v", es)
 	}
-	// Pass-through: the real gcloud replaces the wrapper, so the signal goes straight to it.
-	os.Remove(started)
-	os.Remove(filepath.Join(e.fake, "signals"))
-	line = `gcloud version & p=$!; i=0; while [ ! -f '` + started + `' ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; kill -HUP $p; wait $p; echo "exit $?"`
-	if _, out, _ := e.sh(line, ""); !strings.Contains(out, "exit 129") {
-		t.Fatalf("pass-through: %s", out)
+	cmd = e.startScript(dir, cp...)
+	cmd.Process.Kill() // SIGKILL: gcost after never runs
+	exitOf(cmd)
+	time.Sleep(1500 * time.Millisecond) // the orphaned gcloud finishes
+	if es := e.held(); len(es) != 4 || es[3].State != ledger.Held {
+		t.Fatalf("%+v", es)
+	}
+	e.setNow(e.now.Add(time.Hour)) // long past the hold's 15 minutes
+	if day := window(spendJSON(t, e), "day"); day.Commands != 4 {
+		t.Fatalf("the killed run's hold stopped counting: %+v", day)
+	}
+	// Pass-through: the script execs the real gcloud, so a signal goes straight to it.
+	os.WriteFile(sleep, []byte("20"), 0o644)
+	cmd = e.startScript(dir, "version")
+	cmd.Process.Signal(syscall.SIGHUP)
+	if code := exitOf(cmd); code != 129 {
+		t.Fatalf("pass-through: exit %d", code)
+	}
+}
+
+// Two uploads at once each get their own hold, and both settle.
+func TestWrapperTwoAtOnce(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.files("a", 3, 10)
+	e.files("b", 5, 10)
+	if code, _, errs := e.sh(`gcloud storage cp -r a gs://arch/a/ & gcloud storage cp -r b gs://arch/b/ & wait`, ""); code != 0 {
+		t.Fatal(code, errs)
+	}
+	es := e.held()
+	if len(es) != 2 || es[0].State != ledger.Ran || es[1].State != ledger.Ran || es[0].ID == es[1].ID {
+		t.Fatalf("%+v", es)
+	}
+}
+
+// gcost missing, or failing: gcloud never starts. gcost after failing doesn't change gcloud's code.
+func TestWrapperWhenGcostFails(t *testing.T) {
+	e, dir := wrapEnv(t)
+	e.files("files", 3, 10)
+	only := t.TempDir()
+	for _, n := range []string{"gcloud", "gsutil"} {
+		os.Symlink(filepath.Join(bin, n), filepath.Join(only, n))
+	}
+	e.vars["PATH"] = dir + ":" + only + ":/usr/bin:/bin" // no gcost
+	if code, _, _ := e.sh(`gcloud storage cp -r files gs://arch/`, ""); code != 127 || len(e.ran()) != 0 {
+		t.Fatalf("no gcost: %d ran %q", code, e.ran())
+	}
+	if code, _, _ := e.sh(`gcloud version`, ""); code != 127 || len(e.ran()) != 0 {
+		t.Fatalf("no gcost, not storage: %d", code)
+	}
+	// A gcost that fails before: nothing runs. One whose after fails: gcloud's code stands.
+	fake := t.TempDir()
+	os.WriteFile(filepath.Join(fake, "gcost"), []byte("#!/bin/sh\n[ \"$1\" = after ] && exit 9\n[ -n \"$BEFORE_FAILS\" ] && exit 1\necho abc123\n"), 0o755)
+	e.vars["PATH"] = dir + ":" + fake + ":" + only + ":/usr/bin:/bin"
+	e.vars["BEFORE_FAILS"] = "1"
+	if code, _, _ := e.sh(`gcloud storage cp -r files gs://arch/`, ""); code != 1 || len(e.ran()) != 0 {
+		t.Fatalf("before failed: %d ran %q", code, e.ran())
+	}
+	delete(e.vars, "BEFORE_FAILS")
+	e.exitCode(7)
+	if code, _, _ := e.sh(`gcloud storage cp -r files gs://arch/`, ""); code != 7 || len(e.ran()) != 1 {
+		t.Fatalf("after failed: %d", code)
+	}
+}
+
+// gcost before prints only the hold id on stdout, nothing for other commands, and never reads
+// stdin.
+func TestBeforeOutput(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.files("files", 3, 10)
+	if code, out, _ := e.sh(`gcost before gcloud config list`, ""); code != 0 || out != "" {
+		t.Fatalf("%d %q", code, out)
+	}
+	code, out, _ := e.sh(`gcost before gcloud storage cp - gs://arch/x; cat`, "left for gcloud") // asks (exit 6), then cat
+	if code != 0 || out != "left for gcloud" {
+		t.Fatalf("stdin was read: %d %q", code, out)
+	}
+	code, out, _ = e.sh(`gcost before gsutil cp -r files gs://arch/`, "")
+	if es := e.held(); code != 0 || len(es) != 1 || out != es[0].ID+"\n" {
+		t.Fatalf("%d %q %+v", code, out, es)
+	}
+	if d, r := e.hook(false, "s", "", "gcost after "+e.held()[0].ID+" 1", nil); d != "ask" || !strings.Contains(r, "by hand") {
+		t.Fatalf("hook: %s %s", d, r)
 	}
 }
 
@@ -473,17 +618,18 @@ func TestWrapperNoRecursion(t *testing.T) {
 	if !strings.Contains(strings.Join(e.log(), "\n"), "storage buckets describe gs://arch") {
 		t.Fatalf("no lookup reached the real gcloud: %q", e.log())
 	}
-	// Only the wrapper and gcost on PATH: no real gcloud.
+	// Only the wrapper and gcost on PATH, or GCOST_GCLOUD naming a script: gcost's own lookups
+	// never go through the wrapper (they'd place holds, and could loop).
 	only := t.TempDir()
 	os.Symlink(filepath.Join(bin, "gcost"), filepath.Join(only, "gcost"))
 	e.vars["PATH"] = dir + ":" + only + ":/usr/bin:/bin"
-	if code, _, errs := e.sh(`gcloud version`, ""); code != 127 || !strings.Contains(errs, "can't find the real gcloud") {
-		t.Fatalf("%d %s", code, errs)
-	}
-	// GCOST_GCLOUD naming the wrapper itself.
-	e.vars["GCOST_GCLOUD"] = filepath.Join(dir, "gcloud")
-	if code, _, errs := e.sh(`gcloud version`, ""); code != 127 || !strings.Contains(errs, "gcost's own wrapper") {
-		t.Fatalf("%d %s", code, errs)
+	n := len(e.log())
+	for _, gc := range []string{"", filepath.Join(dir, "gcloud")} {
+		e.vars["GCOST_GCLOUD"] = gc
+		e.sh(`gcost estimate --no-hold cp -r files gs://arch/x/`, "")
+		if len(e.entries()) != 1 || len(e.log()) != n {
+			t.Fatalf("GCOST_GCLOUD=%q: a lookup went through the wrapper: %+v %q", gc, e.entries(), e.log()[n:])
+		}
 	}
 }
 

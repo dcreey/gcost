@@ -1,9 +1,9 @@
 // Package realbin finds the real gcloud or gsutil, skipping gcost's PATH wrapper, so gcost never
 // runs itself in their place.
 //
-// The wrapper is two tiny sh scripts named gcloud and gsutil (`exec gcost --shim gcloud "$@"`),
-// first on PATH. Every place gcost runs gcloud (the person's command, its lookups, its token)
-// goes through Find, so it never loops back into a script.
+// The wrapper is two small sh scripts named gcloud and gsutil (gcost before, the real tool, gcost
+// after), first on PATH. Every place gcost runs gcloud itself (its lookups, its token, the person's
+// command under `gcost cp`) goes through Find, so it never goes through a script.
 package realbin
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 // Marker is in every wrapper script, and only there.
-const Marker = "gcost --shim"
+const Marker = "gcost before"
 
 // Override is the environment variable that names the real binary: GCOST_GCLOUD or GCOST_GSUTIL.
 func Override(name string) string { return "GCOST_" + strings.ToUpper(name) }

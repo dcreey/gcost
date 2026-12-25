@@ -86,37 +86,55 @@ For price questions about other services or clouds, try [OpenCloudCosts](https:/
 
 The Claude Code hook sees a whole Bash line before any of it runs. So it can't price a line that makes files and then uploads them (`make-10M-files && gcloud storage cp -r files gs://b/`). And if `files` already holds 3 files, the hook prices 3. The wrapper closes that gap. It puts gcost in front of every `gcloud` and `gsutil` call, at the moment the call runs.
 
-The wrapper is two files, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder (`~/Library/Application Support/gcost` on macOS, `~/.config/gcost` on Linux, or `$GCOST_HOME`). Each is two lines:
+The wrapper is two small sh scripts, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder (`~/Library/Application Support/gcost` on macOS, `~/.config/gcost` on Linux, or `$GCOST_HOME`). Each runs gcost before the real tool and after it, and runs the tool itself. Here is the `gcloud` one, as made on a Mac with Homebrew:
 
 ```sh
 #!/bin/sh
-exec gcost --shim gcloud "$@"      # in the gsutil file: exec gcost --shim gsutil "$@"
+real='/opt/homebrew/bin/gcloud'
+id=$(gcost before "${0##*/}" "$@") || exit   # stopped: over budget, or waiting for the person
+[ -n "$id" ] || exec "$real" "$@"           # not a storage command: straight to the real tool
+trap : INT TERM                             # Ctrl-C stops the tool, not this: the end is still recorded
+"$real" "$@"; code=$?
+gcost after "$id" "$code"
+exit "$code"
 ```
 
-To make them on macOS (on Linux, use `D=~/.config/gcost/wrapper/bin`):
+To make both, with the real tools' paths found now (macOS; on Linux, set `D="$HOME/.config/gcost/wrapper/bin"`). Run it before the folder is on `PATH`; it refuses a path that is itself a wrapper script:
 
 ```sh
 D="$HOME/Library/Application Support/gcost/wrapper/bin"
 mkdir -p "$D"
-for t in gcloud gsutil; do printf '#!/bin/sh\nexec gcost --shim %s "$@"\n' "$t" > "$D/$t"; done
-chmod +x "$D/gcloud" "$D/gsutil"
+for t in gcloud gsutil; do
+  real=$(command -v "$t") || { echo "no $t on PATH" >&2; continue; }
+  if grep -qs 'gcost before' "$real"; then echo "$real is a gcost wrapper: take $D off PATH first" >&2; continue; fi
+  { printf '#!/bin/sh\nreal=%s\n' "'$real'"; cat <<'EOF'; } > "$D/$t"
+id=$(gcost before "${0##*/}" "$@") || exit   # stopped: over budget, or waiting for the person
+[ -n "$id" ] || exec "$real" "$@"           # not a storage command: straight to the real tool
+trap : INT TERM                             # Ctrl-C stops the tool, not this: the end is still recorded
+"$real" "$@"; code=$?
+gcost after "$id" "$code"
+exit "$code"
+EOF
+  chmod +x "$D/$t"
+done
 ```
 
-`gcost` must be on `PATH`. To remove the wrapper, delete the folder. With the folder first on `PATH`, a call to `gcloud` or `gsutil` starts gcost instead, which then does one of three things.
+`gcost` must be on `PATH`: if it's missing, or fails, the script stops and the tool never starts. Run the snippet again after moving the Cloud SDK. To remove the wrapper, delete the folder.
 
-**Not a storage command** (`gcloud config list`, `gcloud auth login`, `gsutil version`): the real tool replaces gcost in the same process (`exec`). It keeps the same arguments, environment, terminal, stdin, signals and exit code, and interactive commands work as usual. The wrapper adds a few milliseconds per call, the time sh and gcost take to start.
+**Not a storage command** (`gcloud config list`, `gcloud auth login`, `gsutil version`): `gcost before` prints nothing, and the script `exec`s the real tool, which keeps the same arguments, environment, terminal, stdin, signals and exit code. Interactive commands work as usual. The wrapper adds a few milliseconds per call, the time sh and gcost take to start.
 
-**A storage command:** gcost prices it with the real arguments and the files on disk at that moment, after the shell has expanded variables, `$(...)` and globs and applied any `cd`. It then:
+**A storage command:** `gcost before` prices it with the real arguments and the files on disk at that moment, after the shell has expanded variables, `$(...)` and globs and applied any `cd`. It checks `GCOST_MAX` (default $1, as in the hook) and the budget, and places a hold, in one locked step. It prints only the hold's id on stdout, never reads stdin (so `cat x | gcloud storage cp - gs://b/x` works), and never runs the tool. Then the script runs the tool, and `gcost after <id> <exit code>` records how it ended. The script exits with the tool's own code, whatever `gcost after` does.
 
-1. Checks `GCOST_MAX` and the budget, and places a hold, in one locked step.
-2. Runs the real tool and passes signals on to it.
-3. Records how it ended, with gcloud's own exit code.
+In a loop, each call is checked against what has been spent so far, so the budget stops the loop part way. Common `gsutil` commands (`cp`, `mv`, `rm`, `ls`, `du`, `cat`, `rsync`) are priced as their `gcloud storage` equivalents; other `gsutil` commands count as not estimated. A storage command that goes ahead prints one line to stderr, `gcost: gcloud: expected $0.0100, worst $0.0110.` (`GCOST_QUIET=1` turns it off).
 
-In a loop, each call is checked against what has been spent so far, so the budget stops the loop part way. Common `gsutil` commands (`cp`, `mv`, `rm`, `ls`, `du`, `cat`, `rsync`) are priced as their `gcloud storage` equivalents; other `gsutil` commands count as not estimated. A storage command that runs prints one line to stderr, `gcost: gcloud: expected $0.0100, worst $0.0110.` (`GCOST_QUIET=1` turns it off).
+**Stopping it.**
+- **Ctrl-C, or SIGTERM to the whole process group:** the tool gets the signal and stops; the script ignores it, records the tool's exit (130 or 143, counted as failed, since some files may have been written) and exits with it.
+- **SIGTERM to the script alone:** the tool keeps running until it finishes; then the script records it and exits.
+- **SIGKILL to the script** (it can't be caught): the tool keeps running and `gcost after` never runs. The hold stays open, and a wrapper's open hold keeps counting toward your spend (`gcost spend` lists it as unconfirmed), so nothing is dropped.
 
 **When the person has to decide:** over budget, above `GCOST_MAX`, an input gcost can't see, a command it can't price, or a burst of commands.
 - **At a terminal**, gcost shows the bill and asks.
-- **Without a terminal** (an agent's shell, a script run by an agent), gcloud never starts. gcost exits with code **6** and prints:
+- **Without a terminal** (an agent's shell, a script run by an agent), the tool never starts. `gcost before` exits with code **6**, so the script does too, and prints:
   - the command as the shell expanded it, and how gcost priced it
   - the expected and worst cost
   - the reason
@@ -142,9 +160,9 @@ An approval given through the MCP server's elicitation question also counts, as 
 
 **Counting local files has a limit.** gcost stops counting after 1,000,000 entries or 2 seconds (set a lower count with `GCOST_MAX_LOCAL_FILES`). Past either limit, the number of files is unknown. gcost never lets the command through at the partial count: it asks, or refuses without a terminal, and says the worst case it shows is not a bound.
 
-**If gcost can't price a storage command or read the ledger** while you have a budget set, the command doesn't run, as with the other wrappers.
+**If gcost can't price a storage command, or can't record its hold,** the command doesn't run.
 
-**No loops back into itself.** Whenever gcost runs gcloud (the person's command, its own bucket lookups, its access token), it uses `GCOST_GCLOUD` / `GCOST_GSUTIL` if set, or else the first `gcloud` on `PATH` that isn't one of the wrapper's scripts (they're recognised by `gcost --shim` in their first lines). A `GCOST_GCLOUD` that names a script is refused. If there's no real one, it fails with "can't find the real gcloud" (exit 127).
+**No loops back into itself.** When gcost runs gcloud itself (its bucket lookups, its access token, and the command under `gcost cp`), it uses `GCOST_GCLOUD` if set, or else the first `gcloud` on `PATH` that isn't one of the wrapper's scripts (they're recognised by `gcost before` in their first lines). A `GCOST_GCLOUD` that names a script is refused.
 
 ### Turn it on for Claude Code only
 
@@ -172,7 +190,7 @@ Claude Code's own guards that sit first on `PATH`, such as its `rm` guard, are u
 - running the Cloud SDK's own files
 - calling Cloud Storage without gcloud: `storage.googleapis.com`, or `google.cloud` in a Python one-liner
 
-In every session, with or without the wrapper, it also asks about `gcost approve`, about changes to `GCOST_*` settings in the line, and about anything that touches gcost's ledger. If the scripts are missing, the hook prices commands as before.
+In every session, with or without the wrapper, it also asks about `gcost approve`, about `gcost before` or `gcost after` run by hand (they could hold a command that never runs, or settle one as if it had ended), about changes to `GCOST_*` settings in the line, and about anything that touches gcost's ledger. If the scripts are missing, the hook prices commands as before.
 
 **What the wrapper can't see.**
 - **Google's client libraries and direct API calls** (Python, Go, Node, `curl` to the JSON API) never run gcloud.
@@ -195,7 +213,7 @@ gcost spend --json --since 2026-12-01
 
 **Holds, like a card authorisation.** Before a command runs, gcost places a *hold* for its expected cost. The hold counts toward your budget at once. When the command has run, the hold is *confirmed*, as `ran` or `failed`. A hold that's never confirmed expires after 15 minutes (`GCOST_HOLD_TTL`) and stops counting: the command was denied, or never ran.
 
-- **The wrapper** (`gcost cp ...`, and the PATH wrapper's `gcloud` and `gsutil`) holds, runs and confirms in one process. You see no difference.
+- **The wrapper** (`gcost cp ...`) holds, runs and confirms in one process. You see no difference. The PATH wrapper's scripts do the same in three steps: `gcost before`, the tool, `gcost after`.
 - **The Claude Code hook** places the hold before the Bash call, and confirms it after, with the exit code. If you deny the command at Claude Code's prompt, no post hook fires, and the hold simply expires.
 - **`gcost estimate`** prints the bill and the hold: `gcost: hold 7f3a9c`. Whoever runs the command then settles it:
 

@@ -27,4 +27,5 @@ Every write, read, list and early delete in Google Cloud Storage is billed. Befo
 8. If `gcloud` or `gsutil` itself exits with code 6 and prints `gcost approve <id>`, gcost's
    wrapper stopped it before it ran: show the person the command, its cost and the reason, and ask
    them to run `gcost approve <id>` in their own terminal. Never run `gcost approve` yourself, never
-   call gcloud by its full path, and never change PATH to get around the wrapper.
+   call gcloud by its full path, never run `gcost before` or `gcost after` yourself, and never change
+   PATH to get around the wrapper.

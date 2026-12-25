@@ -1,5 +1,5 @@
 // Package wrapper is what the Claude Code hooks know of gcost's PATH wrapper: two sh scripts
-// named gcloud and gsutil in $GCOST_HOME/wrapper/bin (`exec gcost --shim gcloud "$@"`).
+// named gcloud and gsutil in $GCOST_HOME/wrapper/bin (gcost before, the real tool, gcost after).
 //
 // `gcost hook --session-start` puts the folder first on PATH for Claude's Bash commands only,
 // through CLAUDE_ENV_FILE. The same line marks the session each time Claude's shell runs it, so

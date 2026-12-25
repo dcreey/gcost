@@ -12,12 +12,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,7 +31,6 @@ import (
 	"github.com/dcreey/gcost/internal/hook"
 	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/mcp"
-	"github.com/dcreey/gcost/internal/realbin"
 )
 
 // Exit codes. A command that runs returns gcloud's own exit code.
@@ -54,7 +56,8 @@ Usage:
   gcost hook --post                                   Claude Code PostToolUse hook: marks what ran
   gcost spend [--json] [--since 2026-12-01]           what gcost let run, against your budget
   gcost approve [<id>]                                approve a request the wrapper recorded (the person, at a terminal)
-  gcost --shim gcloud|gsutil ARGS                     what the PATH wrapper's scripts run (see README)
+  gcost before gcloud|gsutil ARGS                     the PATH wrapper's scripts: price, hold, print the hold id
+  gcost after <hold> <exit code>                      the PATH wrapper's scripts: record how it ended
   gcost version
 
 Flags (before the command):
@@ -129,8 +132,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cancel(args[1:], stdout, stderr)
 	case "approve":
 		return approve(args[1:], stdin, stdout, stderr)
-	case "--shim":
-		return wrap(args[1:], true, stdin, stdout, stderr) // from a PATH wrapper script: the args are gcloud's or gsutil's own
+	case "before":
+		return wrap(args[1:], true, tty(stderr), stdout, stderr) // from a PATH wrapper script: the args are gcloud's or gsutil's own
+	case "after":
+		return after(args[1:], stderr)
 	case "cache":
 		if len(args) != 2 || args[1] != "clear" {
 			fmt.Fprintln(stderr, "usage: gcost cache clear")
@@ -169,29 +174,25 @@ func print(b *estimate.Bill, asJSON bool, w io.Writer) {
 
 // wrap estimates, decides, then runs gcloud with the person's own arguments.
 //
-// With shim (`gcost --shim gcloud|gsutil ...`, from the PATH wrapper's scripts) the arguments are
-// the tool's own: commands that aren't storage go straight to the real tool; GCOST_MAX defaults
-// to $1, as in the hook; whatever needs the person is asked at a terminal, and without one it
-// doesn't run and is recorded as a request for `gcost approve`.
+// With shim (`gcost before gcloud|gsutil ARGS`, from the PATH wrapper's scripts) the arguments
+// are the tool's own, and gcost never runs it: it prints the hold's id on stdout for the script,
+// which runs the tool and then `gcost after <id> <exit code>`. A command that isn't storage prints
+// nothing. GCOST_MAX defaults to $1, as in the hook. Whatever needs the person is asked on the
+// terminal (stdin is left for the tool); without one it exits 6 and records a request for
+// `gcost approve`. A storage command never exits 0 without an id.
 func wrap(args []string, shim bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	f := app.DefaultFlags()
-	var rest, argv []string
-	var bin string
+	var rest []string
 	var err error
 	if shim {
 		if len(args) == 0 || args[0] != "gcloud" && args[0] != "gsutil" {
-			fmt.Fprintln(stderr, "usage: gcost --shim gcloud|gsutil ARGS (from the PATH wrapper's scripts)")
+			fmt.Fprintln(stderr, "usage: gcost before gcloud|gsutil ARGS (from the PATH wrapper's scripts)")
 			return exitUsage
-		}
-		if bin, err = realbin.Find(args[0]); err != nil {
-			fmt.Fprintf(stderr, "gcost: can't find the real %s (%v). Install it, or set %s to its path.\n", args[0], err, realbin.Override(args[0]))
-			return exitNoGcloud
 		}
 		var storage bool
 		if rest, storage = shimArgs(args[0], args[1:]); !storage {
-			return passThrough(bin, args[1:], stdin, stdout, stderr)
+			return 0
 		}
-		argv = args[1:]
 		if f.MaxCost < 0 {
 			f.MaxCost = 1
 		}
@@ -212,13 +213,13 @@ func wrap(args []string, shim bool, stdin io.Reader, stdout, stderr io.Writer) i
 	}
 	if b.Kind == "not-storage" {
 		if shim {
-			return passThrough(bin, argv, stdin, stdout, stderr)
+			return 0
 		}
-		return runReal(facts.GcloudBin(), gcloudArgs(rest, false), stdin, stdout, stderr, func(int) {}) // passed through quietly, not counted
+		return gcloud(rest, false, stdin, stdout, stderr) // passed through quietly, not counted
 	}
 	g := newGuard(b, rest, f, stderr)
 	if shim {
-		g.shim, g.bin, g.argv, g.asRun = true, bin, argv, args[0]+" "+shellJoin(argv)
+		g.shim, g.out, g.asRun = true, stdout, args[0]+" "+shellJoin(args[1:])
 		if b.Local != nil {
 			g.files = b.Local.Files
 		}
@@ -307,13 +308,12 @@ type guard struct {
 	note     string
 	overOK   bool   // the person approved going over the budget at the terminal
 	src      string // ledger.Wrapper, or ledger.CLI for gcost estimate
-	// The PATH wrapper (gcost --shim) runs the real tool with the call's own arguments.
-	shim     bool
-	bin      string   // the real gcloud or gsutil
-	argv     []string // its arguments, as given
-	asRun    string   // the command as run, for messages
-	files    int64    // local files it was priced with
-	approved bool     // adopting a hold the person approved with gcost approve
+	// The PATH wrapper's gcost before: the same checks, then the hold id, never a run.
+	shim     bool      // gcost before: place the hold and print its id, don't run anything
+	out      io.Writer // where gcost before prints the id
+	asRun    string    // the command as run, for messages
+	files    int64     // local files it was priced with
+	approved bool      // adopting a hold the person approved with gcost approve
 }
 
 func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *guard {
@@ -425,6 +425,10 @@ func (g *guard) refuse(o []ledger.Over) int {
 // server or gcost estimate placed for the same command is taken over instead, so it isn't counted
 // twice.
 func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
+	if g.shim && g.ledErr != nil {
+		fmt.Fprintln(g.stderr, "gcost: not run: gcost can't record it:", g.ledErr)
+		return 1 // a storage command never goes on without a hold
+	}
 	if g.ledErr != nil {
 		if code := g.broken(g.ledErr); code != 0 {
 			return code
@@ -459,6 +463,14 @@ func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	if g.note != "" {
 		fmt.Fprintln(g.stderr, "gcost: "+g.note+".")
 	}
+	if g.shim {
+		if err != nil || id == "" {
+			fmt.Fprintln(g.stderr, "gcost: not run: no hold was placed.")
+			return 1
+		}
+		fmt.Fprintln(g.out, id)
+		return 0
+	}
 	return g.exec(stdin, stdout, func(code int) {
 		if id != "" {
 			if err := g.led.Finish(id, code); err != nil {
@@ -471,10 +483,61 @@ func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 // exec runs the command and settles it with its exit code: the real tool with the call's own
 // arguments for the PATH wrapper, else gcloud with the person's words.
 func (g *guard) exec(stdin io.Reader, stdout io.Writer, settle func(int)) int {
-	if g.bin != "" {
-		return runReal(g.bin, g.argv, stdin, stdout, g.stderr, settle)
+	code := gcloud(g.rest, true, stdin, stdout, g.stderr)
+	settle(code)
+	return code
+}
+
+// gcloud runs the person's command.
+func gcloud(rest []string, storage bool, stdin io.Reader, stdout, stderr io.Writer) int {
+	cmd := exec.Command(facts.GcloudBin(), gcloudArgs(rest, storage)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	err := cmd.Run()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &ee):
+		return ee.ExitCode()
+	case errors.Is(err, exec.ErrNotFound):
+		fmt.Fprintln(stderr, "gcost: gcloud is not installed or not on PATH (https://cloud.google.com/sdk/docs/install).")
+		return exitNoGcloud
 	}
-	return runReal(facts.GcloudBin(), gcloudArgs(g.rest, true), stdin, stdout, g.stderr, settle)
+	fmt.Fprintln(stderr, "gcost:", err)
+	return 1
+}
+
+// tty is where gcost before asks the person: the terminal, opened directly, since stdin belongs
+// to gcloud and stdout to the script. Only when stderr is a terminal (a person is watching).
+func tty(stderr io.Writer) io.Reader {
+	if f, ok := stderr.(*os.File); ok && isTerminal(f) {
+		if t, err := os.Open("/dev/tty"); err == nil {
+			return t
+		}
+	}
+	return strings.NewReader("")
+}
+
+// after is `gcost after <id> <exit code>`, from the PATH wrapper's scripts: it settles the hold
+// gcost before placed. Quiet when it works.
+func after(args []string, stderr io.Writer) int {
+	code, err := 0, error(nil)
+	if len(args) == 2 {
+		code, err = strconv.Atoi(args[1])
+	}
+	if len(args) != 2 || err != nil {
+		fmt.Fprintln(stderr, "usage: gcost after <hold> <exit code>")
+		return exitUsage
+	}
+	led, err := ledger.Open()
+	if err == nil {
+		_, _, _, err = led.Confirm(args[0], &code, "")
+	}
+	if err != nil && !errors.Is(err, ledger.ErrExpiredHold) {
+		fmt.Fprintln(stderr, "gcost after:", err)
+		return 1
+	}
+	return 0
 }
 
 // ask puts a reason to the person: at a terminal with the bill, else as a request (PATH wrapper).

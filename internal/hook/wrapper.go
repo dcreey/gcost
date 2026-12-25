@@ -68,6 +68,12 @@ func guardAsks(line string) []string {
 	if strings.Contains(lower, "gcost") && strings.Contains(lower, "approve") {
 		asks = append(asks, "this runs `gcost approve`. Only the person approves a gcost request, in their own terminal; an agent must not.")
 	}
+	for _, s := range parse.Segments(line) {
+		if w := s.Words; len(w) > 1 && filepath.Base(w[0]) == "gcost" && (w[1] == "before" || w[1] == "after") {
+			asks = append(asks, "this runs `gcost "+w[1]+"` by hand. Only the wrapper's scripts run it; by hand it can settle a hold as if a command had ended, or hold one that never runs.")
+			break
+		}
+	}
 	if strings.Contains(line, "ledger.jsonl") || strings.Contains(line, "wrapper/sessions") {
 		asks = append(asks, "this touches gcost's ledger or its records. Only the person may change them.")
 	}

@@ -87,12 +87,13 @@ type Runner func(args ...string) ([]byte, error)
 
 // GcloudBin is the gcloud gcost runs: GCOST_GCLOUD (a path), or the first gcloud on PATH that
 // isn't gcost's own wrapper (realbin.Find), so gcost's lookups never go through the wrapper. If
-// there is none, it returns "gcloud", and running it fails as not installed.
+// there is none, it returns a name no PATH holds, so running it fails as not installed instead of
+// finding the wrapper.
 func GcloudBin() string {
 	if p, err := realbin.Find("gcloud"); err == nil {
 		return p
 	}
-	return "gcloud"
+	return "gcloud-not-installed"
 }
 
 // ExecRunner runs the real gcloud.
