@@ -370,7 +370,7 @@ func (g *guard) check(stdin io.Reader) (int, bool) {
 		return g.broken(err), false
 	}
 	if h, ok := ledger.FindAdoptable(entries, g.canonical(), g.expected, g.worst, g.led.Now()); ok {
-		g.approved = h.OverOK && h.Source == ledger.CLI
+		g.approved = h.OverOK
 		fmt.Fprintf(g.stderr, "gcost: using hold %s, placed by gcost %s (already counted).\n", h.ID, map[string]string{ledger.MCP: "mcp", ledger.CLI: "estimate or approve"}[h.Source])
 		return 0, false // run() takes the hold over
 	}
@@ -512,7 +512,7 @@ func (g *guard) confirm(q string, stdin io.Reader, stdout io.Writer) int {
 // replace it.
 var isTerminal = func(r io.Reader) bool {
 	f, ok := r.(*os.File)
-	if !ok {
+	if !ok || agentEnv() != "" {
 		return false
 	}
 	st, err := f.Stat()

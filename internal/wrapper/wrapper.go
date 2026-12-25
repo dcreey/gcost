@@ -33,10 +33,13 @@ func Intact(dir string) bool {
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// PathLine is the shell code Claude Code runs before each Bash command: dir first on PATH (once),
-// then the session's marker, with shell builtins only.
+// PathLine is the shell code Claude Code runs before each Bash command: dir first on PATH, then
+// the session's marker, only if gcloud and gsutil really are the scripts (no alias, function or
+// earlier folder in the way); otherwise the marker is removed and the hook prices as before.
 func PathLine(dir, marker string) string {
-	return fmt.Sprintf(`case ":$PATH:" in *:%s:*) ;; *) export PATH=%s":$PATH" ;; esac; { : > %s; } 2>/dev/null`, quote(dir), quote(dir), quote(marker))
+	d, m := quote(dir), quote(marker)
+	want := quote(filepath.Join(dir, "gcloud") + ":" + filepath.Join(dir, "gsutil"))
+	return fmt.Sprintf(`case "$PATH" in %s:*) ;; *) export PATH=%s":$PATH" ;; esac; if [ "$(command -v gcloud):$(command -v gsutil)" = %s ]; then { : > %s; } 2>/dev/null; else rm -f %s 2>/dev/null; fi`, d, d, want, m, m)
 }
 
 var unsafe = regexp.MustCompile(`[^A-Za-z0-9._-]`)

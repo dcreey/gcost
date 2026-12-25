@@ -48,6 +48,8 @@ They cover:
   - over budget with no terminal: gcloud never starts; the request is approved at a pseudo-terminal (`script`); the command runs once and a second run is refused; an approval lapsing when the folder grows; stdin reaching gcloud after approval
   - an agent trying to approve itself: no terminal, `CLAUDECODE` set (also on a pseudo-terminal), `--yes`, `GCOST_*` variables and `gcost estimate`; the hook asking about `gcost approve`
   - the local counting limit (`GCOST_MAX_LOCAL_FILES`) never passing at the partial count
+  - estimate first, then over `GCOST_MAX`, then approved: the approved hold is used once and the estimate's hold released (counted once); a flag gcost doesn't know before a plain word asks; the wrapper's own prompt refusing a yes on a pseudo-terminal in an agent's shell
+  - the session mark written only when `gcloud` and `gsutil` really are the scripts (not with the folder behind another gcloud, or a `gcloud` function)
   - exit codes, SIGTERM passed on and settled (exit 143), a signal reaching a passed-through command directly, and the prompt at a terminal
   - pass-through: output, stdin, exit code, nothing recorded, and the time added per call
   - no recursion: lookups go to the real gcloud and aren't recorded; no real gcloud, or `GCOST_GCLOUD` naming the wrapper, fails with exit 127

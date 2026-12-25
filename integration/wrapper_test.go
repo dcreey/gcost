@@ -307,8 +307,15 @@ func TestWrapperLeavesGcloudFlagsAlone(t *testing.T) {
 	if r := e.ran(); len(r) != 1 || r[0] != "info --location us --json --yes" {
 		t.Fatalf("ran %q", r)
 	}
-	if code, _, errs := e.sh(`gcloud storage cp --quiet -r files gs://arch/`, ""); code != 6 || len(e.ran()) != 1 {
-		t.Fatalf("a gcloud flag approved it: %d %s", code, errs)
+	for _, l := range []string{`gcloud storage cp --quiet -r files gs://arch/`, `gcloud storage cp --yes -r files gs://arch/`} {
+		if code, _, errs := e.sh(l, ""); code != 6 || len(e.ran()) != 1 {
+			t.Fatalf("%s: %d %s", l, code, errs)
+		}
+	}
+	// A flag gcost doesn't know, before a plain word: it may take the word, so the cost is unknown.
+	delete(e.vars, "GCOST_BUDGET")
+	if code, _, errs := e.sh(`gcloud storage cp --new-flag files gs://arch/`, ""); code != 6 || !strings.Contains(errs, "--new-flag files") {
+		t.Fatalf("unclear flag: %d %s", code, errs)
 	}
 }
 
@@ -579,5 +586,63 @@ func TestWrapperAsksAtATerminal(t *testing.T) {
 	}
 	if es := e.held(); len(es) != 2 || es[1].State != ledger.Ran || !es[1].OverOK {
 		t.Fatalf("%+v", es)
+	}
+}
+
+// Estimate first (as the agent instructions say), then over GCOST_MAX: the person approves, and
+// the approved hold is the one used, once; the estimate's hold is released, not counted twice.
+func TestWrapperEstimateThenApprove(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.files("files", 200, 1000)
+	e.vars["GCOST_MAX"] = "0.005"
+	e.vars["GCOST_BUDGET"] = "1/day"
+	line := `gcloud storage cp -r files gs://arch/`
+	if code, _, errs := e.gcost("", "estimate", "cp", "-r", "files", "gs://arch/"); code != 0 {
+		t.Fatal(errs)
+	}
+	code, _, errs := e.sh(line, "")
+	m := requestID.FindStringSubmatch(errs)
+	if code != 6 || m == nil {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if c, out := e.approveAtTerminal(m[1], "y"); c != 0 {
+		t.Fatalf("%d %s", c, out)
+	}
+	if code, _, errs := e.sh(line, ""); code != 0 || len(e.ran()) != 1 {
+		t.Fatalf("approved run: %d %s", code, errs)
+	}
+	if code, _, _ := e.sh(line, ""); code != 6 || len(e.ran()) != 1 {
+		t.Fatalf("second run: %d", code)
+	}
+	if day := window(spendJSON(t, e), "day"); day.Commands != 1 {
+		t.Fatalf("counted %d times", day.Commands)
+	}
+}
+
+// On a pseudo-terminal in an agent's shell, the wrapper doesn't take a yes: it records a request.
+func TestWrapperPromptRefusesAgentShell(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.files("files", 200, 1000)
+	e.vars["GCOST_BUDGET"] = "0.005/day"
+	if c, out := e.atTerminal(`gcloud storage cp -r files gs://arch/`, "y", "CLAUDECODE=1"); c != 6 || len(e.ran()) != 0 || !strings.Contains(out, "gcost approve") {
+		t.Fatalf("%d %s", c, out)
+	}
+}
+
+// The session marker is written only when gcloud and gsutil really are the scripts.
+func TestWrapperMarkerOnlyWhenFirst(t *testing.T) {
+	e, dir := wrapEnv(t)
+	envFile := filepath.Join(t.TempDir(), "env")
+	e.vars["CLAUDE_ENV_FILE"] = envFile
+	e.gcost(`{"session_id":"s9"}`, "hook", "--session-start")
+	marker := filepath.Join(e.home, "wrapper", "sessions", "s9")
+	e.vars["PATH"] = bin + ":" + dir + ":/usr/bin:/bin" // the folder there, but behind a real gcloud
+	e.sh(`. '`+envFile+`'; gcloud() { :; }; . '`+envFile+`'`, "")
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("marked with a gcloud function in the way")
+	}
+	e.sh(`. '`+envFile+`'`, "")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("not marked once the folder is first:", err)
 	}
 }

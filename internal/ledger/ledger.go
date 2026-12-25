@@ -577,14 +577,17 @@ func OpenRequests(entries []Entry, now time.Time) []Entry {
 // confirmed" would count X twice.
 //
 // A hold priced lower than the command is now (expected or worst more than 1% higher: the folder
-// grew since it was priced or approved) doesn't cover it and isn't returned.
+// grew since it was priced or approved) doesn't cover it and isn't returned. A hold the person
+// approved (OverOK) is preferred.
 func FindAdoptable(entries []Entry, command string, expected, worst float64, now time.Time) (Entry, bool) {
 	covers := func(held, now float64) bool { return now <= held*1.01+1e-9 }
+	var found Entry
+	ok := false
 	for _, e := range entries {
 		if (e.Source == MCP || e.Source == CLI) && e.Live(now) && e.ToolUse == "" && e.Call == "" && e.Command == command &&
-			covers(e.Expected, expected) && (e.Worst == 0 || covers(e.Worst, worst)) {
-			return e, true
+			covers(e.Expected, expected) && covers(e.Worst, worst) && (!ok || e.OverOK && !found.OverOK) {
+			found, ok = e, true // the oldest, or the oldest the person approved
 		}
 	}
-	return Entry{}, false
+	return found, ok
 }

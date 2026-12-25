@@ -178,7 +178,7 @@ func shellJoin(args []string) string {
 
 // agentEnv names an environment variable that shows gcost runs inside an AI agent's shell.
 func agentEnv() string {
-	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CODEX_SANDBOX", "CURSOR_AGENT", "GEMINI_CLI"} {
+	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "CURSOR_AGENT", "GEMINI_CLI"} {
 		if os.Getenv(k) != "" {
 			return k
 		}
@@ -248,6 +248,11 @@ func approve(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			Note: "approved by the person at a terminal (request " + id + ")"})
 		hold = h.ID
 		tx.Set(id, ledger.Approved, nil, "approved as hold "+h.ID)
+		for _, e := range entries { // an unapproved hold for the same command (gcost estimate) would count twice
+			if e.State == ledger.Held && !e.OverOK && e.ToolUse == "" && e.Call == "" && e.Command == req.Command && e.Live(tx.Now()) {
+				tx.Set(e.ID, ledger.Cancelled, nil, "replaced by approved hold "+h.ID)
+			}
+		}
 		return nil
 	})
 	if err != nil {

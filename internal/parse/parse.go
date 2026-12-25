@@ -23,6 +23,7 @@ type Command struct {
 	Flags   map[string]string // long flag name (no dashes) -> value ("true" for booleans)
 	Args    []string          // positionals
 	Unknown []string          // flags gcost doesn't know (it assumed they take no value)
+	Unclear []string          // "--flag word": gcost doesn't know whether --flag takes word as its value
 	Global  []string          // gcloud flags before "storage"
 	Reason  string            // why it isn't estimated, or what a trivial command does
 	Words   []string          // the command as given, from the command name on
@@ -95,6 +96,24 @@ var boolFlags = map[string]bool{
 	"default-event-based-hold": true, "lock-retention-period": true, "raw": true,
 }
 
+// Long flags known to take a value. A long flag in neither list is unclear when a plain word
+// follows it: it may take the word, or the word may be a path.
+var valueFlags = map[string]bool{}
+
+func init() {
+	for _, f := range strings.Fields(`storage-class content-type content-encoding content-disposition content-language
+		cache-control custom-time custom-metadata update-custom-metadata remove-custom-metadata canned-acl predefined-acl
+		acl-file encryption-key decryption-keys exclude manifest-path gzip-in-flight gzip-local additional-headers project
+		billing-project account impersonate-service-account configuration format filter verbosity location limit
+		page-size sort-by flags-file trace-token if-generation-match if-metageneration-match range exclude-name-pattern
+		exclude-name-pattern-file retention-period default-storage-class placement soft-delete-duration
+		recovery-point-objective rpo lifecycle-file cors-file labels-file update-labels remove-labels
+		web-main-page-suffix web-error-page log-bucket log-object-prefix default-encryption-key retain-until
+		retention-mode metadata-file destination source-generation daisy-chain-file storage-class-sync`) {
+		valueFlags[f] = true
+	}
+}
+
 func isBoolFlag(name string) bool {
 	return boolFlags[name] || strings.HasPrefix(name, "clear-") || strings.HasPrefix(name, "no-")
 }
@@ -137,7 +156,7 @@ func Parse(argv []string) (*Command, error) {
 		case strings.HasPrefix(a, "--"):
 			c.Global = append(c.Global, a)
 			name := strings.TrimPrefix(a, "--")
-			if !strings.Contains(name, "=") && !isBoolFlag(name) && i+1 < len(argv) {
+			if !strings.Contains(name, "=") && !isBoolFlag(name) && i+1 < len(argv) && (valueFlags[name] || !strings.HasPrefix(argv[i+1], "-")) {
 				c.Global = append(c.Global, argv[i+1])
 				i++
 			}
@@ -188,9 +207,15 @@ cmd:
 				c.Flags[name] = val
 			case isBoolFlag(name):
 				c.Flags[name] = "true"
-			case i+1 < len(argv):
+			case i+1 < len(argv) && (valueFlags[name] || !strings.HasPrefix(argv[i+1], "-") || argv[i+1] == "-"):
+				if !valueFlags[name] {
+					c.Unclear = append(c.Unclear, a+" "+argv[i+1])
+				}
 				c.Flags[name] = argv[i+1]
 				i++
+			case !valueFlags[name]:
+				c.Flags[name] = "true" // an unknown flag never takes a following -flag as its value
+				c.Unknown = append(c.Unknown, a)
 			default:
 				c.Flags[name] = "true"
 			}

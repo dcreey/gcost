@@ -248,7 +248,7 @@ func TestAdoptsMCPHold(t *testing.T) {
 		t.Fatalf("%+v", es)
 	}
 	// An MCP hold the person didn't approve (it fit the budget) is adopted too, but the $1 ask stays.
-	h2, _, _ := l.PlaceHold(ledger.Entry{Source: ledger.MCP, Command: cp, Expected: 4.3}, lim, false)
+	h2, _, _ := l.PlaceHold(ledger.Entry{Source: ledger.MCP, Command: cp, Expected: 4.3, Worst: 4.7}, lim, false)
 	d, _ := decision(t, runHook(t, cp))
 	es = ledgerEntries(t)
 	if d != "ask" || len(es) != 4 || es[3].ID != h2.ID || es[3].Call == "" {
@@ -271,7 +271,7 @@ func TestAdoptsEstimateHold(t *testing.T) {
 	cp := "gcloud storage cp -r ./photos gs://big"
 	l, _ := ledger.Open()
 	l.Now = Now
-	h, _, _ := l.PlaceHold(ledger.Entry{Source: ledger.CLI, Command: cp, Expected: 4.3}, nil, false)
+	h, _, _ := l.PlaceHold(ledger.Entry{Source: ledger.CLI, Command: cp, Expected: 4.3, Worst: 4.7}, nil, false)
 	in := `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu1","tool_input":{"command":` + quote(cp) + `}}`
 	runHookIn(t, in)
 	runPost(t, `{"tool_name":"Bash","session_id":"s1","tool_use_id":"tu1","tool_input":{"command":`+quote(cp)+`},"tool_response":{"stdout":""}}`)

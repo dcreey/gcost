@@ -676,6 +676,9 @@ func (e *Estimator) shellInputs(c *parse.Command) {
 	for _, k := range names {
 		e.b.unresolved("`--" + k + "=" + c.Flags[k] + "`")
 	}
+	for _, u := range c.Unclear {
+		e.b.unresolved("`" + u + "` (gcost doesn't know that flag, or whether it takes the next word)")
+	}
 }
 
 func max64(a, b int64) int64 {

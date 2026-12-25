@@ -132,11 +132,13 @@ In a loop, each call is checked against what has been spent so far, so the budge
 
 No flag, environment variable or gcost command lets an agent approve its own request:
 - `gcost approve` refuses without a terminal.
-- It refuses in an agent's shell (it checks `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` and similar variables).
+- It refuses in an agent's shell (it checks `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` and similar variables). So does every gcost prompt: in an agent's shell there is never a terminal to answer, even a pseudo-terminal.
 - The Claude Code hook asks you about any Bash line that runs `gcost approve`.
 - `--yes` and `gcost estimate` don't override the budget.
 
-An approval given through the MCP server's elicitation question also counts, as before.
+An approval given through the MCP server's elicitation question also counts, as before. If an agent ran `gcost estimate` first, the approved hold is the one used and the estimate's hold is released, so the command counts once.
+
+**Flags gcost doesn't know.** A flag gcost doesn't know never swallows the next `-r` or other flag. Followed by a plain word, it may or may not take that word as its value, which changes what gets uploaded, so gcost treats the cost as unknown and asks.
 
 **Counting local files has a limit.** gcost stops counting after 1,000,000 entries or 2 seconds (set a lower count with `GCOST_MAX_LOCAL_FILES`). Past either limit, the number of files is unknown. gcost never lets the command through at the partial count: it asks, or refuses without a terminal, and says the worst case it shows is not a bound.
 
@@ -153,8 +155,8 @@ Claude Code runs the file named by `CLAUDE_ENV_FILE` before each Bash command. A
 ```
 
 Make the two scripts once, then start a new session. For each session, the hook adds one line to the env file. Each time Claude's shell runs that line, it:
-- puts the wrapper's folder first on `PATH`, whatever else is there (`case ":$PATH:" in *:'<folder>':*) ;; *) export PATH='<folder>'":$PATH" ;; esac`);
-- marks the session in gcost's `wrapper/sessions` folder, so the PreToolUse hook knows the wrapper is really on `PATH` there. Before the first Bash command has run it, the hook prices commands as before: at worst the first command is counted twice, never zero times.
+- puts the wrapper's folder first on `PATH`, unless it's already first;
+- checks that `command -v gcloud` and `command -v gsutil` are the scripts, not an alias, a function or another folder. Only then does it mark the session in gcost's `wrapper/sessions` folder; otherwise it removes the mark. The mark tells the PreToolUse hook the wrapper is really in front. Before the first Bash command has run it, the hook prices commands as before: at worst the first command is counted twice, never zero times.
 
 Claude Code's own guards that sit first on `PATH`, such as its `rm` guard, are untouched: they take other names. If the scripts aren't there, the session hook does nothing.
 
