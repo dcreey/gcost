@@ -5,6 +5,7 @@ package facts
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -38,8 +39,10 @@ type Bucket struct {
 	CountsAsOf     string           `json:"countsAsOf,omitempty"`
 	ClassKnown     bool             `json:"classKnown"`
 	LocationKnown  bool             `json:"locationKnown"`
-	Source         string           `json:"source"`    // how gcost learned this
-	LookupOps      int              `json:"lookupOps"` // Class B operations gcost spent learning it
+	Source         string           `json:"source"`                 // how gcost learned this
+	LookupOps      int              `json:"lookupOps"`              // Class B operations gcost spent learning it
+	FromCache      string           `json:"fromCache,omitempty"`    // "from cache, 3h old" for the settings
+	CountsCached   string           `json:"countsCached,omitempty"` // the same, for the object counts
 }
 
 // Object is a single cloud object.
@@ -48,6 +51,8 @@ type Object struct {
 	Size    int64     `json:"size"`
 	Class   string    `json:"storageClass"`
 	Created time.Time `json:"created"`
+	// FromCache is "from cache, 3h old" when the cache answered (no gcloud call, nothing billed).
+	FromCache string `json:"fromCache,omitempty"`
 }
 
 // Local is a set of local files.
@@ -57,6 +62,10 @@ type Local struct {
 	Sizes   []int64  `json:"-"`
 	Assumed bool     `json:"assumed,omitempty"` // from --local-files/--local-bytes, not the disk
 	Missing []string `json:"missing,omitempty"`
+	// Truncated: the walk stopped at MaxLocalEntries or MaxLocalWalk, so Files and Bytes are a
+	// lower bound. Stopped says which.
+	Truncated bool   `json:"truncated,omitempty"`
+	Stopped   string `json:"stopped,omitempty"`
 }
 
 // Source answers questions about the world. The real one calls gcloud; tests use fakes.
@@ -356,13 +365,70 @@ func (l *Live) Local(paths []string, recursive bool) (*Local, error) {
 	return WalkLocal(paths, recursive)
 }
 
-// WalkLocal sizes local files.
+// Bounds on walking local files. Walking is free, but a huge tree mustn't stall an agent: past
+// these gcost stops, reports what it counted as a lower bound and lowers its confidence. Variables
+// so the tests can shrink them.
+var (
+	MaxLocalEntries = 1_000_000       // directory entries visited
+	MaxLocalWalk    = 2 * time.Second // time spent walking
+	errStop         = errors.New("stop")
+)
+
+// WalkLocal sizes local files. It reads directories in batches, so one huge flat directory can't
+// hold it past its bounds.
 func WalkLocal(paths []string, recursive bool) (*Local, error) {
 	out := &Local{}
+	start, seen := time.Now(), 0
+	tick := func() error {
+		seen++
+		if seen > MaxLocalEntries {
+			out.Truncated, out.Stopped = true, fmt.Sprintf("%d entries", MaxLocalEntries)
+			return errStop
+		}
+		if seen%1024 == 0 && time.Since(start) > MaxLocalWalk {
+			out.Truncated, out.Stopped = true, MaxLocalWalk.String()
+			return errStop
+		}
+		return nil
+	}
 	add := func(size int64) {
 		out.Files++
 		out.Bytes += size
 		out.Sizes = append(out.Sizes, size)
+	}
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		f, err := os.Open(dir)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		for {
+			batch, err := f.ReadDir(1024)
+			for _, d := range batch {
+				if err := tick(); err != nil {
+					return err
+				}
+				path := filepath.Join(dir, d.Name())
+				switch {
+				case d.Type().IsRegular():
+					if info, err := d.Info(); err == nil {
+						add(info.Size())
+					}
+				case d.IsDir():
+					if err := walk(path); err != nil {
+						return err
+					}
+				case d.Type()&fs.ModeSymlink != 0:
+					if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+						add(info.Size())
+					}
+				}
+			}
+			if err != nil || len(batch) == 0 {
+				return nil
+			}
+		}
 	}
 	for _, p := range paths {
 		p = strings.TrimPrefix(p, "file://")
@@ -378,6 +444,9 @@ func WalkLocal(paths []string, recursive bool) (*Local, error) {
 			out.Missing = append(out.Missing, p)
 		}
 		for _, m := range matches {
+			if err := tick(); err != nil {
+				return out, nil
+			}
 			st, err := os.Stat(m)
 			if err != nil {
 				out.Missing = append(out.Missing, m)
@@ -390,23 +459,8 @@ func WalkLocal(paths []string, recursive bool) (*Local, error) {
 			if !recursive {
 				continue // gcloud skips directories without -r
 			}
-			err = filepath.WalkDir(m, func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return nil
-				}
-				if d.Type().IsRegular() {
-					if info, err := d.Info(); err == nil {
-						add(info.Size())
-					}
-				} else if d.Type()&fs.ModeSymlink != 0 {
-					if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-						add(info.Size())
-					}
-				}
-				return nil
-			})
-			if err != nil {
-				return nil, err
+			if err := walk(m); err == errStop {
+				return out, nil
 			}
 		}
 	}

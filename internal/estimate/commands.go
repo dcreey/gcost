@@ -108,18 +108,24 @@ func (e *Estimator) upload(c *parse.Command, paths []string, dst string) {
 
 	var simple, resum, composite, parts float64
 	var compositeBytes float64
-	for _, s := range l.Sizes {
+	classify := func(s int64, w float64) {
 		switch {
 		case pcuOK && s >= pcuThreshold:
 			n := math.Min(math.Ceil(float64(s)/float64(pcuSize)), float64(g.MaxComposeComponents))
-			composite++
-			parts += n
-			compositeBytes += float64(s)
+			composite += w
+			parts += n * w
+			compositeBytes += float64(s) * w
 		case s > resumable:
-			resum++
+			resum += w
 		default:
-			simple++
+			simple += w
 		}
+	}
+	if l.Sizes == nil && l.Assumed && l.Files > 0 {
+		classify(l.Bytes/l.Files, float64(l.Files)) // --local-files: all the same size
+	}
+	for _, s := range l.Sizes {
+		classify(s, 1)
 	}
 	files, bytes := float64(l.Files), float64(l.Bytes)
 	if c.Has("read-paths-from-stdin") && files == 0 {

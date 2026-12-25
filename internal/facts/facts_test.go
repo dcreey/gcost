@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func read(t *testing.T, name string) []byte {
@@ -206,5 +207,38 @@ func TestWalkLocal(t *testing.T) {
 	l, _ = WalkLocal([]string{filepath.Join(dir, "*.txt"), filepath.Join(dir, "nope")}, false)
 	if l.Files != 1 || l.Bytes != 7 || len(l.Missing) != 1 {
 		t.Errorf("%+v", l)
+	}
+}
+
+// A tree bigger than the bounds: the walk stops, says so, and gives what it counted.
+func TestWalkStopsAtItsBounds(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 50; i++ {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%02d", i)), []byte("x"), 0o644)
+	}
+	os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
+	for i := 0; i < 50; i++ {
+		os.WriteFile(filepath.Join(dir, "sub", fmt.Sprintf("g%02d", i)), []byte("xx"), 0o644)
+	}
+	l, err := WalkLocal([]string{dir}, true)
+	if err != nil || l.Truncated || l.Files != 100 || l.Bytes != 150 {
+		t.Fatalf("whole walk: %+v %v", l, err)
+	}
+	defer func(n int) { MaxLocalEntries = n }(MaxLocalEntries)
+	MaxLocalEntries = 20
+	l, _ = WalkLocal([]string{dir}, true)
+	if !l.Truncated || l.Files > 20 || l.Files == 0 || l.Stopped != "20 entries" {
+		t.Fatalf("capped walk: files %d truncated %v stopped %q", l.Files, l.Truncated, l.Stopped)
+	}
+	MaxLocalEntries = 1_000_000
+	defer func(d time.Duration) { MaxLocalWalk = d }(MaxLocalWalk)
+	MaxLocalWalk = 0
+	big := t.TempDir()
+	for i := 0; i < 3000; i++ {
+		os.WriteFile(filepath.Join(big, fmt.Sprintf("h%04d", i)), nil, 0o644)
+	}
+	l, _ = WalkLocal([]string{big}, true)
+	if !l.Truncated || l.Files >= 3000 {
+		t.Fatalf("timed walk: files %d truncated %v", l.Files, l.Truncated)
 	}
 }

@@ -1,6 +1,7 @@
 package estimate
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -43,12 +44,23 @@ type Estimator struct {
 	Ov  Overrides
 	Now time.Time
 
-	cache      map[string]*resolved
-	objCache   map[string]objResult
-	localCache map[string]localResult
-	forceClass string
-	b          *Bill
+	cache         map[string]*resolved
+	objCache      map[string]objResult
+	bucketsLooked int     // bucket describes made (at most MaxBucketLookups)
+	objsLooked    int     // object describes made (at most MaxObjectLookups)
+	objSizes      float64 // total size of the objects described, for the average
+	localCache    map[string]localResult
+	forceClass    string
+	b             *Bill
 }
+
+// gcost's own lookups are a fixed, small number per estimate, whatever the number of files or
+// objects: never a listing, never one call per object. These are the caps; past them gcost
+// assumes instead of asking. Monitoring adds a token and two queries per described bucket.
+const (
+	MaxBucketLookups = 2 // buckets described per estimate (a source and a destination)
+	MaxObjectLookups = 2 // named objects described per estimate; the rest are assumed the average size
+)
 
 // Lookups are cached so pricing every storage class (when the class is unknown) doesn't repeat
 // billed object reads or walk a big tree five times.
@@ -66,7 +78,14 @@ func (e *Estimator) object(u string) (*facts.Object, error) {
 	if r, ok := e.objCache[u]; ok {
 		return r.o, r.err
 	}
+	if e.objsLooked >= MaxObjectLookups {
+		return nil, errCapped
+	}
+	e.objsLooked++
 	o, err := e.F.Object(u)
+	if err == nil {
+		e.objSizes += float64(o.Size)
+	}
 	if e.objCache == nil {
 		e.objCache = map[string]objResult{}
 	}
@@ -92,8 +111,12 @@ type resolved struct {
 	notes       []func(*Bill)
 	countsTried bool
 	countsOK    bool
-	lookups     int
+	lookups     int  // Class B operations spent describing it (0 when it came from the cache)
+	found       bool // gcost read the bucket's settings (from gcloud or the cache)
 }
+
+// errCapped is a lookup gcost didn't make because it had made as many as it allows.
+var errCapped = errors.New("lookup cap reached")
 
 // New makes an Estimator.
 func New(p *pricing.Prices, o *rules.Ops, f facts.Source, ov Overrides) *Estimator {
@@ -245,10 +268,15 @@ func (e *Estimator) resolve(name string) *resolved {
 	var bk *facts.Bucket
 	if e.Ov.NoLookup {
 		note(func(b *Bill) { b.assume("--offline: gcost made no lookups.") })
+	} else if e.bucketsLooked >= MaxBucketLookups {
+		note(func(b *Bill) {
+			b.assume(fmt.Sprintf("gcost reads the settings of at most %d buckets per estimate; gs://%s's are assumed.", MaxBucketLookups, name))
+		})
 	} else {
+		e.bucketsLooked++
 		got, err := e.F.Bucket(name)
 		if err == nil {
-			bk, r.lookups = got, got.LookupOps
+			bk, r.lookups, r.found = got, got.LookupOps, true
 		} else {
 			msg := err.Error()
 			switch facts.Kind(err) {
@@ -308,7 +336,7 @@ func (e *Estimator) resolve(name string) *resolved {
 			})
 		}
 	}
-	if r.lookups == 0 {
+	if !r.found {
 		note(func(b *Bill) { b.lower(Medium) })
 	}
 	if !bk.LocationKnown {
@@ -359,7 +387,7 @@ func (e *Estimator) countsMaybe(bk *facts.Bucket, quiet bool) bool {
 	}
 	if !r.countsTried {
 		r.countsTried = true
-		if r.lookups > 0 && !e.Ov.NoLookup {
+		if r.found && !e.Ov.NoLookup {
 			err := e.F.Counts(r.bk)
 			r.countsOK = err == nil
 			name := bk.Name
@@ -420,10 +448,30 @@ func (e *Estimator) objects(c *parse.Command, url string) (*facts.Bucket, object
 	bk := e.bucket(bname)
 	multi := c.Recursive() || parse.HasWildcard(url) || obj == "" || strings.HasSuffix(obj, "/") || c.Has("read-paths-from-stdin")
 	if !multi && !e.Ov.NoLookup {
-		if o, err := e.object(url); err == nil {
-			e.opLine(Line{What: "Object lookup " + url + " (objects.get)", Lookup: true}, "storage.objects.get", bk, o.Class, 1, 1, false)
+		o, err := e.object(url)
+		if err == nil {
+			if o.FromCache != "" {
+				e.b.assume("The size, class and age of " + url + " are " + o.FromCache + ".")
+			} else {
+				e.opLine(Line{What: "Object lookup " + url + " (objects.get)", Lookup: true}, "storage.objects.get", bk, o.Class, 1, 1, false)
+			}
 			return bk, objectSet{n: 1, worstN: 1, bytes: float64(o.Size), worstB: float64(o.Size), class: o.Class, created: o.Created}
-		} else if facts.Kind(err) == facts.Denied {
+		}
+		if err == errCapped {
+			// Past the cap: the average size of those described, at worst the whole bucket.
+			avg := 0.0
+			if e.objsLooked > 0 {
+				avg = e.objSizes / float64(e.objsLooked)
+			}
+			worst := float64(5 << 40)
+			if bk.Bytes >= 0 {
+				worst = float64(bk.Bytes)
+			}
+			e.b.assume(fmt.Sprintf("gcost reads the metadata of at most %d named objects per estimate; the others are assumed the average size of those (%s), at worst %s each.", MaxObjectLookups, HumanBytes(int64(avg)), HumanBytes(int64(worst))))
+			e.b.lower(Medium)
+			return bk, objectSet{n: 1, worstN: 1, bytes: avg, worstB: worst, class: bk.Class}
+		}
+		if facts.Kind(err) == facts.Denied {
 			e.b.missing("storage.objects.get", "the size, class and age of "+url)
 		}
 		e.b.lower(Medium)
@@ -456,13 +504,6 @@ func (e *Estimator) objects(c *parse.Command, url string) (*facts.Bucket, object
 func (e *Estimator) local(paths []string, recursive bool) *facts.Local {
 	if e.Ov.LocalFiles >= 0 {
 		l := &facts.Local{Files: e.Ov.LocalFiles, Bytes: max64(e.Ov.LocalBytes, 0), Assumed: true}
-		if l.Files > 0 {
-			each := l.Bytes / l.Files
-			l.Sizes = make([]int64, l.Files)
-			for i := range l.Sizes {
-				l.Sizes[i] = each
-			}
-		}
 		e.b.Local = l
 		e.b.assume(fmt.Sprintf("%s local files totalling %s, all the same size (--local-files/--local-bytes).", commas(l.Files), HumanBytes(l.Bytes)))
 		return l
@@ -472,6 +513,12 @@ func (e *Estimator) local(paths []string, recursive bool) *facts.Local {
 		e.b.warn("Couldn't read local files: " + err.Error())
 		e.b.lower(Low)
 		l = &facts.Local{}
+	}
+	if l.Truncated {
+		e.b.warn(fmt.Sprintf("gcost stopped walking the local files after %s: at least %s files, %s; there may be more. Pass --local-files/--local-bytes for a big tree.",
+			l.Stopped, commas(l.Files), HumanBytes(l.Bytes)))
+		e.b.unknown("How many local files there are past the first " + commas(l.Files) + ".")
+		e.b.lower(Low)
 	}
 	for _, m := range l.Missing {
 		e.b.warn("Local path not found: " + m)

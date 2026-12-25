@@ -1,0 +1,115 @@
+package integration
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/dcreey/gcost/internal/estimate"
+)
+
+// gcost's own lookups are a fixed number whatever the size of the job: the same calls to the
+// fake gcloud and the same Monitoring requests for 1, 100 or 10,000 local files, and for 1, 10 or
+// 100 named objects. Never a listing, never one call per file or object.
+func TestLookupsAreConstant(t *testing.T) {
+	type calls struct {
+		gcloud     []string
+		monitoring int
+	}
+	measure := func(e *env, args ...string) calls {
+		before, hits := len(e.log()), e.hits
+		e.estimate(args...)
+		e.lookupsOnly()
+		var c calls
+		for _, l := range e.log()[before:] {
+			f := strings.Fields(l)
+			c.gcloud = append(c.gcloud, strings.Join(f[:min(3, len(f))], " "))
+		}
+		c.monitoring = e.hits - hits
+		return c
+	}
+	check := func(name string, got []calls, maxGcloud int) {
+		t.Helper()
+		for i, c := range got {
+			if fmt.Sprint(c) != fmt.Sprint(got[0]) {
+				t.Errorf("%s: run %d made %v, run 0 made %v", name, i, c, got[0])
+			}
+			if len(c.gcloud) > maxGcloud {
+				t.Errorf("%s: %d gcloud calls (%v), want at most %d", name, len(c.gcloud), c.gcloud, maxGcloud)
+			}
+		}
+		t.Logf("%s: %d gcloud calls %v, %d Monitoring requests, at every size", name, len(got[0].gcloud), got[0].gcloud, got[0].monitoring)
+	}
+
+	// Uploads of 1, 100 and 10,000 files.
+	var up []calls
+	for _, n := range []int{1, 100, 10_000} {
+		e := newEnv(t)
+		e.bucket("dst", "STANDARD", "us-central1", "region", 7)
+		e.objects("dst", 5, 500)
+		e.files("photos", n, 1000)
+		up = append(up, measure(e, "cp", "-r", "photos", "gs://dst/"))
+	}
+	check("cp -r of 1, 100, 10,000 files", up, 4) // config, describe, token (+ nothing per file)
+
+	// rsync the same way, and a bucket-to-bucket copy of 1, 1,000 and 1,000,000 objects.
+	var sy, b2b []calls
+	for _, n := range []int64{1, 1000, 1_000_000} {
+		e := newEnv(t)
+		e.bucket("src", "STANDARD", "us-central1", "region", 7)
+		e.bucket("dst", "NEARLINE", "us-central1", "region", 7)
+		e.objects("src", n, n*1000)
+		e.objects("dst", n, n*1000)
+		e.files("photos", int(min(n, 1000)), 10)
+		sy = append(sy, measure(e, "rsync", "-r", "--delete-unmatched-destination-objects", "photos", "gs://dst/p"))
+		b2b = append(b2b, measure(e, "cp", "-r", "gs://src/*", "gs://dst/"))
+	}
+	check("rsync with deletes", sy, 4)
+	check("bucket to bucket of 1 to 1,000,000 objects", b2b, 5) // two buckets, one token
+
+	// rm of 1, 10 and 100 named objects: at most MaxObjectLookups object describes.
+	var rm []calls
+	for _, n := range []int{1, 10, 100} {
+		e := newEnv(t)
+		e.bucket("b", "STANDARD", "us-central1", "region", 7)
+		e.objects("b", 1000, 1e6)
+		args := []string{"rm"}
+		for i := 0; i < n; i++ {
+			p := fmt.Sprintf("o%03d", i)
+			e.object("b", p, "STANDARD", 100, T0)
+			args = append(args, "gs://b/"+p)
+		}
+		c := measure(e, args...)
+		objs := 0
+		for _, g := range c.gcloud {
+			if g == "storage objects describe" {
+				objs++
+			}
+		}
+		if objs > estimate.MaxObjectLookups || objs > n {
+			t.Errorf("rm of %d named objects: %d object describes, want at most %d", n, objs, estimate.MaxObjectLookups)
+		}
+		rm = append(rm, c)
+	}
+	check("rm of 10 and 100 named objects", rm[1:], 5)
+
+	// Named objects in many buckets: at most MaxBucketLookups bucket describes.
+	e := newEnv(t)
+	args := []string{"rm"}
+	for i := 0; i < 20; i++ {
+		b := fmt.Sprintf("b%02d", i)
+		e.bucket(b, "STANDARD", "us-central1", "region", 7)
+		args = append(args, "gs://"+b+"/x")
+	}
+	c := measure(e, args...)
+	buckets := 0
+	for _, g := range c.gcloud {
+		if g == "storage buckets describe" {
+			buckets++
+		}
+	}
+	if buckets > estimate.MaxBucketLookups {
+		t.Errorf("20 buckets: %d bucket describes, want at most %d", buckets, estimate.MaxBucketLookups)
+	}
+	t.Logf("rm across 20 buckets: %d gcloud calls %v, %d Monitoring requests", len(c.gcloud), c.gcloud, c.monitoring)
+}

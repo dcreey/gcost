@@ -1,6 +1,7 @@
 package estimate
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -394,5 +395,43 @@ func TestBigGap(t *testing.T) {
 		if got := bigGap(c.exp, c.worst); got != c.want {
 			t.Errorf("bigGap(%v, %v) = %v, want %v", c.exp, c.worst, got, c.want)
 		}
+	}
+}
+
+// A walk that stopped early: what it counted is a lower bound, said plainly, at low confidence.
+func TestTruncatedWalkIsALowerBound(t *testing.T) {
+	l := photos()
+	l.Truncated, l.Stopped = true, "2s"
+	f := &facts.Fake{Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()},
+		Count: map[string][3]int64{"lab-photos": {0, 0, 0}}, AsOf: "2026-12-24T11:00:00Z", LocalSet: l}
+	b := bill(t, est(t, f, DefaultOverrides()), "gcloud storage cp -r ./photos gs://lab-photos")
+	if b.Confidence != Low || !has(b.Warnings, "stopped walking the local files after 2s: at least 70,000 files") {
+		t.Errorf("confidence %s, warnings %v", b.Confidence, b.Warnings)
+	}
+}
+
+// Past MaxObjectLookups named objects, gcost stops describing and assumes the average size.
+func TestNamedObjectLookupsAreCapped(t *testing.T) {
+	objs := map[string]*facts.Object{}
+	cmd := "gcloud storage rm"
+	for i := 0; i < 50; i++ {
+		u := fmt.Sprintf("gs://lab-photos/o%02d", i)
+		objs[u] = &facts.Object{URL: u, Size: 1000, Class: "ARCHIVE"}
+		cmd += " " + u
+	}
+	f := &facts.Fake{Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()}, Objects: objs,
+		Count: map[string][3]int64{"lab-photos": {50, 50_000, 0}}}
+	b := bill(t, est(t, f, DefaultOverrides()), cmd)
+	n := 0
+	for _, c := range f.Calls {
+		if strings.HasPrefix(c, "object ") {
+			n++
+		}
+	}
+	if n != MaxObjectLookups {
+		t.Errorf("%d object describes, want %d: %v", n, MaxObjectLookups, f.Calls)
+	}
+	if !has(b.Assumptions, "at most 2 named objects per estimate") {
+		t.Errorf("assumptions: %v", b.Assumptions)
 	}
 }

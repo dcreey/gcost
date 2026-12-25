@@ -155,6 +155,7 @@ func (e *env) environ() []string {
 		"GCOST_MONITORING_URL": e.mon.URL,
 		"FAKE_GCLOUD_DIR":      e.fake,
 		"GCOST_BURST":          "off",
+		"GCOST_CACHE_TTL":      "0", // every test sees gcost's real lookups; cache_test.go turns it on
 	}
 	for k, v := range e.vars {
 		vars[k] = v
