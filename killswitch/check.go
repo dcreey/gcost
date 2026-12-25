@@ -328,6 +328,9 @@ func (h *Handler) Check() error {
 		hour := c.window(p, now.Add(-time.Hour), now, time.Hour)
 		f := map[string]any{"project": p, "mode": h.Mode, "lastHour": hour, "budget": h.Checks.Budget[p], "burnLimit": h.Checks.Burn,
 			"ratesChecked": RatesChecked}
+		if len(hour.Failed) > 0 {
+			h.log("WARNING", "check: Monitoring queries failed; the estimate leaves them out", map[string]any{"project": p, "failed": hour.Failed})
+		}
 		var reasons []string
 		if hour.Total > h.Checks.Burn {
 			reasons = append(reasons, fmt.Sprintf("last hour $%.2f is over the burn limit $%.2f", hour.Total, h.Checks.Burn))

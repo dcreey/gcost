@@ -124,7 +124,13 @@ func TestWarningsStayWarnings(t *testing.T) {
 	if strings.Contains(logs.String(), `"severity":"ERROR"`) {
 		t.Fatalf("an ordinary failure logged at ERROR:\n%s", logs)
 	}
-	if !strings.Contains(logs.String(), `"severity":"WARNING"`) {
-		t.Fatal("no warnings")
+	for _, w := range []string{"Monitoring queries failed", "couldn't read the project's billing", "malformed message"} {
+		found := false
+		for _, l := range strings.Split(logs.String(), "\n") {
+			found = found || strings.Contains(l, w) && strings.Contains(l, `"severity":"WARNING"`)
+		}
+		if !found {
+			t.Errorf("no warning %q:\n%s", w, logs)
+		}
 	}
 }
