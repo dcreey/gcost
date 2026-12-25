@@ -91,14 +91,16 @@ func (h *Handler) alert(project, reason, message string, f map[string]any) {
 
 // metricNames are the short names alert messages use.
 var metricNames = map[string]string{
-	"storage.googleapis.com/api/request_count":            "storage requests",
-	"storage.googleapis.com/network/sent_bytes_count":     "storage egress",
-	"run.googleapis.com/container/billable_instance_time": "Cloud Run instances",
-	"run.googleapis.com/request_count":                    "Cloud Run requests",
-	"bigquery.googleapis.com/query/scanned_bytes_billed":  "BigQuery scans",
-	"compute.googleapis.com/instance/uptime":              "Compute Engine",
-	"cloudsql.googleapis.com/database/cpu/reserved_cores": "Cloud SQL CPU",
-	"cloudsql.googleapis.com/database/memory/quota":       "Cloud SQL memory",
+	"storage.googleapis.com/api/request_count":               "storage requests",
+	"storage.googleapis.com/network/sent_bytes_count":        "storage egress",
+	"run.googleapis.com/container/billable_instance_time":    "Cloud Run instances",
+	"run.googleapis.com/request_count":                       "Cloud Run requests",
+	"bigquery.googleapis.com/query/scanned_bytes_billed":     "BigQuery scans",
+	"compute.googleapis.com/instance/uptime":                 "Compute Engine",
+	"compute.googleapis.com/instance/disk/provisioning/size": "persistent disks",
+	"cloudsql.googleapis.com/database/disk/quota":            "Cloud SQL storage",
+	"cloudsql.googleapis.com/database/cpu/reserved_cores":    "Cloud SQL CPU",
+	"cloudsql.googleapis.com/database/memory/quota":          "Cloud SQL memory",
 }
 
 // breakdown is "storage requests $5.90, Cloud Run requests $0.30", largest first.

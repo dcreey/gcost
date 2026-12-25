@@ -54,8 +54,8 @@ func TestResourcesThroughWrapper(t *testing.T) {
 	if _, out, _ := e.gcost("", "spend"); strings.Contains(out, "Running") {
 		t.Fatalf("still running after the delete:\n%s", out)
 	}
-	// A VM: no VM rates in the table yet, so it asks and says what's missing.
-	if code, _, errs := e.sh("gcloud compute instances create vm1 --zone=us-central1-a --machine-type=n2-standard-8", ""); code != 6 || !strings.Contains(errs, "gce.n2.core") {
+	// A VM of a family with no rates (N4): it asks and says what's missing.
+	if code, _, errs := e.sh("gcloud compute instances create vm1 --zone=us-central1-a --machine-type=n4-standard-8", ""); code != 6 || !strings.Contains(errs, "gce.n4.core") {
 		t.Fatalf("VM: %d %s", code, errs)
 	}
 	// Starting something gcost can't price asks.
@@ -76,7 +76,7 @@ func TestResourcesHookAndMCP(t *testing.T) {
 	if d, _ := e.hook(false, "s", "t1", "gcloud compute instances list", nil); d != "" || len(e.entries()) != 0 {
 		t.Fatalf("list: %q", d)
 	}
-	if d, r := e.hook(false, "s", "t2", "gcloud compute instances create vm1 --zone=us-central1-a --machine-type=n2-standard-8", nil); d != "ask" || !strings.Contains(r, "gce.n2.core") {
+	if d, r := e.hook(false, "s", "t2", "gcloud compute instances create vm1 --zone=us-central1-a --machine-type=n4-standard-8", nil); d != "ask" || !strings.Contains(r, "gce.n4.core") {
 		t.Fatalf("VM: %q %s", d, r)
 	}
 	if d, r := e.hook(false, "s", "t3", sqlCreate, nil); d != "ask" || !strings.Contains(r, "$13.42") {

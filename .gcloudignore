@@ -11,6 +11,8 @@
 !internal/
 !internal/catalog/
 !internal/catalog/catalog.go
+!internal/rates/
+!internal/rates/rates.go
 !internal/realbin/
 !internal/realbin/realbin.go
 !internal/realbin/allow.go

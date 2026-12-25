@@ -29,7 +29,8 @@ var checkAt = time.Date(2026, 12, 24, 18, 5, 0, 0, time.UTC)
 
 // perHour is Cloud Run requests worth `dollars` by checkAt, spread evenly over the month's hours.
 func perHour(dollars float64) map[string][]series {
-	return map[string][]series{"run.googleapis.com/request_count": {{"", dollars / 562 / runRequest}}}
+	p, _ := priced("run.request", regionMargin)
+	return map[string][]series{"run.googleapis.com/request_count": {{"", dollars / 562 / p}}}
 }
 
 func TestQuietUsageDoesNothing(t *testing.T) {
@@ -100,11 +101,14 @@ func TestMachineHour(t *testing.T) {
 		"n1-standard-2":     (2*0.031611 + 7.5*0.004237) * 1.4,
 		"n2-custom-8-32768": (8*0.031611 + 32*0.004237) * 1.4,
 		"zones/us-central1-a/machineTypes/e2-micro": 0.008376 * 1.4,
-		"a2-highgpu-1g": computeUnknownHour,
-		"strange":       computeUnknownHour,
 	} {
-		if got, _ := machineHour(mt); math.Abs(got-want) > 1e-9 {
+		if got, ok := machineHour(mt); !ok || math.Abs(got-want) > 1e-9 {
 			t.Errorf("%s: %v, want %v", mt, got, want)
+		}
+	}
+	for _, mt := range []string{"a2-highgpu-1g", "strange", "n4-standard-2", ""} {
+		if _, ok := machineHour(mt); ok {
+			t.Errorf("%s: priced a machine type with no rate", mt)
 		}
 	}
 }
@@ -175,9 +179,9 @@ func TestPagingAndBilledSeries(t *testing.T) {
 		pages++
 		switch r.URL.Query().Get("pageToken") {
 		case "":
-			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"machine_type":"e2-micro"}},"points":[%s,%s]}],"nextPageToken":"two"}`, pt(0, 3600), pt(1, 3600))
+			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{}},"metadata":{"systemLabels":{"machine_type":"e2-micro"}},"points":[%s,%s]}],"nextPageToken":"two"}`, pt(0, 3600), pt(1, 3600))
 		case "two":
-			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"machine_type":"e2-micro"}},"points":[%s]},{"metric":{"labels":{"machine_type":"n1-standard-2"}},"points":[%s]}]}`, pt(2, 3600), pt(0, 3600))
+			fmt.Fprintf(w, `{"timeSeries":[{"metadata":{"systemLabels":{"machine_type":"e2-micro"}},"points":[%s]},{"metadata":{"systemLabels":{"machine_type":"n1-standard-2"}},"points":[%s]}]}`, pt(2, 3600), pt(0, 3600))
 		default:
 			http.Error(w, "bad token", 400)
 		}

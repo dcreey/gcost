@@ -181,28 +181,42 @@ The budgets use `credit_types_treatment = "EXCLUDE_ALL_CREDITS"`: they count the
 
 The usage check leaves every discount and free tier out, and prices on the high side:
 - Cloud Storage requests at the dearest class present in each bucket, at its location type. New buckets, buckets past `max_buckets` and unmapped methods are priced at the dearest class and location type.
-- Cloud SQL as highly available.
-- Compute Engine 40% above us-central1 prices.
-- Unknown machine types at $4/hour.
+- Cloud SQL as highly available, with SSD storage.
+- Compute Engine, persistent disks, Cloud Run and BigQuery 40% above us-central1 / US prices.
+- Prices come from gcost's own table, `data/rates.json`, the same one gcost prices commands with. Each rate cites its page and date.
+- **Usage with no rate** (GPU and other machine types not in the table, hyperdisks, a VM whose machine type Monitoring didn't return) is never counted as $0 and never switches anything off. It's listed under `unpriced` in a WARNING log line each check. The budgets still see it.
 
 ## What the usage check can't see
 
-It reads:
-- Cloud Storage requests and egress;
-- Cloud Run instance time and requests;
-- BigQuery bytes billed;
-- Compute Engine uptime by machine type (no GPUs, no disks);
-- Cloud SQL cores and memory.
+It reads these metrics, each checked on Google's public metrics list on 25 December 2026 ([a–b](https://docs.cloud.google.com/monitoring/api/metrics_gcp_a_b), [c](https://docs.cloud.google.com/monitoring/api/metrics_gcp_c), [p–z](https://docs.cloud.google.com/monitoring/api/metrics_gcp_p_z)):
 
-It doesn't see:
-- GPUs, persistent disks, load balancers and Cloud NAT;
-- GKE's cluster fee, Vertex AI, Spanner, Bigtable, Dataproc, Filestore, Memorystore;
-- storage at rest, network inside Google, logging volume;
-- support plans, marketplace purchases and anything else.
+| Metric | Kind, unit, labels | Priced as | How far over it can be |
+| --- | --- | --- | --- |
+| `storage.googleapis.com/api/request_count` (4 queries, see above) | DELTA, 1; `method`, `response_code` | Class A/B at the dearest class present | up to the Archive-vs-Standard gap for new buckets |
+| `storage.googleapis.com/network/sent_bytes_count` | DELTA, By; `method`, `response_code` | worldwide internet egress | all of it, if the bytes stayed inside Google |
+| `run.googleapis.com/container/billable_instance_time` | DELTA, s; no labels | configured vCPU and GiB × tier-1 rates × 1.4 | 40%, more if the free tier applies |
+| `run.googleapis.com/request_count` | DELTA, 1; `response_code`, `response_code_class`, `route` | per request × 1.4 | 40% plus the free 2 million |
+| `bigquery.googleapis.com/query/scanned_bytes_billed` | DELTA, By; `priority`; visible up to 6 hours late | $6.25/TiB × 1.4 | 40% plus the free TiB; nothing on reservations (slots aren't priced) |
+| `compute.googleapis.com/instance/uptime` | DELTA, s; `instance_name` only | grouped by `metadata.system_labels.machine_type`, vCPU and memory × 1.4 | 40% (region margin) plus sustained-use discounts; custom types use predefined rates (the margin covers their premium) |
+| `compute.googleapis.com/instance/disk/provisioning/size` | GAUGE, By; `device_name`, `storage_type` | per GiB-hour by storage type × 1.4 | 40% plus pd-standard's free 30 GiB |
+| `cloudsql.googleapis.com/database/cpu/reserved_cores` | GAUGE, 1; no labels | Enterprise, high availability | 2× for a zonal instance |
+| `cloudsql.googleapis.com/database/memory/quota` | GAUGE, By; no labels | Enterprise, high availability | 2× for a zonal instance |
+| `cloudsql.googleapis.com/database/disk/quota` | GAUGE, By; no labels | SSD, high availability | 2× zonal, ~4× zonal HDD |
+
+**Not verified:** Google documents `metadata.system_labels.machine_type` for filters, but no public page says `groupByFields` accepts it. If Monitoring refuses it, that query fails and is logged (a failed query never switches anything off). If it returns no machine type, the hours are unpriced. Check the first real run's log for `Compute Engine` lines. The check before this change grouped uptime by `metric.label.machine_type`, a label that metric doesn't have, so every VM-hour was priced as an unknown type at $4/hour.
+
+No double counting: GKE and Dataproc nodes are VMs, counted through uptime and disks only. The check reads no GKE or Dataproc metric. Cloud SQL instances aren't VMs.
+
+**Not covered** (no usable metric, or no rate), and what still catches each:
+- GKE's cluster fee ($0.10/hour per cluster) and Autopilot pods: no metric gives cluster count or pod billing. gcost's hook and wrapper price `container clusters create` ahead of time; the budgets catch it hours later.
+- External and static IP addresses: no metric. gcost prices `addresses create` and VMs' external IPs. Budgets.
+- Detached persistent disks and snapshots: the disk metric is per VM. gcost prices `disks create`. Budgets.
+- GPUs, hyperdisks, local SSD, and machine families not in the table: seen, but unpriced (WARNING). Budgets.
+- Vertex AI, Spanner, Bigtable, Dataproc's fee, Filestore, Memorystore, AlloyDB, load balancers, Cloud NAT, network inside Google, logging volume, storage at rest, support and marketplace: not read. gcost asks before commands that create them. Budgets.
 
 **The budgets stay the backstop for all of it.**
 
-The rates for services outside gcost's price file are in [`rates.go`](rates.go), with their sources and the date they were checked (`RatesChecked`). They are not fetched at run time. `refresh.yml` asks for a yearly re-check.
+The rates are gcost's [`data/rates.json`](../data/rates.json), each with its page and date. They are not fetched at run time. `refresh.yml` asks for a yearly re-check.
 
 ## Running cost
 
@@ -215,7 +229,7 @@ The guard project's own cost counts toward the total budget. Prices are from Goo
 | Pub/Sub | 9 budgets × several notifications a day ≈ 15,000 small messages a month | 10 GiB a month | $0 |
 | Cloud Run | ≈ 2,900 checks + ≈ 15,000 pushes a month; at 0.08 vCPU and 128 MiB, ≈ 5,000 vCPU-seconds | 2 million requests, 180,000 vCPU-s, 360,000 GiB-s a month | $0 |
 | Cloud Scheduler | 1 job | 3 jobs per billing account | $0 |
-| Cloud Monitoring reads | Billed per time series returned (at least 1 per call), not per point. Each check makes 11 queries per project: 7 metrics, plus 4 for storage (Class A, Class B, other methods, bucket classes). **Per check, series** = 8 per project (7 metrics + other methods) + 3 per bucket with traffic (Class A, Class B, its class), + 1 for each extra class in a bucket and each extra machine type. **Example**, 8 projects with 20 buckets: 64 + 60 = 124 series a check × 2,920 checks a month ≈ 362,000 a month. **Headroom:** about 92 buckets fit under the free million, or 58 with 30% to spare. The series grow with the number of buckets with requests this month, and `max_buckets` doesn't change that, because Monitoring returns every bucket. Past about 50 buckets, use `check_interval = "30m"`, which halves the reads. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
+| Cloud Monitoring reads | Billed per time series returned (at least 1 per call), not per point. Each check makes 13 queries per project: 9 metrics, plus 4 for storage (Class A, Class B, other methods, bucket classes), about 104 for 8 projects, well inside the 120-second request timeout. **Per check, series** = 10 per project (9 metrics + other methods) + 3 per bucket with traffic (Class A, Class B, its class), + 1 for each extra class in a bucket, each extra machine type and each extra disk type. Machine and disk types are grouped by that one label only, so they add a handful at most. **Example**, 8 projects with 20 buckets: 80 + 60 = 140 series a check × 2,920 checks a month ≈ 409,000 a month (it was 362,000 before the disk and Cloud SQL storage metrics). **Headroom:** about 87 buckets fit under the free million, or 53 with 30% to spare. The series grow with the number of buckets with requests this month, and `max_buckets` doesn't change that, because Monitoring returns every bucket. Past about 50 buckets, use `check_interval = "30m"`, which halves the reads. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
 | Cloud Build | about 3 minutes per `--build` | 2,500 build-minutes a month | $0 |
 | Artifact Registry | 2 images of about 20 MB (cleanup policy keeps 2) | 0.5 GB | $0 |
 | Cloud Storage | uploaded source (`.gcloudignore` keeps it to a few hundred KB per build), in Cloud Build's regional bucket in the service's region (`--default-buckets-behavior=regional-user-owned-bucket`) | 5 GB-months in US regions | $0 |

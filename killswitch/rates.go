@@ -3,81 +3,79 @@ package main
 import (
 	"strconv"
 	"strings"
+
+	"github.com/dcreey/gcost/internal/rates"
 )
 
-// Rates the scheduled check uses for services outside gcost's Cloud Storage price file. They are
-// us-central1 on-demand list prices, rounded up, and deliberately high: the check should switch
-// off too early rather than too late. No discount is applied (sustained use, committed use, free
-// tiers). They are not fetched at run time. RatesChecked is when they were last compared with
-// Google's pricing pages; refresh.yml asks for that comparison every year.
-const RatesChecked = "2026-12-24 (from Google's public pricing pages; to be re-checked against the Cloud Billing Catalog)"
+// The check prices usage outside Cloud Storage from gcost's own rates table (data/rates.json,
+// internal/rates), so gcost and the check never disagree. Each rate names its page and the date it
+// was read. The check prices on the high side and applies no discount (sustained use, committed
+// use, free tiers):
+//   - Compute Engine, persistent disks, Cloud Run and BigQuery at us-central1 / US prices times
+//     regionMargin, to stay above other regions;
+//   - Cloud SQL as highly available (twice zonal) with SSD storage.
+//
+// Usage it has no rate for is never counted as $0 and never switches anything off: it's listed
+// as unpriced in the log, with a warning.
+const RatesChecked = "see data/rates.json: each rate cites its source and date"
 
-var (
-	// Cloud Run, request-based billing, tier 1 (https://cloud.google.com/run/pricing).
-	runVCPUSecond = 0.000024
-	runGiBSecond  = 0.0000025
-	runRequest    = 0.40 / 1e6
-	// BigQuery on-demand queries, per TiB scanned (https://cloud.google.com/bigquery/pricing).
-	bqTiB = 6.25
-	// Cloud SQL Enterprise edition, per vCPU-hour and GiB-hour (https://cloud.google.com/sql/pricing).
-	// The check assumes high availability (twice the price), since the metrics don't say.
-	sqlVCPUHour = 0.0413
-	sqlGiBHour  = 0.0070
-	sqlHA       = 2.0
-	// Compute Engine on demand, us-central1, per vCPU-hour and GB-hour by family
-	// (https://cloud.google.com/compute/vm-instance-pricing). Other regions cost up to about 1.4x;
-	// the check multiplies by computeRegionMargin to stay above them.
-	computeFamily = map[string][2]float64{
-		"e2":  {0.021811, 0.002923},
-		"n1":  {0.031611, 0.004237},
-		"n2":  {0.031611, 0.004237},
-		"n2d": {0.027502, 0.003686},
-		"t2d": {0.027502, 0.003686},
-		"c3":  {0.033982, 0.004555},
-		"c3d": {0.029563, 0.003963},
-		"c4":  {0.035930, 0.004218},
+const regionMargin = 1.4
+
+var table = mustRates()
+
+func mustRates() *rates.Table {
+	t, err := rates.Load()
+	if err != nil {
+		panic(err)
 	}
-	computeShared = map[string]float64{"e2-micro": 0.008376, "e2-small": 0.016751, "e2-medium": 0.033503,
-		"f1-micro": 0.0076, "g1-small": 0.0257}
-	computeRegionMargin = 1.4
-	// A machine type the check can't read (GPUs, accelerator-optimized, unknown families) is priced
-	// at this per hour: high on purpose, so it is noticed in the logs before arming.
-	computeUnknownHour = 4.0
-)
+	return t
+}
+
+// rate is a us-central1 (else global, else US) rate.
+func rate(key string) (float64, bool) {
+	for _, region := range []string{"us-central1", "global", "us"} {
+		if r, ok := table.Get(key, region); ok {
+			return r.Price, true
+		}
+	}
+	return 0, false
+}
 
 // machineHour prices one hour of a machine type ("e2-standard-4", "n2-custom-8-32768",
-// ".../machineTypes/c3-highmem-8"), high side.
+// ".../machineTypes/c3-highmem-8"), high side. Custom types use their family's predefined rates:
+// the region margin is far above the custom premium. ok is false for a type it can't price.
 func machineHour(mt string) (float64, bool) {
 	if i := strings.LastIndex(mt, "/"); i >= 0 {
 		mt = mt[i+1:]
 	}
-	if p, ok := computeShared[mt]; ok {
-		return p * computeRegionMargin, true
+	if p, ok := rate("gce.shared." + mt); ok {
+		return p * regionMargin, true
 	}
 	parts := strings.Split(mt, "-")
 	if len(parts) < 3 {
-		return computeUnknownHour, false
+		return 0, false
 	}
-	rate, ok := computeFamily[parts[0]]
-	if !ok {
-		return computeUnknownHour, false
+	core, ok1 := rate("gce." + parts[0] + ".core")
+	ram, ok2 := rate("gce." + parts[0] + ".ram")
+	if !ok1 || !ok2 {
+		return 0, false
 	}
 	var cpu, gb float64
 	switch parts[1] {
 	case "custom":
 		if len(parts) < 4 {
-			return computeUnknownHour, false
+			return 0, false
 		}
 		c, err1 := strconv.ParseFloat(parts[2], 64)
 		m, err2 := strconv.ParseFloat(strings.TrimSuffix(parts[3], "ext"), 64)
 		if err1 != nil || err2 != nil {
-			return computeUnknownHour, false
+			return 0, false
 		}
 		cpu, gb = c, m/1024
 	case "standard", "highmem", "highcpu":
 		c, err := strconv.ParseFloat(parts[2], 64)
 		if err != nil {
-			return computeUnknownHour, false
+			return 0, false
 		}
 		per := map[string]float64{"standard": 4, "highmem": 8, "highcpu": 1}[parts[1]]
 		if parts[0] == "n1" {
@@ -85,7 +83,13 @@ func machineHour(mt string) (float64, bool) {
 		}
 		cpu, gb = c, c*per
 	default:
-		return computeUnknownHour, false
+		return 0, false
 	}
-	return (cpu*rate[0] + gb*rate[1]) * computeRegionMargin, true
+	return (cpu*core + gb*ram) * regionMargin, true
+}
+
+// priced is a rate times regionMargin (or false).
+func priced(key string, margin float64) (float64, bool) {
+	p, ok := rate(key)
+	return p * margin, ok
 }

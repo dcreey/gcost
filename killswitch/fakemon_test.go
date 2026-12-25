@@ -165,11 +165,15 @@ func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		label := ""
 		if len(groupBy) > 0 {
-			label = strings.TrimPrefix(groupBy[0], "metric.label.")
+			label = groupBy[0]
 		}
 		for _, s := range m.values[p][mt] {
 			pts, _ := hourly(func(a, z time.Time) float64 { return s.value })
-			out = append(out, fmt.Sprintf(`{"metric":{"labels":{%q:%q}},"points":[%s]}`, label, s.label, pts))
+			if k, ok := strings.CutPrefix(label, "metadata.system_labels."); ok {
+				out = append(out, fmt.Sprintf(`{"metric":{"labels":{}},"metadata":{"systemLabels":{%q:%q}},"points":[%s]}`, k, s.label, pts))
+			} else {
+				out = append(out, fmt.Sprintf(`{"metric":{"labels":{%q:%q}},"points":[%s]}`, strings.TrimPrefix(label, "metric.label."), s.label, pts))
+			}
 		}
 	}
 	fmt.Fprintf(w, `{"timeSeries":[%s]}`, strings.Join(out, ","))

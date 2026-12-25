@@ -14,18 +14,23 @@ func res(t *testing.T, rt *rates.Table, line string) *Bill {
 	return (&Estimator{}).Resource(strings.Fields(line), rt, Where{Project: "p"})
 }
 
-// A table with made-up VM rates (round numbers, so the arithmetic is checkable), plus the real ones.
+// withVMRates is the real table plus made-up custom N2 rates (none are in it yet).
 func withVMRates(t *testing.T) *rates.Table {
 	rt := bqTable(t)
-	var add []rates.Rate
-	for _, f := range []string{"e2", "n2", "n1"} {
-		add = append(add, rates.Rate{Key: "gce." + f + ".core", Region: "us-central1", Unit: "h", Price: 0.01, Source: "test"},
-			rates.Rate{Key: "gce." + f + ".ram", Region: "us-central1", Unit: "GiBy.h", Price: 0.001, Source: "test"})
-	}
-	add = append(add, rates.Rate{Key: "gce.n2.custom-core", Region: "us-central1", Unit: "h", Price: 0.02, Source: "test"},
-		rates.Rate{Key: "gce.n2.custom-ram", Region: "us-central1", Unit: "GiBy.h", Price: 0.002, Source: "test"})
-	rt.Add(add)
+	rt.Add([]rates.Rate{{Key: "gce.n2.custom-core", Region: "us-central1", Unit: "h", Price: 0.02, Source: "test"},
+		{Key: "gce.n2.custom-ram", Region: "us-central1", Unit: "GiBy.h", Price: 0.002, Source: "test"}})
 	return rt
+}
+
+func rate(t *testing.T, rt *rates.Table, key string) float64 {
+	r, ok := rt.Get(key, "us-central1")
+	if !ok {
+		r, ok = rt.Get(key, "global")
+	}
+	if !ok {
+		t.Fatalf("no %s", key)
+	}
+	return r.Price
 }
 
 func TestResourceKinds(t *testing.T) {
@@ -64,29 +69,37 @@ func TestMachineSpec(t *testing.T) {
 	}
 }
 
-// The four sample bills' resource parts, with the real table: no VM rates yet, so VMs and GKE
-// nodes ask and say what's missing; Cloud SQL is priced.
+// The four sample bills' resource parts, with the real table.
 func TestSampleBills(t *testing.T) {
 	rt := bqTable(t)
 	vm := res(t, rt, "gcloud compute instances create vm1 --zone=us-central1-a --machine-type=n2-standard-8")
-	if vm.Kind != "not-estimated" || !strings.Contains(vm.Reason, "gce.n2.core in us-central1") || !strings.Contains(vm.Reason, "the parts it can price") {
-		t.Errorf("VM: %s %s", vm.Kind, vm.Reason)
+	vmRate := 8*rate(t, rt, "gce.n2.core") + 32*rate(t, rt, "gce.n2.ram") + 10*rate(t, rt, "gce.pd-ssd") + rate(t, rt, "gce.ip.in-use")
+	if vm.Kind != "estimated" || math.Abs(vm.Resource.Rate-vmRate) > 1e-9 {
+		t.Errorf("VM: %s %v %s", vm.Kind, vm.Resource, vm.Reason)
 	}
 	gke := res(t, rt, "gcloud container clusters create c1 --zone=us-central1-a --num-nodes=3 --machine-type=e2-standard-4")
-	if gke.Kind != "not-estimated" || !strings.Contains(gke.Reason, "gce.e2.core") || !strings.Contains(gke.Reason, "$0.1") {
-		t.Errorf("GKE: %s %s", gke.Kind, gke.Reason)
+	node := 4*rate(t, rt, "gce.e2.core") + 16*rate(t, rt, "gce.e2.ram") + 100*rate(t, rt, "gce.pd-balanced")
+	if gke.Kind != "estimated" || math.Abs(gke.Resource.Rate-(0.10+3*node)) > 1e-9 {
+		t.Errorf("GKE: %s %v %s", gke.Kind, gke.Resource, gke.Reason)
 	}
 	sql := res(t, rt, "gcloud sql instances create db1 --tier=db-custom-4-16384 --region=us-central1 --availability-type=REGIONAL")
-	rate := 4*0.0826 + 16*0.014 + 10*0.000465753
-	if sql.Kind != "estimated" || math.Abs(sql.Resource.Rate-rate) > 1e-9 || math.Abs(sql.Expected-rate*24) > 1e-9 {
+	sqlRate := 4*0.0826 + 16*0.014 + 10*0.000465753
+	if sql.Kind != "estimated" || math.Abs(sql.Resource.Rate-sqlRate) > 1e-9 || math.Abs(sql.Expected-sqlRate*24) > 1e-9 {
 		t.Fatalf("SQL: %s %v %v %s", sql.Kind, sql.Resource, sql.Expected, sql.Reason)
 	}
 	if sql.Resource.Names[0] != "sql|p|us-central1|db1" || !strings.Contains(sql.Running, "/month while it runs") {
 		t.Errorf("%+v %s", sql.Resource, sql.Running)
 	}
 	t.Log("\n" + vm.Text() + "\n" + gke.Text() + "\n" + sql.Text())
-	if m := SortedMissing([]*Bill{vm, gke, sql}); len(m) != 4 {
-		t.Errorf("missing %v", m)
+	// A family with no rates (N4) asks and names what's missing.
+	n4 := res(t, rt, "gcloud compute instances create v --zone=us-central1-a --machine-type=n4-standard-8")
+	if n4.Kind != "not-estimated" || len(SortedMissing([]*Bill{n4})) != 2 || !strings.Contains(n4.Reason, "the parts it can price") {
+		t.Errorf("n4: %s %v %s", n4.Kind, n4.Missing, n4.Reason)
+	}
+	// GKE's default machine, e2-medium, is shared-core: priced per VM.
+	if b := res(t, rt, "gcloud container clusters create c --zone=us-central1-a"); b.Kind != "estimated" ||
+		math.Abs(b.Resource.Rate-(0.10+3*(rate(t, rt, "gce.shared.e2-medium")+100*rate(t, rt, "gce.pd-balanced")))) > 1e-9 {
+		t.Errorf("default GKE: %s %v %s", b.Kind, b.Resource, b.Reason)
 	}
 }
 
@@ -94,7 +107,7 @@ func TestVMArithmetic(t *testing.T) {
 	rt := withVMRates(t)
 	// 2 VMs, n2-standard-8 (8 vCPU, 32 GiB), 50 GiB pd-balanced, one local SSD, an external IP.
 	b := res(t, rt, "gcloud compute instances create a b --zone=us-central1-a --machine-type=n2-standard-8 --boot-disk-size=50GB --boot-disk-type=pd-balanced --local-ssd=interface=nvme")
-	per := 8*0.01 + 32*0.001 + 50*0.000136986 + 375*0.000109589 + 0.005
+	per := 8*rate(t, rt, "gce.n2.core") + 32*rate(t, rt, "gce.n2.ram") + 50*0.000136986 + 375*0.000109589 + 0.005
 	if b.Kind != "estimated" || math.Abs(b.Resource.Rate-2*per) > 1e-9 || len(b.Resource.Names) != 2 {
 		t.Fatalf("%s %v %s", b.Kind, b.Resource, b.Reason)
 	}
@@ -106,7 +119,7 @@ func TestVMArithmetic(t *testing.T) {
 	if b := (&Estimator{}).Resource(strings.Fields("gcloud compute instances create a --machine-type=n2-standard-2"), rt, Where{Zone: "us-central1-b"}); b.Kind != "estimated" {
 		t.Errorf("configured zone: %s %s", b.Kind, b.Reason)
 	}
-	for _, l := range []string{"--machine-type=n2-standard-8 --accelerator=type=nvidia-l4,count=1", "", "--machine-type=e2-medium", "--machine-type=n2-standard-8 --create-disk=size=100GB"} {
+	for _, l := range []string{"--machine-type=n2-standard-8 --accelerator=type=nvidia-l4,count=1", "", "--machine-type=n4-standard-2", "--machine-type=n2-standard-8 --create-disk=size=100GB"} {
 		if b := res(t, rt, "gcloud compute instances create a --zone=us-central1-a "+l); b.Kind != "not-estimated" {
 			t.Errorf("%q: %s", l, b.Kind)
 		}
@@ -131,7 +144,7 @@ func TestVMArithmetic(t *testing.T) {
 // GKE: --num-nodes is per zone (regional = 3 zones), autoscaling's max is the worst case, plus the fee.
 func TestGKEMultipliers(t *testing.T) {
 	rt := withVMRates(t)
-	node := 4*0.01 + 16*0.001 + 100*0.000136986
+	node := 4*rate(t, rt, "gce.e2.core") + 16*rate(t, rt, "gce.e2.ram") + 100*0.000136986
 	b := res(t, rt, "gcloud container clusters create c --zone=us-central1-a --num-nodes=3 --machine-type=e2-standard-4")
 	if math.Abs(b.Resource.Rate-(0.10+3*node)) > 1e-9 {
 		t.Errorf("zonal: %v", b.Resource.Rate)

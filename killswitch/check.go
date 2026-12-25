@@ -122,37 +122,73 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 	return c, nil
 }
 
-// metric is one usage metric the check reads and prices.
+// metric is one usage metric the check reads and prices. Every one is documented on Google's
+// public metrics list (docs.cloud.google.com/monitoring/api/metrics_gcp_*): kind, unit and labels
+// are noted beside it.
 type metric struct {
 	Type    string
 	Aligner string // ALIGN_SUM for counters, ALIGN_MEAN for gauges
 	GroupBy string // a label to keep apart (priced differently), or ""
-	// price turns one aligned point (value over period, label value) into dollars.
-	price func(c *checker, v, periodHours float64, label string) float64
+	// price turns one aligned point (value over period, label value) into dollars, or reports
+	// that it has no rate for it (then the point is listed as unpriced, never counted as $0).
+	price func(c *checker, v, periodHours float64, label string) (float64, bool)
 }
 
+const (
+	gib = 1 << 30
+	tib = 1 << 40
+)
+
 var metrics = []metric{
-	{"storage.googleapis.com/network/sent_bytes_count", "ALIGN_SUM", "", func(c *checker, v, _ float64, _ string) float64 {
-		return v / (1 << 30) * c.egress
+	// DELTA INT64 By, labels response_code, method; gcs_bucket.
+	{"storage.googleapis.com/network/sent_bytes_count", "ALIGN_SUM", "", func(c *checker, v, _ float64, _ string) (float64, bool) {
+		return v / gib * c.egress, true
 	}},
-	{"run.googleapis.com/container/billable_instance_time", "ALIGN_SUM", "", func(c *checker, v, _ float64, _ string) float64 {
-		return v * (c.cfg.RunVCPU*runVCPUSecond + c.cfg.RunGiB*runGiBSecond)
+	// DELTA DOUBLE s, no labels; cloud_run_revision and others. Priced at the configured vCPU and memory.
+	{"run.googleapis.com/container/billable_instance_time", "ALIGN_SUM", "", func(c *checker, v, _ float64, _ string) (float64, bool) {
+		cpu, ok1 := priced("run.cpu-second", regionMargin)
+		mem, ok2 := priced("run.gib-second", regionMargin)
+		return v * (c.cfg.RunVCPU*cpu + c.cfg.RunGiB*mem), ok1 && ok2
 	}},
-	{"run.googleapis.com/request_count", "ALIGN_SUM", "", func(_ *checker, v, _ float64, _ string) float64 {
-		return v * runRequest
+	// DELTA INT64 1, labels response_code, response_code_class, route; cloud_run_revision.
+	{"run.googleapis.com/request_count", "ALIGN_SUM", "", func(_ *checker, v, _ float64, _ string) (float64, bool) {
+		p, ok := priced("run.request", regionMargin)
+		return v * p, ok
 	}},
-	{"bigquery.googleapis.com/query/scanned_bytes_billed", "ALIGN_SUM", "", func(_ *checker, v, _ float64, _ string) float64 {
-		return v / (1 << 40) * bqTiB
+	// DELTA INT64 By, label priority; global. Visible up to 21,720 s (6 h) after sampling.
+	{"bigquery.googleapis.com/query/scanned_bytes_billed", "ALIGN_SUM", "", func(_ *checker, v, _ float64, _ string) (float64, bool) {
+		p, ok := priced("bq.analysis", regionMargin)
+		return v / tib * p, ok
 	}},
-	{"compute.googleapis.com/instance/uptime", "ALIGN_SUM", "metric.label.machine_type", func(_ *checker, v, _ float64, mt string) float64 {
-		h, _ := machineHour(mt)
-		return v / 3600 * h
+	// DELTA DOUBLE s{uptime}, metric label instance_name only; gce_instance. The machine type is a
+	// metadata system label (metadata.system_labels.machine_type), which Google documents for
+	// filters; that groupByFields takes it isn't stated on a public page. If the answer lacks it,
+	// the hours are unpriced (a warning), never $0. GKE and Dataproc nodes are VMs: counted here
+	// only.
+	{"compute.googleapis.com/instance/uptime", "ALIGN_SUM", "metadata.system_labels.machine_type", func(_ *checker, v, _ float64, mt string) (float64, bool) {
+		h, ok := machineHour(mt)
+		return v / 3600 * h, ok
 	}},
-	{"cloudsql.googleapis.com/database/cpu/reserved_cores", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) float64 {
-		return v * hours * sqlVCPUHour * sqlHA
+	// GAUGE INT64 By, labels device_name, storage_type; gce_instance. Disks attached to VMs
+	// (GKE nodes' too); detached disks aren't seen.
+	{"compute.googleapis.com/instance/disk/provisioning/size", "ALIGN_MEAN", "metric.label.storage_type", func(_ *checker, v, hours float64, st string) (float64, bool) {
+		p, ok := priced("gce."+st, regionMargin)
+		return v / gib * hours * p, ok
 	}},
-	{"cloudsql.googleapis.com/database/memory/quota", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) float64 {
-		return v / (1 << 30) * hours * sqlGiBHour * sqlHA
+	// GAUGE DOUBLE 1, no labels; cloudsql_database. Priced as highly available.
+	{"cloudsql.googleapis.com/database/cpu/reserved_cores", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
+		p, ok := priced("sql.enterprise.core.ha", 1)
+		return v * hours * p, ok
+	}},
+	// GAUGE INT64 By, no labels; cloudsql_database.
+	{"cloudsql.googleapis.com/database/memory/quota", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
+		p, ok := priced("sql.enterprise.ram.ha", 1)
+		return v / gib * hours * p, ok
+	}},
+	// GAUGE INT64 By, no labels; cloudsql_database. Priced as SSD, highly available.
+	{"cloudsql.googleapis.com/database/disk/quota", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
+		p, ok := priced("sql.ssd.ha", 1)
+		return v / gib * hours * p, ok
 	}},
 }
 
@@ -205,6 +241,9 @@ type spend struct {
 	ByMetric map[string]float64 `json:"byMetric"`
 	Failed   []string           `json:"failed,omitempty"`
 	Buckets  []bucketCost       `json:"buckets,omitempty"` // storage requests by bucket, dearest first
+	// Unpriced: usage the check has no rate for, by metric and label, in the metric's own unit
+	// summed over the month. Not counted, never $0, never a reason to switch off: a warning.
+	Unpriced map[string]float64 `json:"unpriced,omitempty"`
 }
 
 func (s *spend) add(metric string, v float64) {
@@ -227,8 +266,14 @@ func (c *checker) month(project string, start, end time.Time) spend {
 			s.Failed = append(s.Failed, m.Type+": "+err.Error())
 			continue
 		}
-		for _, v := range pts {
+		for _, v := range pts.dollars {
 			s.add(m.Type, v)
+		}
+		for k, v := range pts.unpriced {
+			if s.Unpriced == nil {
+				s.Unpriced = map[string]float64{}
+			}
+			s.Unpriced[k] += v
 		}
 	}
 	return s
@@ -242,6 +287,9 @@ type tsList struct {
 		Resource struct {
 			Labels map[string]string `json:"labels"`
 		} `json:"resource"`
+		Metadata struct {
+			SystemLabels map[string]any `json:"systemLabels"`
+		} `json:"metadata"`
 		Points []struct {
 			Interval struct {
 				Start string `json:"startTime"`
@@ -319,6 +367,11 @@ func (c *checker) raw(project, filter, aligner string, groupBy []string, start, 
 			for k, v := range ts.Metric.Labels {
 				rs.Labels[k] = v
 			}
+			for k, v := range ts.Metadata.SystemLabels {
+				if s, ok := v.(string); ok {
+					rs.Labels[k] = s
+				}
+			}
 			key, _ := json.Marshal(rs.Labels)
 			seen[string(key)] = true
 			for _, p := range ts.Points {
@@ -349,25 +402,44 @@ func (c *checker) raw(project, filter, aligner string, groupBy []string, start, 
 	return out, nil
 }
 
-// query reads one metric for one project and prices each aligned point: dollars by the point's
-// end time.
-func (c *checker) query(project string, m metric, start, end time.Time, period time.Duration) (map[time.Time]float64, error) {
+// priced is one metric's month: dollars by point end time, and unpriced quantities by label.
+type pricedPoints struct {
+	dollars  map[time.Time]float64
+	unpriced map[string]float64
+}
+
+// query reads one metric for one project and prices each aligned point.
+func (c *checker) query(project string, m metric, start, end time.Time, period time.Duration) (pricedPoints, error) {
 	var groupBy []string
 	if m.GroupBy != "" {
 		groupBy = []string{m.GroupBy}
 	}
+	out := pricedPoints{dollars: map[time.Time]float64{}, unpriced: map[string]float64{}}
 	series, err := c.raw(project, `metric.type = "`+m.Type+`"`, m.Aligner, groupBy, start, end, period)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	label := strings.TrimPrefix(m.GroupBy, "metric.label.")
-	out := map[time.Time]float64{}
+	label := m.GroupBy[strings.LastIndex(m.GroupBy, ".")+1:]
 	for _, ts := range series {
 		for _, p := range ts.Points {
-			out[p.End] += m.price(c, p.Value, p.Hours, ts.Labels[label])
+			d, ok := m.price(c, p.Value, p.Hours, ts.Labels[label])
+			if !ok {
+				if p.Value != 0 {
+					out.unpriced[m.Type+" "+orNone(ts.Labels[label])] += p.Value
+				}
+				continue
+			}
+			out.dollars[p.End] += d
 		}
 	}
 	return out, nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(no label)"
+	}
+	return s
 }
 
 func pacific() *time.Location {
@@ -410,6 +482,9 @@ func (h *Handler) Check() error {
 		total.Buckets = append(total.Buckets, mtd.Buckets...)
 		if len(mtd.Failed) > 0 {
 			h.log("WARNING", "check: Monitoring queries failed; the estimate leaves them out", map[string]any{"project": p, "failed": mtd.Failed})
+		}
+		if len(mtd.Unpriced) > 0 {
+			h.log("WARNING", "check: usage with no rate in gcost's table; not counted, and never a reason to switch off (the budgets still see it)", map[string]any{"project": p, "unpriced": mtd.Unpriced})
 		}
 		b := h.Checks.Budget[p]
 		f := map[string]any{"project": p, "mode": h.Mode, "monthToDate": mtd, "budget": b, "ratesChecked": RatesChecked}

@@ -407,13 +407,14 @@ func sizeGiB(s string, unit float64) (float64, bool) {
 
 // Machine types: family-shape-vCPUs, or [family-]custom-vCPUs-MiB[-ext].
 var (
-	predefined = regexp.MustCompile(`^(e2|n2|n2d|n1|c3|c3d|n4|c4)-(standard|highmem|highcpu)-(\d+)$`)
+	predefined = regexp.MustCompile(`^(e2|n2|n2d|n1|t2d|c3|c3d|n4|c4)-(standard|highmem|highcpu)-(\d+)$`)
 	customType = regexp.MustCompile(`^(?:(e2|n2|n2d|n1)-)?custom-(\d+)-(\d+)(-ext)?$`)
 	ramPerCPU  = map[string]map[string]float64{
 		"n1":  {"standard": 3.75, "highmem": 6.5, "highcpu": 0.9},
 		"e2":  {"standard": 4, "highmem": 8, "highcpu": 1},
 		"n2":  {"standard": 4, "highmem": 8, "highcpu": 1},
 		"n2d": {"standard": 4, "highmem": 8, "highcpu": 1},
+		"t2d": {"standard": 4},
 		"c3":  {"standard": 4, "highmem": 8, "highcpu": 2},
 		"c3d": {"standard": 4, "highmem": 8, "highcpu": 2},
 		"n4":  {"standard": 4, "highmem": 8, "highcpu": 2},
@@ -442,16 +443,20 @@ func MachineSpec(t string) (family string, cpus, ram float64, custom, ok bool) {
 // vm prices n VMs (n is expected; worstN the most): cores, memory, boot disk.
 func (c *priceCtx) vm(label, machine string, n, worstN float64, diskSize float64, diskType string) {
 	fam, cpus, ram, custom, ok := MachineSpec(machine)
-	if !ok {
-		c.unknown = append(c.unknown, "gcost can't size machine type "+machine+" (shared-core, extended memory, or a family it doesn't know)")
-		return
+	_, shared := c.rt.Get("gce.shared."+machine, c.w.Region)
+	switch {
+	case ok:
+		core, mem := "gce."+fam+".core", "gce."+fam+".ram"
+		if custom {
+			core, mem = "gce."+fam+".custom-core", "gce."+fam+".custom-ram"
+		}
+		c.charge(fmt.Sprintf("%s: %g × %s, vCPUs", label, n, machine), core, c.w.Region, n*cpus, worstN*cpus, "vCPU")
+		c.charge(fmt.Sprintf("%s: %g × %s, memory", label, n, machine), mem, c.w.Region, n*ram, worstN*ram, "GiB")
+	case shared:
+		c.charge(fmt.Sprintf("%s: %g × %s (shared core)", label, n, machine), "gce.shared."+machine, c.w.Region, n, worstN, "VM")
+	default:
+		c.unknown = append(c.unknown, "gcost can't size machine type "+machine+" (extended memory, accelerators, or a family it doesn't know)")
 	}
-	core, mem := "gce."+fam+".core", "gce."+fam+".ram"
-	if custom {
-		core, mem = "gce."+fam+".custom-core", "gce."+fam+".custom-ram"
-	}
-	c.charge(fmt.Sprintf("%s: %g × %s, vCPUs", label, n, machine), core, c.w.Region, n*cpus, worstN*cpus, "vCPU")
-	c.charge(fmt.Sprintf("%s: %g × %s, memory", label, n, machine), mem, c.w.Region, n*ram, worstN*ram, "GiB")
 	if diskSize > 0 {
 		c.charge(fmt.Sprintf("%s: %g × %g GiB %s boot disk", label, n, diskSize, diskType), "gce."+diskType, c.w.Region, n*diskSize, worstN*diskSize, "GiB")
 	}
