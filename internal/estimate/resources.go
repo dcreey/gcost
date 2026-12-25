@@ -29,7 +29,8 @@ var (
 		"get-serial-port-output connect-to-serial-port print-access-token print-identity-token")
 	stopWords   = set("stop suspend delete remove")
 	changeWords = set("create create-auto deploy start resume resize update patch scale set-machine-type clone " +
-		"restore import submit execute run failover deploy-model upgrade enable-ha promote-replica add-iam-member")
+		"restore import submit execute run failover deploy-model upgrade enable-ha promote-replica add-iam-member " +
+		"replace up update-traffic apply")
 	// Kinds gcost knows are billed but has no prices for.
 	askKinds = []string{"compute instances start", "compute instances resume", "compute instances set-machine-type",
 		"compute instance-groups managed create", "compute instance-groups managed resize", "container clusters resize",
@@ -110,8 +111,9 @@ func parseGcloud(argv []string) gcloudArgs {
 }
 
 // isCommandWord: gcloud's command words come first; the first word after a verb is an argument.
+// The first word is always a group (`gcloud run`, `gcloud deploy`), never a verb.
 func isCommandWord(path []string, w string) bool {
-	if len(path) == 0 {
+	if len(path) <= 1 {
 		return true
 	}
 	last := path[len(path)-1]

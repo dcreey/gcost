@@ -236,3 +236,36 @@ func TestDeleteKeysMatchCreates(t *testing.T) {
 		t.Errorf("cluster delete: %v ends %v", pool, d)
 	}
 }
+
+// `gcloud run` and `gcloud deploy` are groups, not verbs: their reads are free, and their creates,
+// deploys and updates still ask.
+func TestRunAndDeployGroups(t *testing.T) {
+	for l, want := range map[string]string{
+		"gcloud run services list":                                  "free",
+		"gcloud run services list --project=p --region=us-central1": "free",
+		"gcloud run services describe web --region us-central1":     "free",
+		"gcloud run revisions list --service web":                   "free",
+		"gcloud run jobs executions list --job j":                   "free",
+		"gcloud run services logs read web":                         "free",
+		"gcloud run domain-mappings list":                           "free",
+		"gcloud deploy releases list --delivery-pipeline=x":         "free",
+		"gcloud builds list":                                        "free",
+		"gcloud run services delete web":                            "free",
+		"gcloud run deploy web --image=x":                           "ask",
+		"gcloud run services update web --memory=1Gi":               "ask",
+		"gcloud run services replace service.yaml":                  "ask",
+		"gcloud run services update-traffic web --to-latest":        "ask",
+		"gcloud run jobs create j --image=x":                        "ask",
+		"gcloud run jobs execute j":                                 "ask",
+		"gcloud run jobs deploy j --image=x":                        "ask",
+		"gcloud run worker-pools deploy w --image=x":                "ask",
+		"gcloud run compose up":                                     "ask",
+		"gcloud builds submit .":                                    "ask",
+		"gcloud deploy releases create r --delivery-pipeline=x":     "ask",
+		"gcloud deploy apply --file=pipeline.yaml":                  "ask",
+	} {
+		if k := ResourceKind(strings.Fields(l)); k != want {
+			t.Errorf("%s: %s, want %s", l, k, want)
+		}
+	}
+}
