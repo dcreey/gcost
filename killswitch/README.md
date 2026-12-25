@@ -16,11 +16,17 @@ Two triggers, one action:
      - for a project's own budget, that project;
      - for the total budget, every listed project.
 2. **The usage check.** Cloud Scheduler calls the service at `/check` every 15 minutes (`--check-interval`). It reads Cloud Monitoring usage metrics for each listed project. These lag minutes, not hours. It prices them with gcost's own price data, and unlinks billing when any of these is true:
-   - **Burn rate:** the last hour's estimate is over `CHECK_BURN` (default $5).
+   - **Burn rate:** the last hour's estimate is over `CHECK_BURN` (default $2).
    - **Month to date:** the estimate is over the project's budget.
    - **Projected month:** month to date, plus the last hour's rate for the hours left, is over the budget × `CHECK_FACTOR` (default 2).
 
-   Month to date is read once an hour, on the first check of the hour. The burn rate is read on every check. Every check logs its estimate and the figures behind it, so you can tune false positives before arming.
+   Every check reads both the last hour and month to date. Each check logs its estimate and the figures behind it, so you can tune false positives before arming.
+
+   **Why the check exists: billing data lags, usage metrics don't.** In December 2026 a project wrote about 85,000 objects an hour to an Archive bucket: 685,682 writes on 23 Dec, $34 on the bill.
+   - A day later Monitoring showed every write, but no budget message had arrived.
+   - Budgets alone would have let it run for many hours.
+   - `incident_test.go` replays it against these defaults. The first check, 13 minutes in, alerts on the projected month ($1.84 in that hour, projected $388 against 2 × $10). The burn limit alone would fire at 28 minutes.
+   - With the old settings ($5 burn limit, month to date read once an hour) it took 43 minutes. That was only because the check prices every write at the dearest Class A price ($0.10 per 1,000, multi-region Archive). At the bucket's real price (about $0.05 per 1,000) the old $5 limit would never have fired.
 
 **The action: unlink billing.** The service calls `PUT https://cloudbilling.googleapis.com/v1/projects/{id}/billingInfo` with `{"billingAccountName": ""}`, using its service account's token from the metadata server.
 - It skips a project that is already unlinked, so duplicate Pub/Sub deliveries are harmless.
@@ -165,7 +171,7 @@ The guard project's own cost counts toward the total budget. Prices are from Goo
 | Pub/Sub | 9 budgets × several notifications a day ≈ 15,000 small messages a month | 10 GiB a month | $0 |
 | Cloud Run | ≈ 2,900 checks + ≈ 15,000 pushes a month; at 0.08 vCPU and 128 MiB, ≈ 5,000 vCPU-seconds | 2 million requests, 180,000 vCPU-s, 360,000 GiB-s a month | $0 |
 | Cloud Scheduler | 1 job | 3 jobs per billing account | $0 |
-| Cloud Monitoring reads | billed per time series returned; ≈ 64 queries per check, ≈ 128 on the hourly check; for 8 projects ≈ 520,000 series a month (at most ≈ 750,000 if each project uses many storage methods and machine types) | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
+| Cloud Monitoring reads | billed per time series returned. For 8 projects, each check makes 128 queries (8 metrics × 8 projects × last hour and month to date). A live check returned 64 series for the hour window, and the day-aligned month window returns as many. That's ≈ 128 series a check, × 2,920 checks a month ≈ 375,000 series. Each extra storage method or machine type a project uses adds 2 series a check (≈ 5,800 a month), so the free million allows about 100 more. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
 | Cloud Build | about 3 minutes per deploy | 2,500 build-minutes a month | $0 |
 | Artifact Registry | 2 images of about 20 MB (cleanup policy keeps 2) | 0.5 GB | $0 |
 | Cloud Storage | uploaded source (`.gcloudignore` keeps it to a few hundred KB per deploy) in us-central1 | 5 GB-months in US regions | $0 |

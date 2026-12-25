@@ -73,7 +73,7 @@ func setupCheck(t *testing.T, mode string, at time.Time) (*Handler, *fakeGoogle,
 	return h, g, mon, &logs
 }
 
-var checkAt = time.Date(2026, 12, 24, 18, 5, 0, 0, time.UTC) // first check of the hour: month to date read too
+var checkAt = time.Date(2026, 12, 24, 18, 5, 0, 0, time.UTC)
 
 func TestQuietUsageDoesNothing(t *testing.T) {
 	h, g, mon, logs := setupCheck(t, "armed", checkAt)
@@ -98,7 +98,7 @@ func TestQuietUsageDoesNothing(t *testing.T) {
 
 func TestStorageWriteBurstUnlinks(t *testing.T) {
 	for _, mode := range []string{"dry-run", "armed"} {
-		h, g, mon, logs := setupCheck(t, mode, checkAt.Add(20*time.Minute)) // not the first check: burn rate only
+		h, g, mon, logs := setupCheck(t, mode, checkAt.Add(20*time.Minute))
 		// 200,000 writes in the hour, priced as the dearest Class A (Archive multi-region): $10+.
 		mon.values["p2"] = map[string][]series{"storage.googleapis.com/api/request_count": {{"WriteObject", 200_000}, {"DeleteObject", 1e6}}}
 		mon.values["guard"] = mon.values["p2"]
@@ -113,7 +113,7 @@ func TestStorageWriteBurstUnlinks(t *testing.T) {
 				t.Fatalf("armed: %v %v", g.calls, g.enabled)
 			}
 		}
-		if !strings.Contains(logs.String(), "over the burn limit") || !strings.Contains(logs.String(), `"monthToDateRead":false`) {
+		if !strings.Contains(logs.String(), "over the burn limit") {
 			t.Fatalf("logs:\n%s", logs)
 		}
 	}
@@ -175,7 +175,7 @@ func TestCheckFromEnv(t *testing.T) {
 	t.Setenv("PROJECT_BUDGET", "20,p2=50")
 	t.Setenv("CHECK_INTERVAL", "30m")
 	c, err := checkFromEnv([]string{"p1", "p2"})
-	if err != nil || c.Budget["p1"] != 20 || c.Budget["p2"] != 50 || c.Interval != 30*time.Minute || c.Burn != 5 {
+	if err != nil || c.Budget["p1"] != 20 || c.Budget["p2"] != 50 || c.Interval != 30*time.Minute || c.Burn != 2 {
 		t.Fatalf("%+v %v", c, err)
 	}
 	t.Setenv("CHECK_BURN", "-1")

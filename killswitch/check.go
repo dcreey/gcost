@@ -30,7 +30,7 @@ type CheckConfig struct {
 	Burn       float64            // trigger: estimated cost in the last hour above this (per project)
 	Budget     map[string]float64 // each project's monthly budget
 	Factor     float64            // trigger: projected month above budget × Factor
-	Interval   time.Duration      // how often Scheduler calls /check (month-to-date is read once an hour)
+	Interval   time.Duration      // how often Scheduler calls /check
 	RunVCPU    float64            // Cloud Run vCPUs per instance (the metrics don't say)
 	RunGiB     float64            // Cloud Run memory per instance, GiB
 }
@@ -38,7 +38,7 @@ type CheckConfig struct {
 // checkFromEnv reads CHECK_BURN (default 5), PROJECT_BUDGET (default 10, or "p1=10,p2=20"),
 // CHECK_FACTOR (default 2), CHECK_INTERVAL (default 15m), RUN_VCPU (1), RUN_GIB (1).
 func checkFromEnv(projects []string) (*CheckConfig, error) {
-	c := &CheckConfig{Monitoring: "https://monitoring.googleapis.com", Burn: 5, Factor: 2, Interval: 15 * time.Minute,
+	c := &CheckConfig{Monitoring: "https://monitoring.googleapis.com", Burn: 2, Factor: 2, Interval: 15 * time.Minute,
 		RunVCPU: 1, RunGiB: 1, Budget: map[string]float64{}}
 	num := func(k string, dst *float64) error {
 		if v := os.Getenv(k); v != "" {
@@ -315,9 +315,9 @@ func (h *Handler) Check() error {
 	pt := pacific()
 	n := now.In(pt)
 	monthStart := time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, pt)
-	// Month to date costs a query per metric per project too, so it's read once an hour (on the
-	// first check of the hour); the burn rate is read on every check.
-	readMTD := now.Sub(now.Truncate(time.Hour)) < h.Checks.Interval
+	// Month to date is read on every check: a day-aligned query returns as many time series as
+	// the hourly one, so it doubles the read, well inside Monitoring's free allowance. Reading it
+	// once an hour let a runaway run up to an hour before the projection saw it.
 	var transient bool
 	projects := append([]string(nil), h.Projects...)
 	sort.Strings(projects)
@@ -335,17 +335,15 @@ func (h *Handler) Check() error {
 		if hour.Total > h.Checks.Burn {
 			reasons = append(reasons, fmt.Sprintf("last hour $%.2f is over the burn limit $%.2f", hour.Total, h.Checks.Burn))
 		}
-		if readMTD {
-			mtd := c.window(p, monthStart, now, 24*time.Hour)
-			proj := Projected(mtd.Total, hour.Total, now)
-			f["monthToDate"], f["projectedMonth"] = mtd, proj
-			b := h.Checks.Budget[p]
-			if mtd.Total > b {
-				reasons = append(reasons, fmt.Sprintf("month to date $%.2f is over the budget $%.2f", mtd.Total, b))
-			}
-			if len(mtd.Failed) == 0 && len(hour.Failed) == 0 && proj > b*h.Checks.Factor {
-				reasons = append(reasons, fmt.Sprintf("projected month $%.2f is over %.1f × the budget $%.2f", proj, h.Checks.Factor, b))
-			}
+		mtd := c.window(p, monthStart, now, 24*time.Hour)
+		proj := Projected(mtd.Total, hour.Total, now)
+		f["monthToDate"], f["projectedMonth"] = mtd, proj
+		b := h.Checks.Budget[p]
+		if mtd.Total > b {
+			reasons = append(reasons, fmt.Sprintf("month to date $%.2f is over the budget $%.2f", mtd.Total, b))
+		}
+		if len(mtd.Failed) == 0 && len(hour.Failed) == 0 && proj > b*h.Checks.Factor {
+			reasons = append(reasons, fmt.Sprintf("projected month $%.2f is over %.1f × the budget $%.2f", proj, h.Checks.Factor, b))
 		}
 		if len(reasons) == 0 {
 			h.log("INFO", "check: within limits", f)
@@ -357,7 +355,7 @@ func (h *Handler) Check() error {
 			transient = true
 		}
 	}
-	h.log("INFO", "check: done", map[string]any{"monitoringQueries": c.queries, "timeSeriesReturned": c.series, "monthToDateRead": readMTD})
+	h.log("INFO", "check: done", map[string]any{"monitoringQueries": c.queries, "timeSeriesReturned": c.series})
 	if transient {
 		return errTransient
 	}
