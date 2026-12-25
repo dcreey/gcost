@@ -1,0 +1,18 @@
+# `gcloud run deploy --source=.` (killswitch/setup.sh) uploads only what the kill switch is built
+# from: its own code, gcost's price file and the two packages that read it. Nothing else leaves
+# the machine.
+*
+!go.mod
+!data/
+!data/embed.go
+!data/prices.json
+!data/ops.yaml
+!internal/
+!internal/catalog/
+!internal/catalog/catalog.go
+!internal/pricing/
+!internal/pricing/pricing.go
+!killswitch/
+!killswitch/main.go
+!killswitch/check.go
+!killswitch/rates.go

@@ -33,3 +33,15 @@
   done_when: { path: data/ops.yaml, match: 'gcloudVersion' }
   est_time: 45m
   est_cost: $0
+
+- id: killswitch-retest
+  what: "Re-test the billing kill switch on a throwaway project, and re-check its rates (killswitch/rates.go)"
+  why_manual: "Firing it means unlinking billing from a real (throwaway) project, which only the owner approves; Google's prices and APIs change"
+  schedule: { months: [1], day: 15 }
+  lead_days: 14
+  who: owner+agent
+  agent_prompt: "In ~/dev/gcost, ask the owner for a throwaway project first. Print the plan with sh killswitch/setup.sh --test THROWAWAY and show it to the owner; run it with --apply only after they approve. Watch the service's logs for 'would unlink' (dry-run) or 'billing unlinked' (armed), then run --remove-test THROWAWAY --apply and re-link the project if the owner wants. Compare the rates in killswitch/rates.go with Google's pricing pages, update them and RatesChecked, run go test ./..., and commit. Don't push."
+  done_when: { path: killswitch/rates.go, match: 'RatesChecked' }
+  est_time: 1h
+  est_cost: "$0.01 or less (a $0.01 budget on a throwaway project)"
+  confirm: "Which throwaway project to use, and whether the service is armed"

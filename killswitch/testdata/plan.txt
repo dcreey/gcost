@@ -1,0 +1,107 @@
+Plan only: nothing runs. Add --apply to run these commands, in order.
+1. Create the guard project, which runs the kill switch and is never switched off
+   gcloud projects create gcost-killswitch-guard '--name=gcost kill switch'
+2. Link the guard project to the billing account (it uses only free tiers; see README, Running cost)
+   gcloud billing projects link gcost-killswitch-guard --billing-account=BILLING_ACCOUNT
+3. Turn on the APIs it needs (enabling an API is free)
+   gcloud services enable billingbudgets.googleapis.com cloudbilling.googleapis.com pubsub.googleapis.com run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com iam.googleapis.com monitoring.googleapis.com cloudscheduler.googleapis.com --project=gcost-killswitch-guard
+4. Read the guard project's number (for the Pub/Sub service agent)
+   PROJECT_NUMBER=$(gcloud projects describe gcost-killswitch-guard '--format=value(projectNumber)')
+5. The service's own identity: it reads billing and usage and unlinks billing
+   gcloud iam service-accounts create killswitch-run --project=gcost-killswitch-guard '--display-name=gcost kill switch'
+6. The identity Pub/Sub and Scheduler use to call the service (and nothing else)
+   gcloud iam service-accounts create killswitch-invoker --project=gcost-killswitch-guard '--display-name=gcost kill switch invoker'
+7. Let the service account act on P1: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P1 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+8. Let the service account act on P1: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P1 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+9. Let the service account act on P1: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P1 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+10. Let the service account act on P2: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P2 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+11. Let the service account act on P2: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P2 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+12. Let the service account act on P2: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P2 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+13. Let the service account act on P3: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P3 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+14. Let the service account act on P3: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P3 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+15. Let the service account act on P3: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P3 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+16. Let the service account act on P4: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P4 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+17. Let the service account act on P4: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P4 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+18. Let the service account act on P4: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P4 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+19. Let the service account act on P5: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P5 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+20. Let the service account act on P5: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P5 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+21. Let the service account act on P5: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P5 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+22. Let the service account act on P6: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P6 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+23. Let the service account act on P6: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P6 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+24. Let the service account act on P6: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P6 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+25. Let the service account act on P7: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P7 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+26. Let the service account act on P7: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P7 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+27. Let the service account act on P7: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P7 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+28. Let the service account act on P8: roles/billing.projectManager (see README, Permissions)
+   gcloud projects add-iam-policy-binding P8 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.projectManager --condition=None --quiet
+29. Let the service account act on P8: roles/browser (see README, Permissions)
+   gcloud projects add-iam-policy-binding P8 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/browser --condition=None --quiet
+30. Let the service account act on P8: roles/monitoring.viewer (see README, Permissions)
+   gcloud projects add-iam-policy-binding P8 --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/monitoring.viewer --condition=None --quiet
+31. Billing Account Viewer for the service account: Google lists it for disabling billing (read-only)
+   gcloud billing accounts add-iam-policy-binding BILLING_ACCOUNT --member=serviceAccount:killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/billing.viewer
+32. The topic budgets publish to
+   gcloud pubsub topics create killswitch-budgets --project=gcost-killswitch-guard
+33. A dead-letter topic for messages the service can't take after 5 tries
+   gcloud pubsub topics create killswitch-dead-letter --project=gcost-killswitch-guard
+34. Keep dead letters 7 days to look at (a pull subscription; nothing reads it automatically)
+   gcloud pubsub subscriptions create killswitch-dead-letter-hold --topic=killswitch-dead-letter --project=gcost-killswitch-guard --message-retention-duration=7d
+35. The image repository for the service
+   gcloud artifacts repositories create cloud-run-source-deploy --repository-format=docker --location=us-central1 --project=gcost-killswitch-guard
+36. Keep only the last 2 images, so storage stays inside the free 0.5 GB
+   gcloud artifacts repositories set-cleanup-policies cloud-run-source-deploy --location=us-central1 --project=gcost-killswitch-guard --policy=killswitch/cleanup-policy.json --no-dry-run
+37. Build and deploy the service: private, at most 1 instance, none when idle, the smallest size, in dry-run
+   gcloud run deploy killswitch --source=. --region=us-central1 --project=gcost-killswitch-guard --set-build-env-vars=GOOGLE_BUILDABLE=./killswitch --service-account=killswitch-run@gcost-killswitch-guard.iam.gserviceaccount.com --no-allow-unauthenticated --min-instances=0 --max-instances=1 --cpu=0.08 --memory=128Mi --concurrency=1 --timeout=120 '--set-env-vars=^@^KILL_MODE=dry-run@GUARD_PROJECT=gcost-killswitch-guard@PROJECTS=P1,P2,P3,P4,P5,P6,P7,P8@PROJECT_BUDGET=10@CHECK_INTERVAL=15m' --quiet
+38. Read the service's address
+   URL=$(gcloud run services describe killswitch --region=us-central1 --project=gcost-killswitch-guard '--format=value(status.url)')
+39. Only the invoker may call the service
+   gcloud run services add-iam-policy-binding killswitch --region=us-central1 --project=gcost-killswitch-guard --member=serviceAccount:killswitch-invoker@gcost-killswitch-guard.iam.gserviceaccount.com --role=roles/run.invoker
+40. Push budget messages to the service with the invoker's OIDC token; 5 tries, then dead letter
+   gcloud pubsub subscriptions create killswitch-push --topic=killswitch-budgets --project=gcost-killswitch-guard --push-endpoint=https://SERVICE_URL/ --push-auth-service-account=killswitch-invoker@gcost-killswitch-guard.iam.gserviceaccount.com --ack-deadline=60 --dead-letter-topic=killswitch-dead-letter --max-delivery-attempts=5 --min-retry-delay=10s --max-retry-delay=600s
+41. Let Pub/Sub's service agent move failed messages to the dead-letter topic
+   gcloud pubsub topics add-iam-policy-binding killswitch-dead-letter --project=gcost-killswitch-guard --member=serviceAccount:service-PROJECT_NUMBER@gcp-sa-pubsub.iam.gserviceaccount.com --role=roles/pubsub.publisher
+42. ... and take them off the push subscription
+   gcloud pubsub subscriptions add-iam-policy-binding killswitch-push --project=gcost-killswitch-guard --member=serviceAccount:service-PROJECT_NUMBER@gcp-sa-pubsub.iam.gserviceaccount.com --role=roles/pubsub.subscriber
+43. The usage check, every 15m, with the invoker's OIDC token (1 job; 3 are free per billing account)
+   gcloud scheduler jobs create http killswitch-check --location=us-central1 --project=gcost-killswitch-guard '--schedule=*/15 * * * *' --uri=https://SERVICE_URL/check --http-method=POST --oidc-service-account-email=killswitch-invoker@gcost-killswitch-guard.iam.gserviceaccount.com --oidc-token-audience=https://SERVICE_URL --attempt-deadline=120s --max-retry-attempts=0
+44. Monthly budget of 10 USD for P1: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P1' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P1 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+45. Monthly budget of 10 USD for P2: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P2' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P2 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+46. Monthly budget of 10 USD for P3: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P3' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P3 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+47. Monthly budget of 10 USD for P4: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P4' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P4 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+48. Monthly budget of 10 USD for P5: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P5' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P5 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+49. Monthly budget of 10 USD for P6: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P6' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P6 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+50. Monthly budget of 10 USD for P7: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P7' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P7 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+51. Monthly budget of 10 USD for P8: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch: P8' --budget-amount=10USD --calendar-period=month --filter-projects=projects/P8 --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+52. Monthly budget of 25 USD for the whole billing account: emails at 50% and 90%, the service acts at 100%
+   gcloud billing budgets create --billing-account=BILLING_ACCOUNT '--display-name=gcost-killswitch total' --budget-amount=25USD --calendar-period=month --credit-types-treatment=exclude-all-credits --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --notifications-rule-pubsub-topic=projects/gcost-killswitch-guard/topics/killswitch-budgets
+53. Read the budgets back to check their amounts
+   BUDGETS=$(gcloud billing budgets list --billing-account=BILLING_ACCOUNT '--filter=displayName~'\''^gcost-killswitch'\''' '--format=value(displayName,amount.specifiedAmount.units,amount.specifiedAmount.currencyCode)')

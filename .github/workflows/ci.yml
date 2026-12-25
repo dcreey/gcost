@@ -36,6 +36,8 @@ jobs:
         run: 'go vet ./... && go vet -tags e2e ./e2e && go vet -tags emulator ./emulator'
       - name: 'Unit tests'
         run: 'go test -race -count=1 ./...'
+      - name: 'shellcheck the kill switch setup'
+        run: 'shellcheck -s sh killswitch/setup.sh'
       - name: 'Build'
         run: 'go build -trimpath -o gcost .'
       - name: 'The photo-backup example still prices as documented'

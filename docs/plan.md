@@ -39,6 +39,8 @@ gcost puts the price in front of the command: `gcost <gcloud storage args>` prin
   - Two variables exist for the integration tests: `GCOST_NOW` fixes the clock, and `GCOST_MONITORING_URL` points Monitoring lookups at a server on 127.0.0.1 or localhost (nothing else is accepted, so the access token never leaves the machine).
 - gcost never lists a bucket and never reads or writes an object to make an estimate. Its own lookups are one `buckets.get` (Class B) per bucket, one `objects.get` for a single named object, and Cloud Monitoring reads, which are free up to 1 million time series a month. They show on the bill as "gcost's lookup".
 
+- **Billing kill switch (December 2026).** gcost prices commands; it can't see what runs elsewhere. `killswitch/` is the backstop, inside gcost and GCP-only (AWS and Azure have native budget actions to document, not code to write). It follows Google's documented pattern (budget → Pub/Sub → a private Cloud Run service that unlinks billing) and adds a 15-minute usage check from Cloud Monitoring, priced with gcost's price data, because budget data lags hours and usage metrics lag minutes. Dry-run first, armed by the owner; per-project grants only; the guard project is never switched off; budgets count cost before credits so they never fire late; every part sits in a free tier (killswitch/README.md, Running cost). `setup.sh` plans by default and is tested against a fake gcloud; nothing in the tests reaches Google.
+
 ## How an estimate is made
 
 1. **Parse** (`internal/parse`). Accepts `gcloud storage cp ...`, `storage cp ...` or `cp ...`, with gcloud's global flags and short-flag clusters (`-rn`). Unknown flags are kept and reported as "not estimated". The rest of the estimate still goes ahead.

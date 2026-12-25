@@ -165,6 +165,10 @@ Spend is counted by expected cost. `gcost spend` also shows the worst case. Wind
 - least-privilege credentials, and Google Cloud budgets and alerts
 - how to check it's working
 
+## Billing kill switch
+
+gcost prices commands before they run. [`killswitch/`](killswitch/README.md) is a backstop for everything else: a small Cloud Run service that unlinks billing from a Google Cloud project when it runs away. It acts on a monthly budget per project plus a total for the billing account, and on a usage check every 15 minutes that reads Cloud Monitoring (minutes behind, where budgets are hours behind). It starts in dry-run, never touches the project it runs in, and costs $0 within Google's free tiers. `sh killswitch/setup.sh` prints the plan; nothing runs without `--apply`.
+
 ## Works with limited permissions
 
 gcost never stops you because it couldn't look something up, and it never lists your bucket to find out. Listing is billed. For each thing it can't read, it falls back, says what it assumed, and lowers its confidence:

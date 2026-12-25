@@ -1,0 +1,161 @@
+# Billing kill switch
+
+A small Cloud Run service that **unlinks billing** from a Google Cloud project that runs away, so it stops costing money. It follows Google's documented pattern, [Disable billing usage with notifications](https://docs.cloud.google.com/billing/docs/how-to/disable-billing-with-notifications), and adds a usage check every 15 minutes.
+
+**It's a backstop, not a cap.** Google's cost data runs hours behind real spend, sometimes more than a day. Anything spent before the switch fires is still billed, and so is anything spent while billing data catches up. Set the budgets below what you can afford to lose.
+
+## What it does
+
+Two triggers, one action:
+
+1. **Budgets.**
+   - Each listed project gets a monthly budget (default $10).
+   - The billing account gets one total budget (default $25).
+   - Billing admins get emails at 50% and 90%.
+   - Every budget publishes to a Pub/Sub topic, which pushes to the service. When a notification says the cost has reached the budget (`costAmount ≥ budgetAmount`) for the current month, the service unlinks billing:
+     - for a project's own budget, that project;
+     - for the total budget, every listed project.
+2. **The usage check.** Cloud Scheduler calls the service at `/check` every 15 minutes (`--check-interval`). It reads Cloud Monitoring usage metrics for each listed project. These lag minutes, not hours. It prices them with gcost's own price data, and unlinks billing when any of these is true:
+   - **Burn rate:** the last hour's estimate is over `CHECK_BURN` (default $5).
+   - **Month to date:** the estimate is over the project's budget.
+   - **Projected month:** month to date, plus the last hour's rate for the hours left, is over the budget × `CHECK_FACTOR` (default 2).
+
+   Month to date is read once an hour, on the first check of the hour. The burn rate is read on every check. Every check logs its estimate and the figures behind it, so you can tune false positives before arming.
+
+**The action: unlink billing.** The service calls `PUT https://cloudbilling.googleapis.com/v1/projects/{id}/billingInfo` with `{"billingAccountName": ""}`, using its service account's token from the metadata server.
+- It skips a project that is already unlinked, so duplicate Pub/Sub deliveries are harmless.
+- It never touches the guard project it runs in.
+- It writes one structured log line for every decision.
+
+**`KILL_MODE`.** `dry-run` (the default, and the first deploy) only logs `would unlink billing`. Run `setup.sh --arm` to make it act, and `--disarm` to go back.
+
+**Errors.**
+- A malformed message, a budget that isn't the kill switch's, a notification for another month, or a 403 is logged and acknowledged, because retrying can't fix any of them.
+- A 429 or 5xx from the Billing API returns 503, so Pub/Sub retries. After 5 tries the message goes to a dead-letter topic, kept 7 days.
+- A failed Monitoring query is logged and counts as nothing. The check never triggers on missing data.
+
+## What stops when billing is unlinked
+
+**Everything in that project.**
+- Running services stop.
+- Cloud Run and App Engine sites go offline.
+- Buckets become unreadable.
+- VMs are shut down.
+- Free-tier use stops too.
+
+**Data can be deleted.** Google warns that resources "might be irretrievably deleted" if billing stays off. Re-link soon, or move the data first.
+
+### Re-enabling billing
+
+```sh
+gcloud billing projects link PROJECT_ID --billing-account=BILLING_ACCOUNT
+```
+
+Services don't always come back by themselves. Google says recovery "requires manual configuration". Check each one: redeploy Cloud Run, start VMs, re-enable scheduled jobs.
+
+## Set it up
+
+`setup.sh` **plans by default**. It prints every gcloud command it would run, numbered and explained, and runs nothing. With `--apply` it runs them in order and stops at the first failure.
+
+Put your settings in `~/.config/gcost/killswitch.env`, outside the repository. Never commit the billing account:
+
+```sh
+KS_BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX
+KS_GUARD=gcost-killswitch-guard
+KS_CREATE_GUARD=1
+KS_PROJECTS=project-a,project-b
+KS_PROJECT_AMOUNT=10
+KS_TOTAL_AMOUNT=25
+KS_CURRENCY=USD
+```
+
+Then:
+
+```sh
+sh killswitch/setup.sh                       # read the plan
+sh killswitch/setup.sh --apply               # set it up, in dry-run
+gcloud run services logs read killswitch --region=us-central1 --project=gcost-killswitch-guard
+sh killswitch/setup.sh --arm --apply         # when the logs look right
+sh killswitch/setup.sh --test THROWAWAY --apply      # a $0.01 budget on a throwaway project, to watch it fire
+sh killswitch/setup.sh --remove-test THROWAWAY --apply
+sh killswitch/setup.sh --remove --apply      # undo everything setup created
+```
+
+[`testdata/plan.txt`](testdata/plan.txt) is the plan for 8 projects, with placeholders.
+
+You'll need: permission to create a project, Billing Account Administrator to link it and create budgets, and Owner on each listed project to grant the roles below.
+
+## Permissions (least privilege)
+
+| Who | Role | Where | Why |
+| --- | --- | --- | --- |
+| `killswitch-run` (the service) | Project Billing Manager (`roles/billing.projectManager`) | each listed project, not account-wide | It holds `resourcemanager.projects.deleteBillingAssignment`, which unlinks billing. It also holds `createBillingAssignment`, but linking needs a role on the billing account the service doesn't have, so it can only unlink. |
+| | Browser (`roles/browser`) | each listed project | Google lists "Project Billing Manager + Project Browser" for disabling billing, to read the project's billing info (`resourcemanager.projects.get`). |
+| | Monitoring Viewer (`roles/monitoring.viewer`) | each listed project | Reads usage metrics for the check. Read-only. |
+| | Billing Account Viewer (`roles/billing.viewer`) | the billing account | Google's [page on disabling billing](https://docs.cloud.google.com/billing/docs/how-to/modify-project) lists Viewer or Administrator on the billing account as well. Viewer is read-only, but it can see the account's costs. If `--test` shows unlinking works without it, remove it. |
+| | nothing | the guard project | It can't unlink the guard project, and the code leaves it out too. |
+| `killswitch-invoker` | Cloud Run Invoker (`roles/run.invoker`) | the service only | Pub/Sub and Scheduler sign their calls with an OIDC token for this account. The service is deployed `--no-allow-unauthenticated`, so Cloud Run checks the token before a request reaches the code ([Cloud Run: Pub/Sub push](https://docs.cloud.google.com/run/docs/triggering/pubsub-push)). The code doesn't verify JWTs itself. |
+| Pub/Sub service agent | Publisher on the dead-letter topic, Subscriber on the push subscription | the guard project | Needed to move undeliverable messages to the dead-letter topic. Token Creator isn't needed for projects created after 8 April 2021. |
+
+## Credits
+
+The budgets use `--credit-types-treatment=exclude-all-credits`: they count the cost **before** credits (free trial, promotions, sustained-use discounts). That figure is always at least what you pay, so the switch fires no later than your real spend reaches the budget. With credits it may fire early. If you'd rather count net cost, change the flag to `include-all-credits` in `setup.sh`. That fires later, never earlier.
+
+The usage check leaves every discount and free tier out, and prices on the high side:
+- Cloud Storage operations at the dearest class and location type.
+- Cloud SQL as highly available.
+- Compute Engine 40% above us-central1 prices.
+- Unknown machine types at $4/hour.
+
+## What the usage check can't see
+
+It reads:
+- Cloud Storage requests and egress;
+- Cloud Run instance time and requests;
+- BigQuery bytes billed;
+- Compute Engine uptime by machine type (no GPUs, no disks);
+- Cloud SQL cores and memory.
+
+It doesn't see:
+- GPUs, persistent disks, load balancers and Cloud NAT;
+- GKE's cluster fee, Vertex AI, Spanner, Bigtable, Dataproc, Filestore, Memorystore;
+- storage at rest, network inside Google, logging volume;
+- support plans, marketplace purchases and anything else.
+
+**The budgets stay the backstop for all of it.**
+
+The rates for services outside gcost's price file are in [`rates.go`](rates.go), with their sources and the date they were checked (`RatesChecked`). They are not fetched at run time. `refresh.yml` asks for a yearly re-check.
+
+## Running cost
+
+The guard project's own cost counts toward the total budget. Prices are from Google's pricing pages, checked December 2026.
+
+| Part | Use | Free allowance | Cost |
+| --- | --- | --- | --- |
+| Budgets (Cloud Billing) | 9 budgets | free | $0 |
+| Cloud Billing API (read, unlink) | a few calls when it fires | free | $0 |
+| Pub/Sub | 9 budgets × several notifications a day ≈ 15,000 small messages a month | 10 GiB a month | $0 |
+| Cloud Run | ≈ 2,900 checks + ≈ 15,000 pushes a month; at 0.08 vCPU and 128 MiB, ≈ 5,000 vCPU-seconds | 2 million requests, 180,000 vCPU-s, 360,000 GiB-s a month | $0 |
+| Cloud Scheduler | 1 job | 3 jobs per billing account | $0 |
+| Cloud Monitoring reads | billed per time series returned; ≈ 64 queries per check, ≈ 128 on the hourly check; for 8 projects ≈ 520,000 series a month (at most ≈ 750,000 if each project uses many storage methods and machine types) | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
+| Cloud Build | about 3 minutes per deploy | 2,500 build-minutes a month | $0 |
+| Artifact Registry | 2 images of about 20 MB (cleanup policy keeps 2) | 0.5 GB | $0 |
+| Cloud Storage | uploaded source (`.gcloudignore` keeps it to a few hundred KB per deploy) in us-central1 | 5 GB-months in US regions | $0 |
+| Cloud Logging | about 10 lines per check, ≈ 30 MB a month | 50 GiB a month | $0 |
+
+**Total: $0** at a 15-minute interval for 8 projects. With more projects or a busier mix, Monitoring reads come close to the free million first. At 30 minutes they halve: `--check-interval 30m`.
+
+## Prior art
+
+- Google's guide, [Disable billing usage with notifications](https://docs.cloud.google.com/billing/docs/how-to/disable-billing-with-notifications), and [budget notification format](https://docs.cloud.google.com/billing/docs/how-to/budgets-programmatic-notifications).
+- [Cyclenerd/poweroff-google-cloud-cap-billing](https://github.com/Cyclenerd/poweroff-google-cloud-cap-billing).
+- deploystack-cost-sentry (Google Cloud's DeployStack).
+- [saiko-tech/pulumi-gcp-billing-cap](https://github.com/saiko-tech/pulumi-gcp-billing-cap).
+
+The kill switch's code is its own (Go standard library). Nothing is vendored.
+
+## Tests
+
+`go test ./killswitch` runs the handler against a fake Cloud Billing API, a fake metadata server and a fake Monitoring API. It also runs `setup.sh` against a fake gcloud: the exact plan, `--apply` in the same order, stopping at a failure, `--remove` reversing it, and the upload allow-list.
+
+A tripwire fails the run if any request tries to leave the machine. Nothing in the tests reaches Google.
