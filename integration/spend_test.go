@@ -150,7 +150,7 @@ func TestPureEstimatesNeverAddToSpend(t *testing.T) {
 	e.gcost("", append([]string{"estimate", "--json", "--no-hold"}, dime...)...)
 	e.gcost("", append([]string{"--dry-run"}, dime...)...)
 	e.gcost("", dime...) // no terminal and no --yes: nobody to ask, not run
-	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"gcloud storage cp -r ./photos gs://arch","no_hold":true}}}` + "\n"
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gcost_estimate","arguments":{"command":"gcloud storage cp -r ./photos gs://arch","no_hold":true}}}` + "\n"
 	if code, out, _ := e.gcost(req, "mcp"); code != 0 || !strings.Contains(out, "Expected total") {
 		t.Fatalf("mcp: %d %s", code, out)
 	}
@@ -328,7 +328,7 @@ func TestWrapperJSONStillRunsAndRecords(t *testing.T) {
 func mcpEstimate(t *testing.T, e *env, cmd, answer string) map[string]any {
 	t.Helper()
 	lines := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}` + "\n" +
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"` + cmd + `"}}}` + "\n" + answer + "\n"
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gcost_estimate","arguments":{"command":"` + cmd + `"}}}` + "\n" + answer + "\n"
 	code, out, errs := e.gcost(lines, "mcp")
 	if code != 0 {
 		t.Fatal(code, errs)

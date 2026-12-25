@@ -1,6 +1,6 @@
 // Package mcp is a minimal Model Context Protocol server on stdio (JSON-RPC 2.0, one message
 // per line). Its tools:
-//   - estimate_gcloud_storage_cost estimates a gcloud storage command (it never runs it) and
+//   - gcost_estimate estimates a gcloud, gsutil or bq command (it never runs it) and
 //     places a hold for its cost, which counts toward the budget until gcost_confirm records how
 //     the command ended, gcost_cancel releases it, or it expires unconfirmed (GCOST_HOLD_TTL);
 //   - gcost_confirm and gcost_cancel;
@@ -50,7 +50,7 @@ type rpcError struct {
 
 // Tool names.
 const (
-	ToolName    = "estimate_gcloud_storage_cost"
+	ToolName    = "gcost_estimate"
 	SpendName   = "gcost_spend_status"
 	ConfirmName = "gcost_confirm"
 	CancelName  = "gcost_cancel"

@@ -20,8 +20,8 @@ func TestServe(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"gcloud storage cp -r ./x gs://b","class":"ARCHIVE","location":"us-central1"}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"a | b"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gcost_estimate","arguments":{"command":"gcloud storage cp -r ./x gs://b","class":"ARCHIVE","location":"us-central1"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"gcost_estimate","arguments":{"command":"a | b"}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"nope"}`,
 		`not json`,
 	}, "\n")
@@ -77,7 +77,7 @@ func TestNoHold(t *testing.T) {
 	t.Setenv("GCOST_HOME", t.TempDir())
 	Source = &facts.Fake{BucketErr: map[string]error{"b": facts.ErrDenied("storage.buckets.get")}, LocalSet: &facts.Local{Files: 10, Bytes: 10, Sizes: make([]int64, 10)}}
 	defer func() { Source = nil }()
-	r := call(t, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"gcloud storage cp -r ./x gs://b","class":"ARCHIVE","location":"us-central1","no_hold":true}}}`)
+	r := call(t, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gcost_estimate","arguments":{"command":"gcloud storage cp -r ./x gs://b","class":"ARCHIVE","location":"us-central1","no_hold":true}}}`)
 	if sc := r["structuredContent"].(map[string]any); sc["hold_id"] != nil || sc["kind"] != "estimated" {
 		t.Errorf("%v", sc)
 	}
@@ -213,7 +213,7 @@ func serve(t *testing.T, lines ...string) []map[string]any {
 const (
 	initElicit   = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}`
 	initNoElicit = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}`
-	estimateCall = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"estimate_gcloud_storage_cost","arguments":{"command":"gcloud storage cp -r ./x gs://b","class":"ARCHIVE","location":"us-central1"}}}`
+	estimateCall = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gcost_estimate","arguments":{"command":"gcloud storage cp -r ./x gs://b","class":"ARCHIVE","location":"us-central1"}}}`
 )
 
 func elicitSetup(t *testing.T) *ledger.Ledger {

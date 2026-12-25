@@ -5,7 +5,7 @@ Many Google Cloud commands are billed: by the file, by the data read, or by the 
 made is deleted. Before running any `gcloud`, `gsutil` or `bq` command that touches more than a few
 files, queries data, or creates, starts, resizes or deploys something:
 
-1. Estimate it: `gcost estimate <the same arguments>` (or the `estimate_gcloud_storage_cost` MCP tool).
+1. Estimate it: `gcost estimate <the same arguments>` (or the `gcost_estimate` MCP tool).
    It never runs the command and never lists a bucket. It places a hold for the cost and prints its
    id (`gcost: hold 7f3a9c`, or `hold_id` from the MCP tool). Note the hold id.
 2. If the expected total is over $1, or confidence is low and the worst case is over $1, stop and
