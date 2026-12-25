@@ -120,7 +120,7 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 }
 
 // metric is one usage metric the check reads and prices. Each one's kind, unit and labels are as
-// its descriptor gives them (projects.metricDescriptors.get, read 2026-12-26), noted beside it.
+// its descriptor gives them (projects.metricDescriptors.get, read 2026-12-25), noted beside it.
 type metric struct {
 	Type    string
 	Filter  string // more filter clauses, or ""
@@ -142,15 +142,19 @@ type line struct {
 	Price  float64
 	Pool   string
 	Free   float64
+	// Rider: a fallback price (after a failed query) that takes the pool's free share but adds no
+	// use to it, so a failure never lowers another line's free share.
+	Rider bool
 }
 
-// span is a range of dollars the check can't narrow: logged apart from the estimate, and counted
-// at its High end only for switching off.
+// span is a range of dollars the check can't narrow: logged apart from the estimate. Switch spans
+// count at their High end for alerts and switching off; the others are only logged.
 type span struct {
-	GiB  float64 `json:"gib"`
-	Low  float64 `json:"low"`
-	High float64 `json:"high"`
-	Why  string  `json:"why"`
+	Qty    float64 `json:"qty"` // GiB, or requests
+	Low    float64 `json:"low"`
+	High   float64 `json:"high"`
+	Switch bool    `json:"countsForSwitch"`
+	Why    string  `json:"why"`
 }
 
 const (
@@ -257,6 +261,10 @@ func noLabel(label string, values []string) string {
 	return strings.Join(q, " AND ")
 }
 
+// readProjects is how many projects a check reads at once: Monitoring limits queries per minute
+// (HTTP 429), and a check is about 18 queries a project.
+const readProjects = 3
+
 type checker struct {
 	h       *Handler
 	cfg     *CheckConfig
@@ -266,6 +274,9 @@ type checker struct {
 	mu      sync.Mutex
 	queries int // Monitoring requests this check
 	series  int // time series returned (what Monitoring's read API is billed by)
+	// retryWait is how long to wait before retrying a query Monitoring refused with HTTP 429
+	// (once); then it fails, and a failed query leaves its usage out.
+	retryWait time.Duration
 }
 
 func newChecker(h *Handler, cfg *CheckConfig) (*checker, error) {
@@ -278,7 +289,7 @@ func newChecker(h *Handler, cfg *CheckConfig) (*checker, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &checker{h: h, cfg: cfg, p: p, methods: methods}
+	c := &checker{h: h, cfg: cfg, p: p, methods: methods, retryWait: 3 * time.Second}
 	if c.egress, err = p.InternetEgress("worldwide"); err != nil || c.egress.Price == 0 {
 		return nil, fmt.Errorf("gcost's price file lacks Cloud Storage egress prices")
 	}
@@ -323,7 +334,7 @@ func (s *spend) unpriced(key string, v float64) {
 }
 
 func (s *spend) uncertain(key string, x span) {
-	if x.GiB <= 0 {
+	if x.Qty <= 0 || x.High <= 0 {
 		return
 	}
 	if s.Uncertain == nil {
@@ -332,24 +343,29 @@ func (s *spend) uncertain(key string, x span) {
 	s.Uncertain[key] = x
 }
 
-// High is the estimate plus the high end of what's uncertain: what switching off compares.
+// High is the estimate plus the high end of the uncertain spans that count: what the alerts and
+// switching off compare.
 func (s *spend) High() float64 {
 	h := s.Total
 	for _, x := range s.Uncertain {
-		h += x.High
+		if x.Switch {
+			h += x.High
+		}
 	}
 	return h
 }
 
 // settle totals the lines, deducting each free tier once across all the spends, shared by usage:
 // Google's always-free amounts are per billing account
-// (docs.cloud.google.com/free/docs/free-cloud-features, read 2026-12-26).
+// (docs.cloud.google.com/free/docs/free-cloud-features, read 2026-12-25).
 func settle(spends ...*spend) {
 	use, free := map[string]float64{}, map[string]float64{}
 	for _, s := range spends {
 		for _, l := range s.lines {
 			if l.Pool != "" {
-				use[l.Pool] += l.Qty
+				if !l.Rider {
+					use[l.Pool] += l.Qty
+				}
 				free[l.Pool] = l.Free
 			}
 		}
@@ -359,8 +375,12 @@ func settle(spends ...*spend) {
 		for _, l := range s.lines {
 			d := l.Qty * l.Price
 			s.BeforeFree += d
-			if l.Pool != "" && use[l.Pool] > 0 {
-				d *= math.Max(0, 1-free[l.Pool]/use[l.Pool])
+			if l.Pool != "" {
+				f := 0.0 // a rider in a pool no one else uses: free
+				if use[l.Pool] > 0 {
+					f = math.Max(0, 1-free[l.Pool]/use[l.Pool])
+				}
+				d *= f
 			}
 			if d > 0 {
 				s.ByMetric[l.Metric] += d
@@ -447,6 +467,7 @@ func (c *checker) raw(project, filter, aligner string, groupBy []string, start, 
 	}
 	var out []rawSeries
 	seen := map[string]bool{} // distinct series, as Monitoring bills them
+	retried := false
 	for page := 0; ; page++ {
 		if page == maxPages {
 			return nil, fmt.Errorf("more than %d pages", maxPages)
@@ -462,6 +483,12 @@ func (c *checker) raw(project, filter, aligner string, groupBy []string, start, 
 		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests && !retried {
+			retried = true
+			time.Sleep(c.retryWait)
+			page--
+			continue
+		}
 		if resp.StatusCode != 200 {
 			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, firstLine(b))
 		}
@@ -589,14 +616,17 @@ func (h *Handler) Check() error {
 		}
 	}
 	sort.Strings(targets)
-	// Every project's month at once (each is a few sequential queries), then the free tiers shared
-	// out across them, then each against its budget.
+	// The projects' months, readProjects at a time (each is a few sequential queries), then the
+	// free tiers shared out across them, then each against its budget.
 	spends := make([]*spend, len(targets))
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, readProjects)
 	for i, p := range targets {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			s := c.month(p, monthStart, now)
 			spends[i] = &s
 		}()
@@ -679,12 +709,23 @@ func (h *Handler) overBudget(name string, mtd, budget float64, desc, reason stri
 	return transient
 }
 
-// uncertainTail is ", plus up to $X uncertain" when part of the usage can't be priced exactly.
+// uncertainTail is ", plus up to $X uncertain (counted)" and ", and up to $Y not counted" when
+// part of the usage can't be priced exactly.
 func uncertainTail(s *spend) string {
+	out := ""
 	if d := s.High() - s.Total; d >= 0.005 {
-		return fmt.Sprintf(", plus up to $%.2f uncertain", d)
+		out += fmt.Sprintf(", plus up to $%.2f uncertain", d)
 	}
-	return ""
+	other := 0.0
+	for _, x := range s.Uncertain {
+		if !x.Switch {
+			other += x.High
+		}
+	}
+	if other >= 0.005 {
+		out += fmt.Sprintf(", and up to $%.2f of Cloud Run egress not counted", other)
+	}
+	return out
 }
 
 // details is the breakdown by service, then the dearest buckets.

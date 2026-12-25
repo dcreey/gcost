@@ -142,7 +142,7 @@ func commas(v float64) string {
 }
 
 // alwaysFree are the regions where Cloud Storage's always-free amounts apply, combined
-// (cloud.google.com/storage/pricing, Free Tier footnote, read 2026-12-26). The amounts are the
+// (cloud.google.com/storage/pricing, Free Tier footnote, read 2026-12-25). The amounts are the
 // price file's free first tiers (FreeUnits): 5 GiB-months of Standard storage, 5,000 Class A and
 // 50,000 Class B Standard operations, 100 GiB of egress.
 var alwaysFree = set("us-central1 us-east1 us-west1")
@@ -160,7 +160,8 @@ func pool(r pricing.Rate, location string, scale float64) (string, float64) {
 func (c *checker) storage(project string, start, end time.Time, s *spend) {
 	classes, err := c.stored(project, start, end, s)
 	if err != nil {
-		s.Failed = append(s.Failed, bytesMetric+": "+err.Error())
+		s.Failed = append(s.Failed, bytesMetric+": "+err.Error()+" (requests priced as Standard)")
+		classes = nil // the query failed: no class is known, and none is guessed high
 	}
 	base := `metric.type = "` + requestMetric + `" AND resource.type = "gcs_bucket" AND `
 	counts := map[string]*bucketCost{} // by bucket
@@ -349,9 +350,25 @@ func (c *checker) dearest(loc pricing.Location, opClass string) float64 {
 // buckets as Standard unless told otherwise, and a project's buckets in one place tend to share a
 // class); with none there, at the dearest class at that location type. Either way it's marked
 // "unknown" in the log.
+//
+// If the class query failed (classes is nil), every bucket is priced as Standard, the lowest
+// request price, taking the free tier: a failed query never raises the estimate.
 func (c *checker) priceBucket(b bucketCost, classes map[string]bucketClass, s *spend) bucketCost {
 	loc := pricing.ParseLocation(b.Location, "")
 	cls := classes[b.Bucket].Classes
+	if classes == nil {
+		ra, errA := c.p.Op(loc, "STANDARD", "A", false, false)
+		rb, errB := c.p.Op(loc, "STANDARD", "B", false, false)
+		if errA == nil && errB == nil {
+			b.Class, b.Guess, b.Cost = "STANDARD", "the class query failed: the lowest price", b.ClassA*ra.Price+b.ClassB*rb.Price
+			pa, fa := pool(ra, b.Location, 1)
+			pb, fb := pool(rb, b.Location, 1)
+			s.add(line{Metric: requestMetric, Qty: b.ClassA, Price: ra.Price, Pool: pa, Free: fa, Rider: true})
+			s.add(line{Metric: requestMetric, Qty: b.ClassB, Price: rb.Price, Pool: pb, Free: fb, Rider: true})
+			return b
+		}
+		cls = []string{"STANDARD"}
+	}
 	if len(cls) == 0 {
 		var near []string
 		for name, bc := range classes {
@@ -387,6 +404,20 @@ func (c *checker) priceBucket(b bucketCost, classes map[string]bucketClass, s *s
 		return b
 	}
 	b.Class, b.Cost = best, cost
+	if b.Guess != "" { // what it would cost at the dearest class there: uncertain, and counted
+		top := b.ClassA*c.dearest(loc, "A") + b.ClassB*c.dearest(loc, "B")
+		if top > cost {
+			x := s.Uncertain["requests to buckets with no measured class"]
+			x.Qty += b.ClassA + b.ClassB
+			x.High += top - cost
+			x.Switch = true
+			x.Why = "priced like the project's other buckets there; up to the dearest class there if not"
+			if s.Uncertain == nil {
+				s.Uncertain = map[string]span{}
+			}
+			s.Uncertain["requests to buckets with no measured class"] = x
+		}
+	}
 	pa, fa, pb, fb := "", 0.0, "", 0.0
 	if b.Guess == "" { // a guessed class takes no free tier
 		pa, fa = pool(bestA, b.Location, 1)
@@ -435,7 +466,15 @@ func (c *checker) egressBytes(project string, start, end time.Time, s *spend) {
 	}
 	google, err := byLoc(runReceived, `metric.labels.kind = "google"`)
 	if err != nil {
-		s.Failed = append(s.Failed, runReceived+": "+err.Error()+" (all storage egress priced as internet)")
+		// Without it the storage bytes can't be split: logged as uncertain, not counted (a failed
+		// query never raises the estimate).
+		s.Failed = append(s.Failed, runReceived+": "+err.Error()+" (storage egress logged, not counted)")
+		n := 0.0
+		for _, g := range sent {
+			n += g
+		}
+		s.uncertain("storage egress (Cloud Run query failed)", span{Qty: n, High: n * c.egress.Price, Why: "couldn't tell in-region reads from egress"})
+		sent = nil
 	}
 	inRegion := 0.0
 	for loc, g := range sent {
@@ -447,7 +486,7 @@ func (c *checker) egressBytes(project string, start, end time.Time, s *spend) {
 		pl, free := pool(c.egress, loc, 1)
 		s.add(line{Metric: sentMetric, Qty: g - local, Price: c.egress.Price, Pool: pl, Free: free})
 	}
-	s.uncertain("storage reads by Google services in the same region", span{GiB: inRegion, High: inRegion * c.egress.Price,
+	s.uncertain("storage reads by Google services in the same region", span{Qty: inRegion, High: inRegion * c.egress.Price, Switch: true,
 		Why: "storage sent_bytes has no destination; Cloud Run received this much from Google in the same region: free if it was these reads, internet egress if not"})
 	internet, err := byLoc(runSent, `metric.labels.kind = "internet"`)
 	if err != nil {
@@ -458,8 +497,8 @@ func (c *checker) egressBytes(project string, start, end time.Time, s *spend) {
 	for _, g := range internet {
 		n += g
 	}
-	s.uncertain("Cloud Run egress to the internet", span{GiB: n, High: n * c.egress.Price,
-		Why: "Premium Tier $0.12/GiB in North America, unless it goes over CDN Interconnect (rate not verified)"})
+	s.uncertain("Cloud Run egress to the internet", span{Qty: n, High: n * c.egress.Price,
+		Why: "Premium Tier $0.12/GiB in North America, unless it goes over CDN Interconnect (rate not verified); logged, never a reason to switch off"})
 }
 
 // topBuckets is the dearest few buckets, for messages.

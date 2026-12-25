@@ -1,17 +1,79 @@
 package main
 
 import (
+	"fmt"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
-// December 2026, replayed: each project's usage as Monitoring reported it on the 26th (made-up
-// names), against what the budget messages said it had been billed so far, before credits. The
+// December 2026, replayed: each project's usage as Monitoring reported it on the 25th (made-up
+// names; the replay's clock is a day on), against what the budget messages said it had been billed so far, before credits. The
 // estimate must come within max($0.05, 5%) of the bill, with no constant tuned to fit.
 func TestDecemberBills(t *testing.T) {
+	mon, start, now := december()
+	srv := httptest.NewServer(mon)
+	t.Cleanup(srv.Close)
+	h, _, _ := setup(t, "dry-run")
+	c, err := newChecker(h, &CheckConfig{Monitoring: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	billed := map[string]float64{"alpha": 34.62, "bravo": 0.20, "charlie": 0.14, "delta": 0.03, "echo": 0, "foxtrot": 0}
+	spends := decemberSpends(t, c, start, now)
+	for i, p := range decemberProjects {
+		s, bill := spends[i], billed[p]
+		tol := math.Max(0.05, 0.05*bill)
+		t.Logf("%-8s billed $%6.2f  estimate $%7.4f (before free tiers $%7.4f; switch figure $%.4f)  %v", p, bill, s.Total, s.BeforeFree, s.High(), s.ByMetric)
+		if math.Abs(s.Total-bill) > tol {
+			t.Errorf("%s: estimate $%.4f, billed $%.2f: off by more than $%.2f", p, s.Total, bill, tol)
+		}
+		if s.High() < s.Total {
+			t.Errorf("%s: high %v below the estimate %v", p, s.High(), s.Total)
+		}
+	}
+	// delta is all stored data in the US multi-region, which takes no free tier: at the price
+	// file's GiB-month prices / 730, per GiB-hour.
+	hours := now.Sub(start).Hours()
+	want := (1.44*hours*0.026 + 0.16*22*24*0.0024 + 0.08*6*24*0.007) / hoursPerMonth
+	near(t, "delta's stored data", spends[3].ByMetric[bytesMetric], want)
+	// What the check can't price is listed, never $0 and never counted.
+	if math.Round(spends[5].Unpriced["serviceruntime.googleapis.com/api/request_count places.googleapis.com"]) != 213 || len(spends[5].Unpriced) != 1 {
+		t.Errorf("foxtrot's Places calls: %v", spends[5].Unpriced)
+	}
+	u := spends[1].Uncertain
+	if x := u["Cloud Run egress to the internet"]; x.Qty == 0 || x.Switch {
+		t.Errorf("bravo's Cloud Run egress: %+v (logged, never counted)", x)
+	}
+	if x := u["storage reads by Google services in the same region"]; x.Qty == 0 || !x.Switch {
+		t.Errorf("bravo's in-region reads: %+v (counted for switching off)", x)
+	}
+	if x := u["requests to buckets with no measured class"]; !x.Switch || math.Abs(x.High-1003*(0.00005-0.000005)) > 1e-9 {
+		t.Errorf("bravo's unmeasured bucket: %+v", x)
+	}
+	if b := spends[1].Buckets; !strings.Contains(topBuckets(b, 5), "bravo-tmp (class unknown, priced as STANDARD") {
+		t.Errorf("bravo's deleted bucket: %v", topBuckets(b, 5))
+	}
+}
+
+var decemberProjects = []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"}
+
+func decemberSpends(t *testing.T, c *checker, start, now time.Time) []*spend {
+	t.Helper()
+	var spends []*spend
+	for _, p := range decemberProjects {
+		s := c.month(p, start, now)
+		spends = append(spends, &s)
+	}
+	settle(spends...)
+	return spends
+}
+
+// december is the fake Monitoring for TestDecemberBills, and the month's start and the check's time.
+func december() (*fakeMonitoring, time.Time, time.Time) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC) // 25 days into December, Pacific
 	start := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	days := func(n int) time.Time { return now.Add(-time.Duration(n) * 24 * time.Hour) }
@@ -93,43 +155,81 @@ func TestDecemberBills(t *testing.T) {
 		"foxtrot": {{name: "foxtrot-maps", location: "us-central1", perHour: per(map[string]float64{
 			"WriteObject": 170, "GetBucketStorageLayout": 170, "ReadObject": 117, "GetBucketMetadata": 17, "ListObjects": 17})}},
 	}}
+	return mon, start, now
+}
+
+// A failed query never raises what the switch compares, for any project: fail each distinct query
+// alone and compare with the check that had them all.
+func TestNoFailureRaisesTheFigure(t *testing.T) {
+	mon, start, now := december()
 	srv := httptest.NewServer(mon)
 	t.Cleanup(srv.Close)
 	h, _, _ := setup(t, "dry-run")
-	c, err := newChecker(h, &CheckConfig{Monitoring: srv.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	billed := map[string]float64{"alpha": 34.62, "bravo": 0.20, "charlie": 0.14, "delta": 0.03, "echo": 0, "foxtrot": 0}
-	names := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"}
-	var spends []*spend
-	for _, p := range names {
-		s := c.month(p, start, now)
-		if len(s.Failed) > 0 {
-			t.Fatalf("%s: %v", p, s.Failed)
-		}
-		spends = append(spends, &s)
-	}
-	settle(spends...)
-	for i, p := range names {
-		s, bill := spends[i], billed[p]
-		tol := math.Max(0.05, 0.05*bill)
-		t.Logf("%-8s billed $%6.2f  estimate $%7.4f (before free tiers $%7.4f; uncertain up to $%.4f)  %v", p, bill, s.Total, s.BeforeFree, s.High()-s.Total, s.ByMetric)
-		if math.Abs(s.Total-bill) > tol {
-			t.Errorf("%s: estimate $%.4f, billed $%.2f: off by more than $%.2f", p, s.Total, bill, tol)
-		}
-		if s.High() < s.Total {
-			t.Errorf("%s: high %v below the estimate %v", p, s.High(), s.Total)
+	c, _ := newChecker(h, &CheckConfig{Monitoring: srv.URL})
+	base := decemberSpends(t, c, start, now)
+	seen := map[string]bool{}
+	var filters []string
+	for _, f := range mon.filters {
+		if !seen[f] {
+			seen[f] = true
+			filters = append(filters, f)
 		}
 	}
-	// What the check can't price is listed, never $0 and never counted.
-	if math.Round(spends[5].Unpriced["serviceruntime.googleapis.com/api/request_count places.googleapis.com"]) != 213 || len(spends[5].Unpriced) != 1 {
-		t.Errorf("foxtrot's Places calls: %v", spends[5].Unpriced)
+	if len(filters) < 15 {
+		t.Fatalf("only %d distinct queries", len(filters))
 	}
-	if u := spends[1].Uncertain; u["Cloud Run egress to the internet"].GiB == 0 || u["storage reads by Google services in the same region"].GiB == 0 {
-		t.Errorf("bravo's uncertain egress: %v", u)
+	for _, f := range filters {
+		mon.failOn = f
+		c, _ := newChecker(h, &CheckConfig{Monitoring: srv.URL})
+		c.retryWait = 0
+		got := decemberSpends(t, c, start, now)
+		for i, p := range decemberProjects {
+			if got[i].High() > base[i].High()+1e-12 {
+				t.Errorf("failing %.90s raised %s from %v to %v", f, p, base[i].High(), got[i].High())
+			}
+		}
 	}
-	if b := spends[1].Buckets; !strings.Contains(topBuckets(b, 5), "bravo-tmp (class unknown, priced as STANDARD") {
-		t.Errorf("bravo's deleted bucket: %v", topBuckets(b, 5))
+}
+
+// The real flood: the bucket was new, so total_bytes hadn't measured it while it was written
+// (its first measurement came the next day). Beside Archive buckets it's priced as Archive; in a
+// project with only Standard buckets it's priced as Standard, and the gap to the dearest class
+// there counts for switching off, so the check fires as it would have at Archive.
+func TestIncidentUnmeasuredBucket(t *testing.T) {
+	for _, neighbour := range []string{"ARCHIVE", "STANDARD"} {
+		mon := &fakeMonitoring{values: map[string]map[string][]series{}, buckets: map[string][]fakeBucket{"p1": {
+			{name: "new", location: "us-central1", perHour: map[string]float64{"WriteObject": 85_000}},
+			{name: "old", location: "us-central1", classes: []string{neighbour}},
+		}}}
+		srv := httptest.NewServer(mon)
+		t.Cleanup(srv.Close)
+		h, _, _ := setup(t, "dry-run")
+		c, _ := newChecker(h, &CheckConfig{Monitoring: srv.URL})
+		s := c.month("p1", checkAt.Add(-3*time.Hour), checkAt)
+		settle(&s)
+		near(t, neighbour+": requests in the switch figure", s.High()-s.ByMetric[bytesMetric], 3*85_000*0.00005)
+		if !strings.Contains(topBuckets(s.Buckets, 3), "new (class unknown, priced as "+neighbour) {
+			t.Errorf("%s: %v", neighbour, topBuckets(s.Buckets, 3))
+		}
+	}
+}
+
+// Monitoring's HTTP 429 (too many queries a minute) is retried once.
+func TestRetries429Once(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		if n == 1 {
+			http.Error(w, `{"error":{"code":429}}`, 429)
+			return
+		}
+		fmt.Fprint(w, `{}`)
+	}))
+	t.Cleanup(srv.Close)
+	h, _, _ := setup(t, "dry-run")
+	c, _ := newChecker(h, &CheckConfig{Monitoring: srv.URL})
+	c.retryWait = 0
+	if _, err := c.raw("p1", `metric.type = "x"`, "ALIGN_SUM", nil, checkAt.Add(-time.Hour), checkAt, time.Hour); err != nil || n != 2 {
+		t.Fatalf("%v after %d requests", err, n)
 	}
 }

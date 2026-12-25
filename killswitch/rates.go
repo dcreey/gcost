@@ -44,7 +44,7 @@ func rate(key string) (float64, bool) {
 }
 
 // runTier1 are the regions Cloud Run prices at Tier 1, the rates in the table
-// (cloud.google.com/run/pricing, "Subject to Tier 1 pricing", read 2026-12-26).
+// (cloud.google.com/run/pricing, "Subject to Tier 1 pricing", read 2026-12-25).
 var runTier1 = set("africa-south1 asia-east1 asia-northeast1 asia-northeast2 asia-south1 asia-southeast3 " +
 	"asia-southeast4 europe-north1 europe-north2 europe-southwest1 europe-west1 europe-west4 europe-west8 " +
 	"europe-west9 me-west1 northamerica-south1 us-central1 us-east1 us-east4 us-east5 us-south1 us-west1 us-west8")

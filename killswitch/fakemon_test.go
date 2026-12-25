@@ -22,7 +22,9 @@ type fakeMonitoring struct {
 	labelled map[string][]lseries           // project -> series with any labels
 	buckets  map[string][]fakeBucket
 	fail     bool
+	failOn   string // a filter to fail (HTTP 500), alone
 	queries  []string
+	filters  []string
 }
 
 type series struct {
@@ -76,7 +78,8 @@ func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mt = mm[1]
 	}
 	m.queries = append(m.queries, p+" "+mt+" "+q.Get("aggregation.alignmentPeriod"))
-	if m.fail {
+	m.filters = append(m.filters, filter)
+	if m.fail || filter == m.failOn {
 		http.Error(w, `{"error":{"code":500}}`, 500)
 		return
 	}

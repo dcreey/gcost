@@ -33,7 +33,7 @@
     "storage.objects.get":      {"class": "B", "source": "pricing", "note": "Metadata and media reads alike; a sliced download makes one ranged get per slice."},
     "storage.buckets.get":      {"class": "B", "source": "pricing", "note": "Billed at the bucket's default storage class."},
     "storage.buckets.getIamPolicy": {"class": "B", "source": "pricing"},
-    "storage.buckets.getStorageLayout": {"class": "B", "source": "pricing", "note": "Listed last in the Class B cell of the JSON API table, before the free deletes (read 2026-12-26). gcloud storage calls it before most commands."},
+    "storage.buckets.getStorageLayout": {"class": "B", "source": "pricing", "note": "Class B inferred from its position: the page's JSON API table, read as text on 2026-12-25, lists it after the Class B methods and before the free deletes, with no column headings. Free if that reading is wrong (a negligible difference). gcloud storage calls it before most commands."},
     "storage.objects.delete":   {"class": "free", "source": "pricing", "note": "Free as an operation, but early-delete charges apply below the minimum storage duration, and soft delete keeps billing storage for the retention period."},
     "storage.buckets.delete":   {"class": "free", "source": "pricing"}
   },

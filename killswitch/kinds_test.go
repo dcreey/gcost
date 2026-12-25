@@ -110,14 +110,19 @@ func TestFreeTiersOnceAcrossProjects(t *testing.T) {
 	}
 }
 
-// Uncertain egress isn't in the estimate, but switching off counts its high end: it can never
-// make the check later than an estimate that priced it all.
-func TestUncertainCountsForSwitchingOff(t *testing.T) {
+// Storage reads that may have gone to a Google service in the same region aren't in the estimate,
+// but switching off counts their high end, as the check always counted storage egress. Cloud Run's
+// internet egress, whose rate can't be settled, is logged and never switches anything off.
+func TestUncertainAndSwitchingOff(t *testing.T) {
 	h, g, mon, logs := setupCheck(t, "armed", checkAt)
 	h.Checks.Total = 1e9
-	mon.labelled = map[string][]lseries{"p1": {{metric: runSent, labels: map[string]string{"location": "us-central1", "kind": "internet"}, perHour: 100 << 30}}}
+	mon.labelled = map[string][]lseries{
+		"p1": {{metric: runSent, labels: map[string]string{"location": "us-central1", "kind": "internet"}, perHour: 1 << 40}},
+		"p2": {{metric: sentMetric, labels: map[string]string{"location": "us-central1"}, perHour: 1 << 30},
+			{metric: runReceived, labels: map[string]string{"location": "us-central1", "kind": "google"}, perHour: 1 << 30}},
+	}
 	h.Check()
-	if fmt.Sprint(g.calls) != "[GET p1 PUT p1]" || !strings.Contains(logs.String(), "uncertain") {
+	if fmt.Sprint(g.calls) != "[GET p2 PUT p2]" || !strings.Contains(logs.String(), `"countsForSwitch":false`) {
 		t.Fatalf("%v\n%s", g.calls, logs)
 	}
 }
