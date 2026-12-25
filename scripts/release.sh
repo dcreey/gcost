@@ -53,7 +53,7 @@ if command -v gh >/dev/null 2>&1; then
 elif [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
   RUNS="$(curl -fsS -H "Authorization: Bearer ${GH_TOKEN:-$GITHUB_TOKEN}" -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?per_page=100" |
-    python3 -c 'import json,sys; [print(f"{c[\"name\"]}\t{c[\"status\"]}\t{c[\"conclusion\"]}") for c in json.load(sys.stdin)["check_runs"]]')"
+    python3 -c 'import json,sys; [print(c["name"] + "\t" + c["status"] + "\t" + str(c["conclusion"])) for c in json.load(sys.stdin)["check_runs"]]')"
 else
   RUNS=""
   echo "Note: no gh or GH_TOKEN, so CI on GitHub wasn't checked. The release workflow runs the tests again anyway."
