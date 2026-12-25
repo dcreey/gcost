@@ -62,7 +62,7 @@ gcost spend                                    # what gcost let run, against you
 gcost update                                   # fetch the latest prices
 ```
 
-You can write `gcost gcloud storage cp ...`, `gcost storage cp ...` or `gcost cp ...`. Without a terminal to ask in, gcost won't run anything unless you pass `--yes` or `--max-cost` (or set `GCOST_MAX`).
+You can write `gcost gcloud storage cp ...`, `gcost storage cp ...` or `gcost cp ...`. Without a terminal to ask in, gcost won't run anything unless you pass `--yes` or `--max-cost` (or set `GCOST_MAX`). The [PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call) is different: called as plain `gcloud`, it runs what fits under `GCOST_MAX` and the budget without asking, and needs you only for the rest.
 
 When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-central1`, `--objects 685682`, `--bytes 60GB`. Pass `--egress gcp` if the machine runs in Google Cloud next to the bucket. Pass `--offline` to make no lookups at all.
 
@@ -76,11 +76,108 @@ When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-cent
 
 - **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything. It places a hold for the command's cost and returns its `hold_id`; the agent runs the command, then calls `gcost_confirm` with the hold id and exit code, or `gcost_cancel` if it doesn't run it (see [Spending limits](#spending-limits)). `no_hold: true` gives a pure estimate.
 - **MCP spend check:** `gcost_spend_status` shows what's been spent in each budget window, live holds, unconfirmed ones, your limits and what's left. Given an `expected_cost`, it says whether a command or batch of that cost would fit, so an agent can check before planning many commands. It's read-only: it records nothing and approves nothing.
-- **Claude Code:** add both hooks in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any `gcloud storage` command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first, and over your budget it refuses (see [Spending limits](#spending-limits)). Cheaper commands run as usual.
+- **Claude Code:** add the hooks in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any `gcloud storage` command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first, and over your budget it refuses (see [Spending limits](#spending-limits)). Cheaper commands run as usual. With the wrapper scripts and the SessionStart hook, each `gcloud` call is also priced at the moment it runs ([the PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
 - **Any agent:** paste [`integrations/agent-instructions.md`](integrations/agent-instructions.md) into its instructions.
 - `--json` gives `confidence`, `min`, `expected`, `max`, every line with its SKU and source, `assumptions`, `unknowns` and `missingPermissions`.
 
 For price questions about other services or clouds, try [OpenCloudCosts](https://pypi.org/project/opencloudcosts/), a multi-cloud pricing MCP server.
+
+## The PATH wrapper: gcost before and after each gcloud call
+
+The Claude Code hook sees a whole Bash line before any of it runs. So it can't price a line that makes files and then uploads them (`make-10M-files && gcloud storage cp -r files gs://b/`). And if `files` already holds 3 files, the hook prices 3. The wrapper closes that gap. It puts gcost in front of every `gcloud` and `gsutil` call, at the moment the call runs.
+
+The wrapper is two files, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder (`~/Library/Application Support/gcost` on macOS, `~/.config/gcost` on Linux, or `$GCOST_HOME`). Each is two lines:
+
+```sh
+#!/bin/sh
+exec gcost --shim gcloud "$@"      # in the gsutil file: exec gcost --shim gsutil "$@"
+```
+
+To make them on macOS (on Linux, use `D=~/.config/gcost/wrapper/bin`):
+
+```sh
+D="$HOME/Library/Application Support/gcost/wrapper/bin"
+mkdir -p "$D"
+for t in gcloud gsutil; do printf '#!/bin/sh\nexec gcost --shim %s "$@"\n' "$t" > "$D/$t"; done
+chmod +x "$D/gcloud" "$D/gsutil"
+```
+
+`gcost` must be on `PATH`. To remove the wrapper, delete the folder. With the folder first on `PATH`, a call to `gcloud` or `gsutil` starts gcost instead, which then does one of three things.
+
+**Not a storage command** (`gcloud config list`, `gcloud auth login`, `gsutil version`): the real tool replaces gcost in the same process (`exec`). It keeps the same arguments, environment, terminal, stdin, signals and exit code, and interactive commands work as usual. The wrapper adds a few milliseconds per call, the time sh and gcost take to start.
+
+**A storage command:** gcost prices it with the real arguments and the files on disk at that moment, after the shell has expanded variables, `$(...)` and globs and applied any `cd`. It then:
+
+1. Checks `GCOST_MAX` and the budget, and places a hold, in one locked step.
+2. Runs the real tool and passes signals on to it.
+3. Records how it ended, with gcloud's own exit code.
+
+In a loop, each call is checked against what has been spent so far, so the budget stops the loop part way. Common `gsutil` commands (`cp`, `mv`, `rm`, `ls`, `du`, `cat`, `rsync`) are priced as their `gcloud storage` equivalents; other `gsutil` commands count as not estimated. A storage command that runs prints one line to stderr, `gcost: gcloud: expected $0.0100, worst $0.0110.` (`GCOST_QUIET=1` turns it off).
+
+**When the person has to decide:** over budget, above `GCOST_MAX`, an input gcost can't see, a command it can't price, or a burst of commands.
+- **At a terminal**, gcost shows the bill and asks.
+- **Without a terminal** (an agent's shell, a script run by an agent), gcloud never starts. gcost exits with code **6** and prints:
+  - the command as the shell expanded it, and how gcost priced it
+  - the expected and worst cost
+  - the reason
+  - a request id
+
+**Approval, step by step:**
+
+1. The agent runs `gcloud storage cp -r files gs://b/`. It's over budget, so nothing runs. gcost prints the costs, the reason and `gcost approve 3f9a1c`.
+2. The agent tells you what it wants to run and why. It can't approve the request itself.
+3. In your own terminal, you run `gcost approve 3f9a1c`. gcost shows the command, the expected and worst cost, the number of local files and the reason, and asks you on your terminal (`/dev/tty`). If you say yes, it places an approved hold for that exact command, which counts toward your spend at once. `gcost approve` with no id lists the waiting requests (requests last an hour).
+4. The agent runs the same command again within 15 minutes. It runs once. A second run needs a new approval.
+5. If the command has grown since you approved it (it would cost more or upload more files), the approval doesn't cover it, and gcost asks again.
+
+No flag, environment variable or gcost command lets an agent approve its own request:
+- `gcost approve` refuses without a terminal.
+- It refuses in an agent's shell (it checks `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` and similar variables).
+- The Claude Code hook asks you about any Bash line that runs `gcost approve`.
+- `--yes` and `gcost estimate` don't override the budget.
+
+An approval given through the MCP server's elicitation question also counts, as before.
+
+**Counting local files has a limit.** gcost stops counting after 1,000,000 entries or 2 seconds (set a lower count with `GCOST_MAX_LOCAL_FILES`). Past either limit, the number of files is unknown. gcost never lets the command through at the partial count: it asks, or refuses without a terminal, and says the worst case it shows is not a bound.
+
+**If gcost can't price a storage command or read the ledger** while you have a budget set, the command doesn't run, as with the other wrappers.
+
+**No loops back into itself.** Whenever gcost runs gcloud (the person's command, its own bucket lookups, its access token), it uses `GCOST_GCLOUD` / `GCOST_GSUTIL` if set, or else the first `gcloud` on `PATH` that isn't one of the wrapper's scripts (they're recognised by `gcost --shim` in their first lines). A `GCOST_GCLOUD` that names a script is refused. If there's no real one, it fails with "can't find the real gcloud" (exit 127).
+
+### Turn it on for Claude Code only
+
+Claude Code runs the file named by `CLAUDE_ENV_FILE` before each Bash command. A SessionStart hook can add a line to that file. `gcost hook --session-start` does exactly that, and nothing outside Claude Code's shell changes. Your own terminal keeps the real gcloud. Add it next to the other hooks in `~/.claude/settings.json` (the full block is in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json)):
+
+```json
+"SessionStart": [{ "hooks": [{ "type": "command", "command": "gcost hook --session-start", "timeout": 10 }] }]
+```
+
+Make the two scripts once, then start a new session. For each session, the hook adds one line to the env file. Each time Claude's shell runs that line, it:
+- puts the wrapper's folder first on `PATH`, whatever else is there (`case ":$PATH:" in *:'<folder>':*) ;; *) export PATH='<folder>'":$PATH" ;; esac`);
+- marks the session in gcost's `wrapper/sessions` folder, so the PreToolUse hook knows the wrapper is really on `PATH` there. Before the first Bash command has run it, the hook prices commands as before: at worst the first command is counted twice, never zero times.
+
+Claude Code's own guards that sit first on `PATH`, such as its `rm` guard, are untouched: they take other names. If the scripts aren't there, the session hook does nothing.
+
+**The hook and the wrapper together.** In a session the wrapper covers, the PreToolUse hook doesn't price or hold `gcloud` calls itself: the wrapper does, so nothing is counted twice. The hook asks you about ways around the wrapper, and prices the calls the wrapper won't see:
+- `gcloud` or `gsutil` run by a full path
+- `gcost` run with `--yes` or `--max-cost`
+- a change to `PATH` in the line (`PATH=...`, `export PATH`)
+- `env -i` or `env -u`
+- `command -p`
+- `sudo`, `doas` or `su`
+- `hash -p`, or an alias or function named gcloud
+- touching the wrapper's folder
+- running the Cloud SDK's own files
+- calling Cloud Storage without gcloud: `storage.googleapis.com`, or `google.cloud` in a Python one-liner
+
+In every session, with or without the wrapper, it also asks about `gcost approve`, about changes to `GCOST_*` settings in the line, and about anything that touches gcost's ledger. If the scripts are missing, the hook prices commands as before.
+
+**What the wrapper can't see.**
+- **Google's client libraries and direct API calls** (Python, Go, Node, `curl` to the JSON API) never run gcloud.
+- **A script that calls gcloud by its full path, or sets its own `PATH`.** The hook sees only the line that starts the script, not what's inside it.
+- **A program that clears its environment.**
+- **Other machines:** CI runners, Cloud Shell, servers.
+- **An agent that sets out to get around it.** gcost runs as your user, so a determined agent can edit gcost's files, use a pseudo-terminal with the agent variables unset to answer `gcost approve`, or write and run a script that does any of the above. The hook asks about the plain forms of these, and Claude Code's `Edit(...)` deny rules ([`docs/guardrails.md`](docs/guardrails.md)) block editing the folder through its file tools. A separate OS user, least-privilege credentials, and the [billing kill switch](killswitch/README.md) are what stop the rest.
 
 ## Spending limits
 
@@ -96,7 +193,7 @@ gcost spend --json --since 2026-12-01
 
 **Holds, like a card authorisation.** Before a command runs, gcost places a *hold* for its expected cost. The hold counts toward your budget at once. When the command has run, the hold is *confirmed*, as `ran` or `failed`. A hold that's never confirmed expires after 15 minutes (`GCOST_HOLD_TTL`) and stops counting: the command was denied, or never ran.
 
-- **The wrapper** (`gcost cp ...`) holds, runs and confirms in one process. You see no difference.
+- **The wrapper** (`gcost cp ...`, and the PATH wrapper's `gcloud` and `gsutil`) holds, runs and confirms in one process. You see no difference.
 - **The Claude Code hook** places the hold before the Bash call, and confirms it after, with the exit code. If you deny the command at Claude Code's prompt, no post hook fires, and the hold simply expires.
 - **`gcost estimate`** prints the bill and the hold: `gcost: hold 7f3a9c`. Whoever runs the command then settles it:
 
@@ -133,7 +230,7 @@ Spend is counted by expected cost. `gcost spend` also shows the worst case. Wind
 
 `--budget 5/day` adds a limit for one command: it can make the budget stricter, never looser.
 
-**Only you can approve or raise it.** gcost reads the budget only from its own environment (`GCOST_BUDGET`), never from the command line it's checking. Set it in your shell profile, or under `"env"` in your *user* Claude Code settings (`~/.claude/settings.json`). Don't let an agent edit that file, your shell profile or gcost's folder: add `Edit(...)` deny rules for them in Claude Code's permissions (they cover Write too; see [`docs/guardrails.md`](docs/guardrails.md)). The hook is the enforcement point for agents. With the wrapper alone, an agent controls its own environment and could change `GCOST_BUDGET` or `GCOST_HOME`, so the wrapper's budget stops runaway scripts and careless agents, not a determined one.
+**Only you can approve or raise it.** gcost reads the budget only from its own environment (`GCOST_BUDGET`), never from the command line it's checking. Set it in your shell profile, or under `"env"` in your *user* Claude Code settings (`~/.claude/settings.json`). Don't let an agent edit that file, your shell profile or gcost's folder: add `Edit(...)` deny rules for them in Claude Code's permissions (they cover Write too; see [`docs/guardrails.md`](docs/guardrails.md)). The hook is the enforcement point for agents: it reads its environment from Claude Code, and it asks you about any line that sets a `GCOST_*` variable. With a wrapper alone (`gcost cp`, or the PATH wrapper), an agent controls its own environment and could change `GCOST_BUDGET` or `GCOST_HOME`, so the wrapper's budget stops runaway scripts and careless agents, not a determined one.
 
 **Claude Code: the hooks.** They're in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json):
 
@@ -142,12 +239,14 @@ Spend is counted by expected cost. `gcost spend` also shows the worst case. Wind
   "hooks": {
     "PreToolUse":         [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook", "timeout": 60 }] }],
     "PostToolUse":        [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }],
-    "PostToolUseFailure": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }]
+    "PostToolUseFailure": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }],
+    "SessionStart":       [{ "hooks": [{ "type": "command", "command": "gcost hook --session-start", "timeout": 10 }] }]
   }
 }
 ```
 
-- `gcost hook` (before a Bash command) estimates every `gcloud storage` command in it. It asks you if it's over budget or expensive, and otherwise stays silent. Whatever it lets through or asks about gets a hold keyed to Claude Code's tool call id, because it may run. A live hold the MCP server placed for the same command is adopted instead.
+- `gcost hook --session-start` turns on the PATH wrapper for the session, if it's installed (see [the PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call)). Without it, the other hooks work as described here.
+- `gcost hook` (before a Bash command) estimates every `gcloud storage` command in it, unless the PATH wrapper covers the session. It asks you if it's over budget or expensive, and otherwise stays silent. Whatever it lets through or asks about gets a hold keyed to Claude Code's tool call id, because it may run. A live hold the MCP server placed for the same command is adopted instead.
 - `gcost hook --post` (after the command, and after a failed one) confirms those holds, `ran` or `failed`. It matches by the tool call id, or by the session and the exact command. A hold that never gets a post (you said no at the prompt, or the post hook isn't installed) expires after 15 minutes. Old ledgers' `pending` entries are read as holds placed at their time.
 
 **Repetition and loops.** The hook also asks you first:
@@ -161,9 +260,29 @@ Spend is counted by expected cost. `gcost spend` also shows the worst case. Wind
 
 - Claude Code for every project: user-level hooks, the budget, the MCP server, and permission rules so agents can't edit the controls
 - Claude Desktop, VS Code Copilot, Gemini CLI, Cursor, Codex and any MCP client
-- a shell backstop in front of `gcloud`, and what it can't stop
+- the PATH wrapper in front of `gcloud`, and what it can't stop
 - least-privilege credentials, and Google Cloud budgets and alerts
 - how to check it's working
+
+## How late cloud billing is
+
+Google's cost figures, and the budget alerts built on them, arrive hours after the usage. We measured it once.
+
+**The test, 25 December 2026.** We uploaded 1,000 empty files to an Archive-class bucket in us-central1, about $0.05 at list price. The upload ran from 03:24:31 to 03:24:35 UTC. The files and the bucket were deleted afterwards.
+
+| Signal | First saw it (UTC) | Delay |
+| --- | --- | --- |
+| Cloud Monitoring request counts (all 1,000 writes) | 03:29:15, on our first check, so possibly sooner | under 5 minutes |
+| gcost's kill switch check (every 15 minutes) | 03:30:58 | 6.5 minutes |
+| Google's budget messages | cost went from $0.19 to $0.20 at 11:11:20 | first movement after 7 h 47 min (still being measured) |
+
+The limits of this test:
+- **It's one test.** Delays vary by service and by day.
+- **The full $0.05 still hadn't shown up** in the budget messages by 12:03 UTC, more than 8.5 hours after the upload.
+- **The first cent may not be ours.** We can't tell whether it came from this test.
+- **Fresh messages, stale figures.** Budget messages arrived about every 25 minutes, but the cost in them was old.
+
+**What it means.** A budget alert reports late and is no brake: a runaway loop can spend for most of a working day before Google's figures move. That's why gcost counts on your machine before each command runs. It's also why the [kill switch](killswitch/README.md) reads Cloud Monitoring's request counts every 15 minutes rather than waiting for the budget.
 
 ## Billing kill switch
 
@@ -234,7 +353,7 @@ gcost makes a small, fixed number of lookups per estimate, however many files or
 
 - **The calls:** gcloud's settings are read from its own files (gcost doesn't start gcloud for them); at most 2 bucket reads (`buckets.get`, a Class B operation, $0.0000004 each in Standard); at most 2 reads of named objects (the same price; others are assumed the average size); one access token and 2 Cloud Monitoring queries per bucket counted (free up to 1 million a month). Each one is shown on the bill, and `--offline` skips them all.
 - **The cache:** answers are kept for a day under `$GCOST_HOME/cache/` (`GCOST_CACHE_TTL` or `--cache-ttl`, `0` to turn it off). A repeat estimate makes no calls at all, and the bill says "from cache, 3h old". Use `--refresh` to look again, or `gcost cache clear`. A "permission denied" answer is kept for an hour at most. Access tokens are never written.
-- **Bounds:** for a Bash line with no storage command, the Claude Code hook returns in microseconds without opening anything. The ledger is read back only 32 days, so a big one doesn't slow each command. Walking local files stops at 1 million entries or 2 seconds; past that the bill gives a lower bound at low confidence. Pass `--local-files`/`--local-bytes` for a huge tree.
+- **Bounds:** for a Bash line with no storage command, the Claude Code hook returns in microseconds without opening anything. The ledger is read back only 32 days, so a big one doesn't slow each command. Walking local files stops at 1 million entries or 2 seconds; past that the bill gives a lower bound at low confidence, and the count past it is unknown, so the command asks first. Pass `--local-files`/`--local-bytes` for a huge tree.
 - **Speed** (an M-series Mac, SSD): an estimate with no lookups to make takes about 5 ms, and the hook about 3 ms for an ordinary command. Sizing local files reads 4 folders at a time: 10,000 files in about 10 ms, 100,000 in about 80 ms. Past 4 the disk, not gcost, is the limit.
 
 ## Licence

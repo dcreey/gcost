@@ -46,6 +46,9 @@ Everything goes in your **user** settings, `~/.claude/settings.json`, so it appl
     ],
     "PostToolUseFailure": [
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "gcost hook --post", "timeout": 30 }] }
+    ],
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "gcost hook --session-start", "timeout": 10 }] }
     ]
   }
 }
@@ -57,6 +60,7 @@ Everything goes in your **user** settings, `~/.claude/settings.json`, so it appl
   - It asks you before anything that would pass your budget, showing the spend so far, the limit, the command's cost and the new total.
 - `GCOST_OVER_BUDGET=deny` in `env` refuses instead of asking.
 - `gcost hook --post` records how each command ended.
+- `gcost hook --session-start` puts gcost's PATH wrapper first on `PATH` for Claude's Bash commands, once you've made the wrapper's two scripts (section 4). Then each `gcloud` call is priced as it runs, and `gcost hook` asks only about ways around the wrapper. Without the scripts, it does nothing.
 - The `env` block sets variables for every Claude Code session and the processes it starts, which includes these hooks.
 
 **The MCP server at user scope**, so agents can price a command (which places a hold) and check the budget before they plan:
@@ -137,40 +141,25 @@ Each tool gets the MCP server, plus its hooks where it has them. Where neither f
 
 Where gcost's hook can't run, the shell backstop below is the next line of defence.
 
-## 4. Shell backstop: gcost in front of gcloud
+## 4. The PATH wrapper: gcost in front of gcloud
 
-These catch `gcloud storage` run by any program, including tools without hooks. gcost passes non-storage commands straight through, without printing a bill.
+The hook judges a Bash line before any of it runs. The wrapper judges each `gcloud` and `gsutil` call as it runs, so it also catches files made earlier in the same line, and scripts and tools that call gcloud. The README explains it in full ([the PATH wrapper](../README.md#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
 
-**An alias** works only in interactive shells you type into. Agents and scripts usually don't load it. Add it to `~/.zshrc` or `~/.bashrc`:
+The wrapper is two sh scripts, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder, each `exec gcost --shim gcloud "$@"` (or `gsutil`). The README shows how to make them.
 
-```sh
-alias gcloud='gcost gcloud'
-```
+- **For Claude Code only:** add the SessionStart hook from section 1 and start a new session. It puts the folder first on `PATH` for Claude's Bash commands through `CLAUDE_ENV_FILE`, and the PreToolUse hook then leaves `gcloud` calls to the wrapper.
+- **For every shell (optional):** put the folder first on `PATH` in `~/.zshrc` or `~/.profile`, after anything else that changes `PATH`.
 
-**A PATH shim** catches scripts and agents' shells too. Put a file named `gcloud` early on your PATH, and tell gcost where the real gcloud is, or it would call itself:
+gcost passes commands that aren't storage straight to the real gcloud. A storage command that fits under `GCOST_MAX` and the budget runs. Otherwise, in a terminal gcost asks. Without one it runs nothing, exits 6, and prints a request id; you approve it with `gcost approve <id>` in your own terminal, once. `--yes` doesn't approve it.
 
-```sh
-mkdir -p ~/.local/gcost-shim
-cat > ~/.local/gcost-shim/gcloud <<'EOF'
-#!/bin/sh
-GCOST_GCLOUD="${GCOST_GCLOUD:-/path/to/google-cloud-sdk/bin/gcloud}" exec gcost gcloud "$@"
-EOF
-chmod +x ~/.local/gcost-shim/gcloud
-# in ~/.zshrc or ~/.profile, before anything else touches PATH:
-export PATH="$HOME/.local/gcost-shim:$PATH"
-```
+**Limits.** gcost runs as your user, so a determined agent can still get around it:
 
-Find the real path with `command -v gcloud` before adding the shim.
+- call the real gcloud by its full path, or from a script that sets its own `PATH` (the hook asks about the plain forms it can see in a Bash line)
+- change `PATH`, `GCOST_BUDGET` or `GCOST_HOME` (the hook asks about these when they're in the line)
+- use the Cloud Storage API or a client library directly
+- edit gcost's folder, or answer `gcost approve` on a pseudo-terminal with the agent's variables unset
 
-Without a terminal, gcost won't run an estimated command unless the script passes `--yes` or `--max-cost`, or sets `GCOST_MAX`. That will stop unattended scripts until you set one of them. Over the budget, only a person at a terminal, or an approval given through the MCP server, lets a command through. `--yes` doesn't.
-
-**Limits of both.** A determined agent can get around them:
-
-- call the real gcloud by its full path
-- change `PATH`, `GCOST_BUDGET` or `GCOST_HOME` in its own command
-- use the Cloud Storage API directly
-
-The real guards are the hook, which reads its environment from Claude Code and not from the agent, and the permission rules. Outside the machine, the guard is least-privilege credentials.
+The real guards are the hooks, which read their environment from Claude Code and not from the agent, and the permission rules. Outside the machine, the guard is least-privilege credentials, and a separate OS user for agents if you need more.
 
 ## 5. Outside the machine
 
@@ -182,7 +171,7 @@ The real guards are the hook, which reads its environment from Claude Code and n
 - **The billing shutoff (optional, drastic).** Google documents disabling billing automatically from a budget notification: [Disable billing usage with notifications](https://cloud.google.com/billing/docs/how-to/disable-billing-with-notifications). It needs a small function triggered by Pub/Sub.
   - **Warning:** disabling billing stops every paid service in the project. Sites stop serving, and some resources may be deleted if billing stays off.
   - Use it only on a project where stopping everything is better than any bill. Keep agents' work in its own project, so a shutoff doesn't take your sites down.
-- **Budget data lags.** Google's cost data, and so budget alerts, arrive hours after the usage. A runaway loop can spend for hours before an alert fires. That's why gcost counts on your machine, before the command runs.
+- **Budget data lags.** Google's cost data, and so budget alerts, arrive hours after the usage: in our one test, the first movement came 7 h 47 min after the upload ([How late cloud billing is](../README.md#how-late-cloud-billing-is)). A runaway loop can spend for hours before an alert fires. That's why gcost counts on your machine, before the command runs.
 
 ## 6. Check it's working
 

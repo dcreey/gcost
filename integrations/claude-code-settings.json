@@ -23,6 +23,13 @@
           { "type": "command", "command": "gcost hook --post", "timeout": 30 }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "gcost hook --session-start", "timeout": 10 }
+        ]
+      }
     ]
   },
   "mcpServers": {

@@ -4,6 +4,8 @@ A small Cloud Run service that **unlinks billing** from a Google Cloud project t
 
 **It's a backstop, not a cap.** Google's cost data runs hours behind real spend, sometimes more than a day. Anything spent before the switch fires is still billed, and so is anything spent while billing data catches up. Set the budgets below what you can afford to lose.
 
+How late Google's cost figures are, measured: [How late cloud billing is](../README.md#how-late-cloud-billing-is) in gcost's README. In that test the usage check saw the upload after 6.5 minutes, and the budget messages first moved after 7 h 47 min.
+
 ## What it does
 
 Two triggers, one action:
