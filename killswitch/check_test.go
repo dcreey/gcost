@@ -46,15 +46,21 @@ func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start, _ := time.Parse(time.RFC3339, q.Get("interval.startTime"))
 	end, _ := time.Parse(time.RFC3339, q.Get("interval.endTime"))
+	if q.Get("aggregation.alignmentPeriod") != "3600s" {
+		http.Error(w, "the check reads hourly points", 400)
+		return
+	}
 	label := strings.TrimPrefix(q.Get("aggregation.groupByFields"), "metric.label.")
 	var out []string
 	for _, s := range m.values[p][mt] {
-		v := s.value
-		if q.Get("interval.startTime") != "" && end.Sub(start) > 2*time.Hour {
-			v *= end.Sub(start).Hours() // the fake's month to date: the hourly value every hour
+		// One point per whole hour, ending at the interval's end (newest first), each the
+		// series' hourly value.
+		var pts []string
+		for z := end; !z.Add(-time.Hour).Before(start); z = z.Add(-time.Hour) {
+			pts = append(pts, fmt.Sprintf(`{"interval":{"startTime":%q,"endTime":%q},"value":{"doubleValue":%g}}`,
+				z.Add(-time.Hour).Format(time.RFC3339), z.Format(time.RFC3339), s.value))
 		}
-		out = append(out, fmt.Sprintf(`{"metric":{"labels":{%q:%q}},"points":[{"interval":{"startTime":%q,"endTime":%q},"value":{"doubleValue":%g}}]}`,
-			label, s.label, start.Format(time.RFC3339), end.Format(time.RFC3339), v))
+		out = append(out, fmt.Sprintf(`{"metric":{"labels":{%q:%q}},"points":[%s]}`, label, s.label, strings.Join(pts, ",")))
 	}
 	fmt.Fprintf(w, `{"timeSeries":[%s]}`, strings.Join(out, ","))
 }
@@ -85,8 +91,8 @@ func TestQuietUsageDoesNothing(t *testing.T) {
 	if len(g.calls) != 0 || strings.Count(logs.String(), "within limits") != 3 {
 		t.Fatalf("calls %v\n%s", g.calls, logs)
 	}
-	// 3 projects (not the guard) × 8 metrics × 2 windows.
-	if len(mon.queries) != 3*len(metrics)*2 {
+	// 3 projects (not the guard) × 8 metrics, one month-to-now query each.
+	if len(mon.queries) != 3*len(metrics) {
 		t.Errorf("%d Monitoring queries", len(mon.queries))
 	}
 	for _, q := range mon.queries {
@@ -190,5 +196,52 @@ func TestCheckEndpoint(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/check", nil))
 	if rec.Code != 204 || len(g.calls) != 0 {
 		t.Fatalf("%d %v", rec.Code, g.calls)
+	}
+}
+
+// Monitoring may page an answer: the check follows nextPageToken, and counts each series once
+// (it's billed per series returned, at least one a call), however many pages its points span.
+func TestPagingAndBilledSeries(t *testing.T) {
+	end := checkAt
+	pt := func(h int, v float64) string {
+		z := end.Add(-time.Duration(h) * time.Hour)
+		return fmt.Sprintf(`{"interval":{"startTime":%q,"endTime":%q},"value":{"int64Value":"%d"}}`, z.Add(-time.Hour).Format(time.RFC3339), z.Format(time.RFC3339), int64(v))
+	}
+	pages := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Query().Get("filter"), "storage.googleapis.com/api/request_count") {
+			fmt.Fprint(w, `{}`)
+			return
+		}
+		pages++
+		switch r.URL.Query().Get("pageToken") {
+		case "":
+			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"method":"WriteObject"}},"points":[%s,%s]}],"nextPageToken":"two"}`, pt(0, 1000), pt(1, 30000))
+		case "two":
+			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"method":"WriteObject"}},"points":[%s]},{"metric":{"labels":{"method":"ReadObject"}},"points":[%s]}]}`, pt(2, 1000), pt(0, 1000))
+		default:
+			http.Error(w, "bad token", 400)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	h, _, _ := setup(t, "dry-run")
+	c, err := newChecker(h, &CheckConfig{Monitoring: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := c.month("p1", end.Add(-72*time.Hour), end)
+	if pages != 2 || c.queries != len(metrics)+1 {
+		t.Fatalf("pages %d, requests %d", pages, c.queries)
+	}
+	// storage: 2 series (WriteObject, ReadObject); every other metric: none returned, billed as 1.
+	if c.series != 2+len(metrics)-1 {
+		t.Fatalf("series %d", c.series)
+	}
+	wantLast := 1000*c.classA + 1000*c.classB
+	if math.Abs(u.LastHour.Total-wantLast) > 1e-9 || math.Abs(u.MonthToDate.Total-(32000*c.classA+1000*c.classB)) > 1e-9 {
+		t.Fatalf("last %v (want %v), month %v", u.LastHour.Total, wantLast, u.MonthToDate.Total)
+	}
+	if math.Abs(u.PeakHour-30000*c.classA) > 1e-9 || !u.PeakAt.Equal(end.Add(-time.Hour)) {
+		t.Fatalf("peak %v at %v", u.PeakHour, u.PeakAt)
 	}
 }

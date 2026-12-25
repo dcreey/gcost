@@ -28,21 +28,28 @@ func (m incidentMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{}`)
 		return
 	}
-	a := start
+	var pts []string
+	for z := end; !z.Add(-time.Hour).Before(start); z = z.Add(-time.Hour) {
+		pts = append(pts, fmt.Sprintf(`{"interval":{"startTime":%q,"endTime":%q},"value":{"int64Value":"%d"}}`,
+			z.Add(-time.Hour).Format(time.RFC3339), z.Format(time.RFC3339), int64(m.writes(z.Add(-time.Hour), z))))
+	}
+	fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"method":"WriteObject"}},"points":[%s]}]}`, strings.Join(pts, ","))
+}
+
+// writes is how many writes fell in [a, z].
+func (m incidentMonitoring) writes(a, z time.Time) float64 {
 	if m.from.After(a) {
 		a = m.from
 	}
-	v := 0.0
-	if end.After(a) {
-		v = end.Sub(a).Hours() * m.perHour
+	if !z.After(a) {
+		return 0
 	}
-	fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"method":"WriteObject"}},"points":[{"interval":{"startTime":%q,"endTime":%q},"value":{"int64Value":"%d"}}]}]}`,
-		start.Format(time.RFC3339), end.Format(time.RFC3339), int64(v))
+	return z.Sub(a).Hours() * m.perHour
 }
 
 // replay runs the 15-minute checks from the start of the incident and returns the first check
 // that would switch p1 off, and why.
-func replay(t *testing.T, cfg func(*CheckConfig), hourlyMTD bool) (time.Duration, string) {
+func replay(t *testing.T, cfg func(*CheckConfig)) (time.Duration, string, int) {
 	t.Helper()
 	from := time.Date(2026, 12, 23, 14, 2, 0, 0, time.UTC) // 06:02 Pacific, between two checks
 	srv := httptest.NewServer(incidentMonitoring{from: from, perHour: 85_000})
@@ -53,52 +60,39 @@ func replay(t *testing.T, cfg func(*CheckConfig), hourlyMTD bool) (time.Duration
 	h.Checks = &CheckConfig{Monitoring: srv.URL, Burn: 2, Factor: 2, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
 		Budget: map[string]float64{"p1": 10, "p2": 10, "p3": 10}}
 	cfg(h.Checks)
+	checks := 0
 	for at := from.Truncate(15 * time.Minute).Add(15 * time.Minute); at.Before(from.Add(4 * time.Hour)); at = at.Add(15 * time.Minute) {
-		if hourlyMTD && at.Sub(at.Truncate(time.Hour)) >= h.Checks.Interval {
-			// The old behaviour, for comparison: month to date (and so the projection) only on
-			// the first check of the hour. Modelled by a budget and factor no figure can reach.
-			b, f := h.Checks.Budget, h.Checks.Factor
-			h.Checks.Budget, h.Checks.Factor = map[string]float64{"p1": 1e12}, 1e12
-			h.Now = func() time.Time { return at }
-			h.Check()
-			h.Checks.Budget, h.Checks.Factor = b, f
-		} else {
-			h.Now = func() time.Time { return at }
-			h.Check()
-		}
+		h.Now = func() time.Time { return at }
+		h.Check()
+		checks++
 		if len(g.calls) > 0 {
 			for _, a := range alerts(t, logs.String()) {
 				if group(a) == "killswitch.usage.p1" {
-					return at.Sub(from), a["message"].(string)
+					return at.Sub(from), a["message"].(string), checks
 				}
 			}
 			t.Fatalf("billing read without an alert: %v\n%s", g.calls, logs.String())
 		}
 	}
-	return 0, ""
+	return 0, "", checks
 }
 
 func TestIncidentReplay(t *testing.T) {
-	after, msg := replay(t, func(*CheckConfig) {}, false)
-	t.Logf("now: alert %v after the writes began: %s", after, msg)
-	if after == 0 || after > 15*time.Minute {
-		t.Fatalf("no alert on the first check: %v %q", after, msg)
-	}
-	if !strings.Contains(msg, "projected month") {
-		t.Errorf("expected the projection to fire first: %s", msg)
+	after, msg, n := replay(t, func(*CheckConfig) {})
+	t.Logf("defaults: alert on check %d, %v after the writes began: %s", n, after, msg)
+	if n != 1 || !strings.Contains(msg, "projected month") {
+		t.Fatalf("want the first check to alert on the projection: check %d, %q", n, msg)
 	}
 
-	// The burn limit alone (projection and budget out of reach) fires on the second check.
-	after, msg = replay(t, func(c *CheckConfig) { c.Factor = 1e12; c.Budget["p1"] = 1e12 }, false)
-	t.Logf("burn limit only: alert %v after: %s", after, msg)
-	if after == 0 || after > 30*time.Minute || !strings.Contains(msg, "over the burn limit $2.00") {
+	// The burn limit alone (projection and budget out of reach): the first check after the
+	// first full hour of writes at the latest.
+	after, msg, n = replay(t, func(c *CheckConfig) { c.Factor = 1e12; c.Budget["p1"] = 1e12 })
+	t.Logf("burn limit only: alert on check %d, %v after: %s", n, after, msg)
+	if after == 0 || after > 75*time.Minute || !strings.Contains(msg, "over the burn limit $2.00") {
 		t.Fatalf("burn: %v %q", after, msg)
 	}
 
-	// Before this change ($5 burn limit, month to date once an hour) it took far longer.
-	after, msg = replay(t, func(c *CheckConfig) { c.Burn = 5 }, true)
-	t.Logf("old settings: alert %v after: %s", after, msg)
-	if after <= 30*time.Minute {
-		t.Fatalf("old settings fired too soon to be a fair comparison: %v", after)
-	}
+	// The old $5 limit alone, at the check's dearest Class A price, for comparison.
+	after, msg, n = replay(t, func(c *CheckConfig) { c.Burn = 5; c.Factor = 1e12; c.Budget["p1"] = 1e12 })
+	t.Logf("old $5 burn limit only: alert on check %d, %v after: %s", n, after, msg)
 }

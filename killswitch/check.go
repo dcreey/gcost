@@ -188,21 +188,55 @@ type spend struct {
 	Failed   []string           `json:"failed,omitempty"`
 }
 
-// window queries every metric for a project between start and end, aligned in periods.
-func (c *checker) window(project string, start, end time.Time, period time.Duration) spend {
-	s := spend{ByMetric: map[string]float64{}}
+func (s *spend) add(metric string, v float64) {
+	if v > 0 {
+		s.ByMetric[metric] += v
+		s.Total += v
+	}
+}
+
+// usage is one project's month so far, from one query per metric: month to date, the last hour
+// (the latest hourly point, ending now), and the dearest hour.
+type usage struct {
+	MonthToDate spend
+	LastHour    spend
+	PeakHour    float64
+	PeakAt      time.Time
+}
+
+// month reads every metric for a project from the start of the month to now, in hourly points.
+// Monitoring bills by time series returned, not by points, so the month costs the same as the
+// last hour alone: nothing needs caching between checks.
+func (c *checker) month(project string, start, end time.Time) usage {
+	u := usage{MonthToDate: spend{ByMetric: map[string]float64{}}, LastHour: spend{ByMetric: map[string]float64{}}}
+	hourly := map[time.Time]float64{}              // all metrics, by point end time
+	byMetric := map[string]map[time.Time]float64{} // per metric, by point end time
+	var latest time.Time
 	for _, m := range metrics {
-		v, err := c.query(project, m, start, end, period)
+		pts, err := c.query(project, m, start, end, time.Hour)
 		if err != nil {
-			s.Failed = append(s.Failed, m.Type+": "+err.Error())
+			u.MonthToDate.Failed = append(u.MonthToDate.Failed, m.Type+": "+err.Error())
 			continue
 		}
-		if v > 0 {
-			s.ByMetric[m.Type] = v
-			s.Total += v
+		byMetric[m.Type] = pts
+		for t, v := range pts {
+			u.MonthToDate.add(m.Type, v)
+			hourly[t] += v
+			if t.After(latest) {
+				latest = t
+			}
 		}
 	}
-	return s
+	u.LastHour.Failed = u.MonthToDate.Failed
+	for mt, pts := range byMetric {
+		u.LastHour.add(mt, pts[latest])
+	}
+	for t, v := range hourly {
+		if v > u.PeakHour || v == u.PeakHour && t.After(u.PeakAt) {
+			u.PeakHour, u.PeakAt = v, t
+		}
+	}
+	return u
 }
 
 type tsList struct {
@@ -224,12 +258,17 @@ type tsList struct {
 	NextPageToken string `json:"nextPageToken"`
 }
 
+// maxPages bounds the pages one query may read. A page holds up to 100,000 points; a month is at
+// most 744 hourly points a series, so one page is the norm.
+const maxPages = 10
+
 // query reads one metric for one project, summed across resources (kept apart only by GroupBy),
-// and prices it. One request; never a list of resources.
-func (c *checker) query(project string, m metric, start, end time.Time, period time.Duration) (float64, error) {
+// and prices each aligned point: dollars by the point's end time. One request (more only if
+// Monitoring pages the answer); never a list of resources.
+func (c *checker) query(project string, m metric, start, end time.Time, period time.Duration) (map[time.Time]float64, error) {
 	tok, err := c.h.accessToken()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	q := url.Values{
 		"filter":                         {`metric.type="` + m.Type + `"`},
@@ -242,46 +281,56 @@ func (c *checker) query(project string, m metric, start, end time.Time, period t
 	if m.GroupBy != "" {
 		q.Set("aggregation.groupByFields", m.GroupBy)
 	}
-	req, _ := http.NewRequest("GET", c.cfg.Monitoring+"/v3/projects/"+url.PathEscape(project)+"/timeSeries?"+q.Encode(), nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	c.queries++
-	resp, err := c.h.HTTP.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode != 200 {
-		return 0, fmt.Errorf("HTTP %d: %s", resp.StatusCode, firstLine(b))
-	}
-	var r tsList
-	if err := json.Unmarshal(b, &r); err != nil {
-		return 0, err
-	}
-	c.series += max(len(r.TimeSeries), 1)
-	label := ""
-	if m.GroupBy != "" {
-		label = strings.TrimPrefix(m.GroupBy, "metric.label.")
-	}
-	total := 0.0
-	for _, ts := range r.TimeSeries {
-		for _, p := range ts.Points {
-			v := 0.0
-			if p.Value.Double != nil {
-				v = *p.Value.Double
-			} else {
-				v, _ = strconv.ParseFloat(p.Value.Int64, 64)
-			}
-			hours := period.Hours()
-			if a, e1 := time.Parse(time.RFC3339, p.Interval.Start); e1 == nil {
-				if z, e2 := time.Parse(time.RFC3339, p.Interval.End); e2 == nil && z.After(a) {
+	label := strings.TrimPrefix(m.GroupBy, "metric.label.")
+	out := map[time.Time]float64{}
+	seen := map[string]bool{} // distinct series, as Monitoring bills them
+	for page := 0; ; page++ {
+		if page == maxPages {
+			return nil, fmt.Errorf("more than %d pages", maxPages)
+		}
+		req, _ := http.NewRequest("GET", c.cfg.Monitoring+"/v3/projects/"+url.PathEscape(project)+"/timeSeries?"+q.Encode(), nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		c.queries++
+		resp, err := c.h.HTTP.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, firstLine(b))
+		}
+		var r tsList
+		if err := json.Unmarshal(b, &r); err != nil {
+			return nil, err
+		}
+		for _, ts := range r.TimeSeries {
+			seen[ts.Metric.Labels[label]] = true
+			for _, p := range ts.Points {
+				v := 0.0
+				if p.Value.Double != nil {
+					v = *p.Value.Double
+				} else {
+					v, _ = strconv.ParseFloat(p.Value.Int64, 64)
+				}
+				z, err := time.Parse(time.RFC3339, p.Interval.End)
+				if err != nil {
+					continue
+				}
+				hours := period.Hours()
+				if a, err := time.Parse(time.RFC3339, p.Interval.Start); err == nil && z.After(a) {
 					hours = z.Sub(a).Hours()
 				}
+				out[z] += m.price(c, v, hours, ts.Metric.Labels[label])
 			}
-			total += m.price(c, v, hours, ts.Metric.Labels[label])
 		}
+		if r.NextPageToken == "" {
+			break
+		}
+		q.Set("pageToken", r.NextPageToken)
 	}
-	return total, nil
+	c.series += max(len(seen), 1) // billed: series returned, at least one a call
+	return out, nil
 }
 
 // Projected is the month's projected cost: month to date plus the last hour's rate for the hours
@@ -315,9 +364,7 @@ func (h *Handler) Check() error {
 	pt := pacific()
 	n := now.In(pt)
 	monthStart := time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, pt)
-	// Month to date is read on every check: a day-aligned query returns as many time series as
-	// the hourly one, so it doubles the read, well inside Monitoring's free allowance. Reading it
-	// once an hour let a runaway run up to an hour before the projection saw it.
+	// One query per metric per project: the month so far in hourly points (Check's doc, month()).
 	var transient bool
 	projects := append([]string(nil), h.Projects...)
 	sort.Strings(projects)
@@ -325,24 +372,26 @@ func (h *Handler) Check() error {
 		if p == h.Guard {
 			continue
 		}
-		hour := c.window(p, now.Add(-time.Hour), now, time.Hour)
-		f := map[string]any{"project": p, "mode": h.Mode, "lastHour": hour, "budget": h.Checks.Budget[p], "burnLimit": h.Checks.Burn,
-			"ratesChecked": RatesChecked}
-		if len(hour.Failed) > 0 {
-			h.log("WARNING", "check: Monitoring queries failed; the estimate leaves them out", map[string]any{"project": p, "failed": hour.Failed})
+		u := c.month(p, monthStart, now)
+		hour, mtd := u.LastHour, u.MonthToDate
+		proj := Projected(mtd.Total, hour.Total, now)
+		b := h.Checks.Budget[p]
+		f := map[string]any{"project": p, "mode": h.Mode, "lastHour": hour, "monthToDate": mtd, "projectedMonth": proj,
+			"peakHour": u.PeakHour, "budget": b, "burnLimit": h.Checks.Burn, "ratesChecked": RatesChecked}
+		if !u.PeakAt.IsZero() {
+			f["peakHourEnded"] = u.PeakAt.UTC().Format(time.RFC3339)
+		}
+		if len(mtd.Failed) > 0 {
+			h.log("WARNING", "check: Monitoring queries failed; the estimate leaves them out", map[string]any{"project": p, "failed": mtd.Failed})
 		}
 		var reasons []string
 		if hour.Total > h.Checks.Burn {
 			reasons = append(reasons, fmt.Sprintf("last hour $%.2f is over the burn limit $%.2f", hour.Total, h.Checks.Burn))
 		}
-		mtd := c.window(p, monthStart, now, 24*time.Hour)
-		proj := Projected(mtd.Total, hour.Total, now)
-		f["monthToDate"], f["projectedMonth"] = mtd, proj
-		b := h.Checks.Budget[p]
 		if mtd.Total > b {
 			reasons = append(reasons, fmt.Sprintf("month to date $%.2f is over the budget $%.2f", mtd.Total, b))
 		}
-		if len(mtd.Failed) == 0 && len(hour.Failed) == 0 && proj > b*h.Checks.Factor {
+		if len(mtd.Failed) == 0 && proj > b*h.Checks.Factor {
 			reasons = append(reasons, fmt.Sprintf("projected month $%.2f is over %.1f × the budget $%.2f", proj, h.Checks.Factor, b))
 		}
 		if len(reasons) == 0 {

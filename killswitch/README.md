@@ -20,13 +20,19 @@ Two triggers, one action:
    - **Month to date:** the estimate is over the project's budget.
    - **Projected month:** month to date, plus the last hour's rate for the hours left, is over the budget × `CHECK_FACTOR` (default 2).
 
-   Every check reads both the last hour and month to date. Each check logs its estimate and the figures behind it, so you can tune false positives before arming.
+   **One query per metric per project.** Each check asks for the month so far, from the start of the month (Pacific time) to now, in hourly points. The points are summed across resources and kept apart only where prices differ: storage method and machine type.
+   - From those points come month to date (the sum), the last hour (the newest point, which ends now), the dearest hour, and the projection.
+   - Monitoring bills by time series returned, not by points: "charged by the number of time series that are returned or for one time series, which ever is larger" ([pricing](https://cloud.google.com/monitoring/pricing)). So the whole month costs the same as the last hour alone.
+   - Nothing is cached or stored between checks. A stored running total would add writes and state that can go wrong, and would save nothing.
+   - A page holds up to 100,000 points and a month is at most 744 hourly points a series, so one page is the norm. The check follows `nextPageToken` anyway, up to 10 pages.
+
+   Each check logs its estimate and the figures behind it, so you can tune false positives before arming.
 
    **Why the check exists: billing data lags, usage metrics don't.** In December 2026 a project wrote about 85,000 objects an hour to an Archive bucket: 685,682 writes on 23 Dec, $34 on the bill.
    - A day later Monitoring showed every write, but no budget message had arrived.
    - Budgets alone would have let it run for many hours.
-   - `incident_test.go` replays it against these defaults. The first check, 13 minutes in, alerts on the projected month ($1.84 in that hour, projected $388 against 2 × $10). The burn limit alone would fire at 28 minutes.
-   - With the old settings ($5 burn limit, month to date read once an hour) it took 43 minutes. That was only because the check prices every write at the dearest Class A price ($0.10 per 1,000, multi-region Archive). At the bucket's real price (about $0.05 per 1,000) the old $5 limit would never have fired.
+   - `incident_test.go` replays it against these defaults. The first check, 13 minutes in (plus Monitoring's few minutes of lag), alerts on the projected month: $1.84 in that hour, projected $388 against 2 × $10. The $2 burn limit alone would fire at 28 minutes.
+   - A $5 burn limit alone would take 43 minutes. That's only because the check prices every write at the dearest Class A price ($0.10 per 1,000, multi-region Archive). At the bucket's real price (about $0.05 per 1,000) it would never fire.
 
 **The action: unlink billing.** The service calls `PUT https://cloudbilling.googleapis.com/v1/projects/{id}/billingInfo` with `{"billingAccountName": ""}`, using its service account's token from the metadata server.
 - It skips a project that is already unlinked, so duplicate Pub/Sub deliveries are harmless.
@@ -44,7 +50,7 @@ Two triggers, one action:
 
 When the service **would** switch a project off (dry-run), **does** switch one off (armed), or **fails** to switch one off while armed, it writes an alert to stderr that Error Reporting picks up. The alert is a structured log entry at severity `ERROR`, typed as a [`ReportedErrorEvent`](https://docs.cloud.google.com/error-reporting/docs/formatting-error-messages) with `serviceContext.service: killswitch`. Messages look like:
 
-- `would switch off P: $6.20 in the last hour (storage requests $5.90, Cloud Run requests $0.30); last hour $6.20 is over the burn limit $5.00`
+- `would switch off P: $6.20 in the last hour (storage requests $5.90, Cloud Run requests $0.30); last hour $6.20 is over the burn limit $2.00`
 - `switched off P: budget "gcost-killswitch: P" at $10.20 of 10.00`
 - `couldn't switch off P: HTTP 403 …`
 
@@ -171,7 +177,7 @@ The guard project's own cost counts toward the total budget. Prices are from Goo
 | Pub/Sub | 9 budgets × several notifications a day ≈ 15,000 small messages a month | 10 GiB a month | $0 |
 | Cloud Run | ≈ 2,900 checks + ≈ 15,000 pushes a month; at 0.08 vCPU and 128 MiB, ≈ 5,000 vCPU-seconds | 2 million requests, 180,000 vCPU-s, 360,000 GiB-s a month | $0 |
 | Cloud Scheduler | 1 job | 3 jobs per billing account | $0 |
-| Cloud Monitoring reads | billed per time series returned. For 8 projects, each check makes 128 queries (8 metrics × 8 projects × last hour and month to date). A live check returned 64 series for the hour window, and the day-aligned month window returns as many. That's ≈ 128 series a check, × 2,920 checks a month ≈ 375,000 series. Each extra storage method or machine type a project uses adds 2 series a check (≈ 5,800 a month), so the free million allows about 100 more. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
+| Cloud Monitoring reads | billed per time series returned (at least 1 per call), not per point. For 8 projects, each check makes 64 queries (8 metrics × 8 projects, each the month so far), and a live check returned 64 series. That's ≈ 64 series a check × 2,920 checks a month ≈ 187,000 series. Each extra storage method or machine type a project uses adds 1 series a check (≈ 2,900 a month), so the free million allows about 280 more. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
 | Cloud Build | about 3 minutes per deploy | 2,500 build-minutes a month | $0 |
 | Artifact Registry | 2 images of about 20 MB (cleanup policy keeps 2) | 0.5 GB | $0 |
 | Cloud Storage | uploaded source (`.gcloudignore` keeps it to a few hundred KB per deploy) in us-central1 | 5 GB-months in US regions | $0 |
