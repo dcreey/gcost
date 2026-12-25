@@ -7,6 +7,7 @@
 #
 #   sh killswitch/setup.sh [--config FILE] [settings] [--apply]
 #   sh killswitch/setup.sh --remove [--apply]
+#   ... --from N  resume a failed --apply at step N (earlier steps are skipped; reads still run)
 #   sh killswitch/setup.sh --arm | --disarm [--apply]
 #   sh killswitch/setup.sh --test PROJECT [--apply]  |  --remove-test PROJECT [--apply]
 #
@@ -57,6 +58,7 @@ need() { [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
 	case $1 in
 	--apply) APPLY=1 ;;
+	--from) FROM=$2; shift ;;
 	--config) need "$@"; shift ;;
 	--config=*) ;;
 	--billing-account) need "$@"; BA=$2; shift ;;
@@ -121,8 +123,12 @@ step() {
 	n=$((n + 1))
 	printf '%d. %s\n   %s\n' "$n" "$1" "$(shift; quote "$@")"
 	shift
+	if [ "$n" -lt "${FROM:-1}" ]; then
+		echo "   (skipped: --from $FROM)"
+		return 0
+	fi
 	if [ "$APPLY" = 1 ]; then
-		"$@" || { echo "step $n failed; stopping (nothing after it ran)" >&2; exit 1; }
+		"$@" || { echo "step $n failed; stopping (nothing after it ran). Fix it, then rerun with --from $n" >&2; exit 1; }
 	fi
 }
 # capture VAR PLACEHOLDER EXPLANATION CMD...: like step, keeping the output in VAR (the
