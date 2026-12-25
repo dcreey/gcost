@@ -637,8 +637,10 @@ func TestRemoveAndMove(t *testing.T) {
 	}
 
 	r = e.run(flags, "mv", "gs://rm/move.txt", "gs://mv-dst/move.txt")
-	e.mustRun("mv across buckets", r)
-	e.compare("mv to another bucket", r, none()) // gcloud's name checks are priced (gcloud-checks)
+	if !deleteUnsupported(t, "mv across buckets (it deletes the source)", r) {
+		e.mustRun("mv across buckets", r)
+		e.compare("mv to another bucket", r, none()) // gcloud's name checks are priced (gcloud-checks)
+	}
 
 	r = e.run([]string{"--objects", "25", "--bytes", "25"}, "rm", "gs://rm-all/**")
 	if deleteUnsupported(t, "rm", r) {
