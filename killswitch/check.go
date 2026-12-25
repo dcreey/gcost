@@ -24,21 +24,22 @@ import (
 // billing on a runaway project before the budget notices. It is an extra tripwire: the budgets
 // stay the backstop, since the check sees only the services in metrics below.
 
-// CheckConfig is the check's thresholds.
+// CheckConfig is the check's settings.
 type CheckConfig struct {
 	Monitoring string             // Cloud Monitoring API base URL
-	Burn       float64            // trigger: estimated cost in the last hour above this (per project)
 	Budget     map[string]float64 // each project's monthly budget
-	Factor     float64            // trigger: projected month above budget × Factor
+	Total      float64            // the total budget, against the listed projects' sum
+	Percents   []float64          // alert when month to date first crosses these percentages (below 100)
 	Interval   time.Duration      // how often Scheduler calls /check
 	RunVCPU    float64            // Cloud Run vCPUs per instance (the metrics don't say)
 	RunGiB     float64            // Cloud Run memory per instance, GiB
 }
 
-// checkFromEnv reads CHECK_BURN (default 5), PROJECT_BUDGET (default 10, or "p1=10,p2=20"),
-// CHECK_FACTOR (default 2), CHECK_INTERVAL (default 15m), RUN_VCPU (1), RUN_GIB (1).
+// checkFromEnv reads PROJECT_BUDGET (default 10, or "p1=10,p2=20"), TOTAL_BUDGET (default 25),
+// ALERT_PERCENTS (default "50"; empty for none), CHECK_INTERVAL (default 15m), RUN_VCPU (1),
+// RUN_GIB (1).
 func checkFromEnv(projects []string) (*CheckConfig, error) {
-	c := &CheckConfig{Monitoring: "https://monitoring.googleapis.com", Burn: 2, Factor: 2, Interval: 15 * time.Minute,
+	c := &CheckConfig{Monitoring: "https://monitoring.googleapis.com", Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute,
 		RunVCPU: 1, RunGiB: 1, Budget: map[string]float64{}}
 	num := func(k string, dst *float64) error {
 		if v := os.Getenv(k); v != "" {
@@ -50,10 +51,25 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 		}
 		return nil
 	}
-	for k, d := range map[string]*float64{"CHECK_BURN": &c.Burn, "CHECK_FACTOR": &c.Factor, "RUN_VCPU": &c.RunVCPU, "RUN_GIB": &c.RunGiB} {
+	for k, d := range map[string]*float64{"TOTAL_BUDGET": &c.Total, "RUN_VCPU": &c.RunVCPU, "RUN_GIB": &c.RunGiB} {
 		if err := num(k, d); err != nil {
 			return nil, err
 		}
+	}
+	if v, ok := os.LookupEnv("ALERT_PERCENTS"); ok {
+		c.Percents = nil
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(part), "%"))
+			if part == "" {
+				continue
+			}
+			f, err := strconv.ParseFloat(part, 64)
+			if err != nil || f <= 0 || f >= 100 {
+				return nil, fmt.Errorf("ALERT_PERCENTS: %q isn't a percentage between 0 and 100 (100%% switches off)", part)
+			}
+			c.Percents = append(c.Percents, f)
+		}
+		sort.Float64s(c.Percents)
 	}
 	if v := os.Getenv("CHECK_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -195,48 +211,22 @@ func (s *spend) add(metric string, v float64) {
 	}
 }
 
-// usage is one project's month so far, from one query per metric: month to date, the last hour
-// (the latest hourly point, ending now), and the dearest hour.
-type usage struct {
-	MonthToDate spend
-	LastHour    spend
-	PeakHour    float64
-	PeakAt      time.Time
-}
-
-// month reads every metric for a project from the start of the month to now, in hourly points.
-// Monitoring bills by time series returned, not by points, so the month costs the same as the
-// last hour alone: nothing needs caching between checks.
-func (c *checker) month(project string, start, end time.Time) usage {
-	u := usage{MonthToDate: spend{ByMetric: map[string]float64{}}, LastHour: spend{ByMetric: map[string]float64{}}}
-	hourly := map[time.Time]float64{}              // all metrics, by point end time
-	byMetric := map[string]map[time.Time]float64{} // per metric, by point end time
-	var latest time.Time
+// month reads every metric for a project from the start of the month to now, in hourly points,
+// and sums them: the month-to-date estimate. One query per metric. Monitoring bills by time series
+// returned, not by points, so the month costs the same as an hour: nothing is cached or stored.
+func (c *checker) month(project string, start, end time.Time) spend {
+	s := spend{ByMetric: map[string]float64{}}
 	for _, m := range metrics {
 		pts, err := c.query(project, m, start, end, time.Hour)
 		if err != nil {
-			u.MonthToDate.Failed = append(u.MonthToDate.Failed, m.Type+": "+err.Error())
+			s.Failed = append(s.Failed, m.Type+": "+err.Error())
 			continue
 		}
-		byMetric[m.Type] = pts
-		for t, v := range pts {
-			u.MonthToDate.add(m.Type, v)
-			hourly[t] += v
-			if t.After(latest) {
-				latest = t
-			}
+		for _, v := range pts {
+			s.add(m.Type, v)
 		}
 	}
-	u.LastHour.Failed = u.MonthToDate.Failed
-	for mt, pts := range byMetric {
-		u.LastHour.add(mt, pts[latest])
-	}
-	for t, v := range hourly {
-		if v > u.PeakHour || v == u.PeakHour && t.After(u.PeakAt) {
-			u.PeakHour, u.PeakAt = v, t
-		}
-	}
-	return u
+	return s
 }
 
 type tsList struct {
@@ -333,15 +323,6 @@ func (c *checker) query(project string, m metric, start, end time.Time, period t
 	return out, nil
 }
 
-// Projected is the month's projected cost: month to date plus the last hour's rate for the hours
-// left in the month.
-func Projected(mtd, lastHour float64, now time.Time) float64 {
-	pt := pacific()
-	n := now.In(pt)
-	next := time.Date(n.Year(), n.Month()+1, 1, 0, 0, 0, 0, pt)
-	return mtd + lastHour*next.Sub(n).Hours()
-}
-
 func pacific() *time.Location {
 	if pt, err := time.LoadLocation("America/Los_Angeles"); err == nil {
 		return pt
@@ -349,7 +330,9 @@ func pacific() *time.Location {
 	return time.UTC
 }
 
-// Check runs one scheduled check over every listed project but the guard.
+// Check runs one scheduled check: each listed project's month-to-date estimate (and their sum,
+// against the total budget). The first time an estimate crosses one of Percents, it alerts; at
+// 100% it switches billing off (armed) or alerts that it would (dry-run).
 func (h *Handler) Check() error {
 	if h.Checks == nil {
 		h.log("WARNING", "check: not configured", nil)
@@ -364,43 +347,34 @@ func (h *Handler) Check() error {
 	pt := pacific()
 	n := now.In(pt)
 	monthStart := time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, pt)
-	// One query per metric per project: the month so far in hourly points (Check's doc, month()).
 	var transient bool
-	projects := append([]string(nil), h.Projects...)
-	sort.Strings(projects)
-	for _, p := range projects {
-		if p == h.Guard {
-			continue
+	var targets []string // the listed projects, never the guard
+	for _, p := range h.Projects {
+		if p != h.Guard {
+			targets = append(targets, p)
 		}
-		u := c.month(p, monthStart, now)
-		hour, mtd := u.LastHour, u.MonthToDate
-		proj := Projected(mtd.Total, hour.Total, now)
-		b := h.Checks.Budget[p]
-		f := map[string]any{"project": p, "mode": h.Mode, "lastHour": hour, "monthToDate": mtd, "projectedMonth": proj,
-			"peakHour": u.PeakHour, "budget": b, "burnLimit": h.Checks.Burn, "ratesChecked": RatesChecked}
-		if !u.PeakAt.IsZero() {
-			f["peakHourEnded"] = u.PeakAt.UTC().Format(time.RFC3339)
-		}
+	}
+	sort.Strings(targets)
+	total := spend{ByMetric: map[string]float64{}} // by project, for the total's message
+	for _, p := range targets {
+		mtd := c.month(p, monthStart, now)
+		total.add(p, mtd.Total)
+		total.Failed = append(total.Failed, mtd.Failed...)
 		if len(mtd.Failed) > 0 {
 			h.log("WARNING", "check: Monitoring queries failed; the estimate leaves them out", map[string]any{"project": p, "failed": mtd.Failed})
 		}
-		var reasons []string
-		if hour.Total > h.Checks.Burn {
-			reasons = append(reasons, fmt.Sprintf("last hour $%.2f is over the burn limit $%.2f", hour.Total, h.Checks.Burn))
+		b := h.Checks.Budget[p]
+		f := map[string]any{"project": p, "mode": h.Mode, "monthToDate": mtd, "budget": b, "ratesChecked": RatesChecked}
+		desc := fmt.Sprintf("%s at %.0f%% of its $%.2f budget ($%.2f this month: %s)", p, mtd.Total/b*100, b, mtd.Total, breakdown(mtd.ByMetric))
+		if h.overBudget(p, mtd.Total, b, desc, ReasonUsage, []string{p}, f) {
+			transient = true
 		}
-		if mtd.Total > b {
-			reasons = append(reasons, fmt.Sprintf("month to date $%.2f is over the budget $%.2f", mtd.Total, b))
-		}
-		if len(mtd.Failed) == 0 && proj > b*h.Checks.Factor {
-			reasons = append(reasons, fmt.Sprintf("projected month $%.2f is over %.1f × the budget $%.2f", proj, h.Checks.Factor, b))
-		}
-		if len(reasons) == 0 {
-			h.log("INFO", "check: within limits", f)
-			continue
-		}
-		f["reasons"] = reasons
-		why := fmt.Sprintf("$%.2f in the last hour (%s); %s", hour.Total, breakdown(hour.ByMetric), strings.Join(reasons, "; "))
-		if errors.Is(h.unlink(p, ReasonUsage, why, f), errTransient) {
+	}
+	if h.Checks.Total > 0 && len(targets) > 0 {
+		b := h.Checks.Total
+		f := map[string]any{"project": "total", "mode": h.Mode, "monthToDate": total, "budget": b, "ratesChecked": RatesChecked}
+		desc := fmt.Sprintf("the listed projects at %.0f%% of the $%.2f total budget ($%.2f this month: %s)", total.Total/b*100, b, total.Total, projectList(total.ByMetric))
+		if h.overBudget("total", total.Total, b, desc, ReasonUsageTotal, targets, f) {
 			transient = true
 		}
 	}
@@ -409,4 +383,51 @@ func (h *Handler) Check() error {
 		return errTransient
 	}
 	return nil
+}
+
+// overBudget compares one month-to-date estimate with its budget: alerts at each percentage it
+// has crossed (once a month: see alert), and at 100% switches off every project in off. It
+// reports whether an unlink failed transiently.
+func (h *Handler) overBudget(name string, mtd, budget float64, desc, reason string, off []string, f map[string]any) bool {
+	pct := mtd / budget * 100
+	f["percent"] = math.Round(pct*10) / 10
+	if pct < 100 {
+		for _, t := range h.Checks.Percents {
+			if pct >= t {
+				h.alert(name, fmt.Sprintf("at-%gpct", t), desc, f)
+			}
+		}
+		h.log("INFO", "check: under budget", f)
+		return false
+	}
+	transient := false
+	for _, p := range off {
+		pf := map[string]any{}
+		for k, v := range f {
+			pf[k] = v
+		}
+		pf["target"] = p
+		if errors.Is(h.unlink(p, reason, desc, pf), errTransient) {
+			transient = true
+		}
+	}
+	return transient
+}
+
+// projectList is "p1 $10.20, p2 $3.00", dearest first.
+func projectList(by map[string]float64) string {
+	type kv struct {
+		k string
+		v float64
+	}
+	var xs []kv
+	for k, v := range by {
+		xs = append(xs, kv{k, v})
+	}
+	sort.Slice(xs, func(i, j int) bool { return xs[i].v > xs[j].v || xs[i].v == xs[j].v && xs[i].k < xs[j].k })
+	var parts []string
+	for _, x := range xs {
+		parts = append(parts, fmt.Sprintf("%s $%.2f", x.k, x.v))
+	}
+	return strings.Join(parts, ", ")
 }

@@ -47,52 +47,53 @@ func (m incidentMonitoring) writes(a, z time.Time) float64 {
 	return z.Sub(a).Hours() * m.perHour
 }
 
-// replay runs the 15-minute checks from the start of the incident and returns the first check
-// that would switch p1 off, and why.
-func replay(t *testing.T, cfg func(*CheckConfig)) (time.Duration, string, int) {
-	t.Helper()
+func TestIncidentReplay(t *testing.T) {
 	from := time.Date(2026, 12, 23, 14, 2, 0, 0, time.UTC) // 06:02 Pacific, between two checks
 	srv := httptest.NewServer(incidentMonitoring{from: from, perHour: 85_000})
 	t.Cleanup(srv.Close)
-	h, g, _ := setup(t, "dry-run")
+	h, _, _ := setup(t, "dry-run")
 	var logs strings.Builder
 	h.Out, h.Err = &logs, &logs
-	h.Checks = &CheckConfig{Monitoring: srv.URL, Burn: 2, Factor: 2, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
+	h.Checks = &CheckConfig{Monitoring: srv.URL, Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
 		Budget: map[string]float64{"p1": 10, "p2": 10, "p3": 10}}
-	cfg(h.Checks)
-	checks := 0
-	for at := from.Truncate(15 * time.Minute).Add(15 * time.Minute); at.Before(from.Add(4 * time.Hour)); at = at.Add(15 * time.Minute) {
+	c, err := newChecker(h, h.Checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perHour := 85_000 * c.classA // the check prices every write at the dearest Class A
+	// The first check at or after the estimate crosses pct% of budget.
+	firstCheck := func(budget, pct float64) time.Time {
+		crossed := from.Add(time.Duration(budget * pct / 100 / perHour * float64(time.Hour)))
+		at := crossed.Truncate(15 * time.Minute)
+		if at.Before(crossed) {
+			at = at.Add(15 * time.Minute)
+		}
+		return at
+	}
+	fired := map[string][]time.Time{}
+	seen := 0
+	for at := from.Truncate(15 * time.Minute).Add(15 * time.Minute); !at.After(from.Add(2 * time.Hour)); at = at.Add(15 * time.Minute) {
 		h.Now = func() time.Time { return at }
 		h.Check()
-		checks++
-		if len(g.calls) > 0 {
-			for _, a := range alerts(t, logs.String()) {
-				if group(a) == "killswitch.usage.p1" {
-					return at.Sub(from), a["message"].(string), checks
-				}
-			}
-			t.Fatalf("billing read without an alert: %v\n%s", g.calls, logs.String())
+		as := alerts(t, logs.String())
+		for _, a := range as[seen:] {
+			fired[group(a)] = append(fired[group(a)], at)
+			t.Logf("%s, %v after the writes began: %s", at.Format("15:04"), at.Sub(from), a["message"])
+		}
+		seen = len(as)
+	}
+	// p1's 50% alert, its 100% (would switch off), and the total budget's 50% ($12.50 of $25,
+	// all from p1): each once, on the first check after the estimate crosses it.
+	for g, want := range map[string]time.Time{
+		"killswitch.at-50pct.p1.2026-12":    firstCheck(10, 50),
+		"killswitch.usage.p1.2026-12":       firstCheck(10, 100),
+		"killswitch.at-50pct.total.2026-12": firstCheck(25, 50),
+	} {
+		if len(fired[g]) != 1 || !fired[g][0].Equal(want) {
+			t.Errorf("%s: fired at %v, want once at %v", g, fired[g], want)
 		}
 	}
-	return 0, "", checks
-}
-
-func TestIncidentReplay(t *testing.T) {
-	after, msg, n := replay(t, func(*CheckConfig) {})
-	t.Logf("defaults: alert on check %d, %v after the writes began: %s", n, after, msg)
-	if n != 1 || !strings.Contains(msg, "projected month") {
-		t.Fatalf("want the first check to alert on the projection: check %d, %q", n, msg)
+	if len(fired) != 3 {
+		t.Errorf("alerts: %v", fired)
 	}
-
-	// The burn limit alone (projection and budget out of reach): the first check after the
-	// first full hour of writes at the latest.
-	after, msg, n = replay(t, func(c *CheckConfig) { c.Factor = 1e12; c.Budget["p1"] = 1e12 })
-	t.Logf("burn limit only: alert on check %d, %v after: %s", n, after, msg)
-	if after == 0 || after > 75*time.Minute || !strings.Contains(msg, "over the burn limit $2.00") {
-		t.Fatalf("burn: %v %q", after, msg)
-	}
-
-	// The old $5 limit alone, at the check's dearest Class A price, for comparison.
-	after, msg, n = replay(t, func(c *CheckConfig) { c.Burn = 5; c.Factor = 1e12; c.Budget["p1"] = 1e12 })
-	t.Logf("old $5 burn limit only: alert on check %d, %v after: %s", n, after, msg)
 }

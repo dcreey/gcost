@@ -16,19 +16,22 @@ import (
 // https://docs.cloud.google.com/error-reporting/docs/notifications
 //
 // Without a stack trace, Error Reporting groups by the message's first three literal tokens and the
-// function name (https://docs.cloud.google.com/error-reporting/docs/grouping-errors). Each project
-// and reason gets its own function name, so each alerts on its own and alerts again after the
-// owner resolves it.
+// function name (https://docs.cloud.google.com/error-reporting/docs/grouping-errors). Each reason,
+// project and month gets its own function name, so each alerts on its own, again each month, and
+// again after the owner resolves it.
 
 // Alert reasons: one error group each, per project.
 const (
-	ReasonBudget       = "budget"        // a budget notification reached its amount
-	ReasonUsage        = "usage"         // the usage check's estimate crossed a threshold
+	ReasonBudget     = "budget"      // a budget notification reached its amount
+	ReasonUsage      = "usage"       // the usage check's estimate reached the project's budget
+	ReasonUsageTotal = "usage-total" // ... reached the total budget (across the listed projects)
+	// The usage check's percentage alerts are "at-50pct" and so on.
 	ReasonUnlinkFailed = "unlink-failed" // armed, but unlinking failed
 )
 
 // alertEvery is how often the same project and reason is logged again while it stays over. A
 // repeat in an open group doesn't notify anyone; it only keeps the group's count moving.
+// Percentage alerts ("at-50pct") are logged once a month.
 const alertEvery = time.Hour
 
 const reportedErrorEvent = "type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent"
@@ -38,9 +41,10 @@ const reportedErrorEvent = "type.googleapis.com/google.devtools.clouderrorreport
 func (h *Handler) alert(project, reason, message string, f map[string]any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	key := project + "|" + reason
 	now := h.Now()
-	if t, ok := h.alerted[key]; ok && now.Sub(t) < alertEvery {
+	month := now.In(pacific()).Format("2006-01") // budgets' months are Pacific time
+	key := project + "|" + reason + "|" + month
+	if t, ok := h.alerted[key]; ok && (strings.HasPrefix(reason, "at-") || now.Sub(t) < alertEvery) {
 		return
 	}
 	if h.alerted == nil {
@@ -61,9 +65,11 @@ func (h *Handler) alert(project, reason, message string, f map[string]any) {
 		},
 		"context": map[string]any{
 			"reportLocation": map[string]any{
-				"filePath":     "killswitch/" + reason + ".go",
-				"lineNumber":   1,
-				"functionName": "killswitch." + reason + "." + project,
+				"filePath":   "killswitch/" + reason + ".go",
+				"lineNumber": 1,
+				// One group per reason, project and month: a new month is a new group, so it
+				// notifies again.
+				"functionName": "killswitch." + reason + "." + project + "." + month,
 			},
 		},
 		"project": project,

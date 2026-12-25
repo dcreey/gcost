@@ -4,7 +4,7 @@
 // https://docs.cloud.google.com/billing/docs/how-to/disable-billing-with-notifications
 //
 // It is a backstop, not a cap: budget data lags real spend by hours, and spend past the limit is
-// still billed. See README.md, and setup.sh to deploy it (plan first, --apply to run).
+// still billed. See README.md; setup.sh (OpenTofu, plan first) deploys it.
 //
 // Configuration (environment, set by setup.sh):
 //

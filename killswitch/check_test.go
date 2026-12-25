@@ -74,21 +74,27 @@ func setupCheck(t *testing.T, mode string, at time.Time) (*Handler, *fakeGoogle,
 	var logs strings.Builder
 	h.Out, h.Err = &logs, &logs
 	h.Now = func() time.Time { return at }
-	h.Checks = &CheckConfig{Monitoring: srv.URL, Burn: 5, Factor: 2, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
+	h.Checks = &CheckConfig{Monitoring: srv.URL, Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
 		Budget: map[string]float64{"p1": 10, "p2": 10, "p3": 10, "guard": 10}}
 	return h, g, mon, &logs
 }
 
+// checkAt is 10:05 Pacific on 24 December: 562 whole hours into the month.
 var checkAt = time.Date(2026, 12, 24, 18, 5, 0, 0, time.UTC)
+
+// perHour is Cloud Run requests worth `dollars` by checkAt, spread evenly over the month's hours.
+func perHour(dollars float64) map[string][]series {
+	return map[string][]series{"run.googleapis.com/request_count": {{"", dollars / 562 / runRequest}}}
+}
 
 func TestQuietUsageDoesNothing(t *testing.T) {
 	h, g, mon, logs := setupCheck(t, "armed", checkAt)
-	mon.values["p1"] = map[string][]series{"storage.googleapis.com/api/request_count": {{"ReadObject", 200}, {"WriteObject", 5}},
-		"run.googleapis.com/request_count": {{"", 500}}}
+	mon.values["p1"] = map[string][]series{"storage.googleapis.com/api/request_count": {{"ReadObject", 20}, {"WriteObject", 1}},
+		"run.googleapis.com/request_count": {{"", 50}}}
 	if err := h.Check(); err != nil {
 		t.Fatal(err)
 	}
-	if len(g.calls) != 0 || strings.Count(logs.String(), "within limits") != 3 {
+	if len(g.calls) != 0 || strings.Count(logs.String(), "under budget") != 4 || len(alerts(t, logs.String())) != 0 {
 		t.Fatalf("calls %v\n%s", g.calls, logs)
 	}
 	// 3 projects (not the guard) × 8 metrics, one month-to-now query each.
@@ -102,12 +108,12 @@ func TestQuietUsageDoesNothing(t *testing.T) {
 	}
 }
 
-func TestStorageWriteBurstUnlinks(t *testing.T) {
+func TestOverBudgetSwitchesOff(t *testing.T) {
 	for _, mode := range []string{"dry-run", "armed"} {
-		h, g, mon, logs := setupCheck(t, mode, checkAt.Add(20*time.Minute))
-		// 200,000 writes in the hour, priced as the dearest Class A (Archive multi-region): $10+.
-		mon.values["p2"] = map[string][]series{"storage.googleapis.com/api/request_count": {{"WriteObject", 200_000}, {"DeleteObject", 1e6}}}
-		mon.values["guard"] = mon.values["p2"]
+		h, g, mon, logs := setupCheck(t, mode, checkAt)
+		h.Checks.Total = 1e9
+		mon.values["p2"] = perHour(10.01)
+		mon.values["guard"] = perHour(1000)
 		h.Check()
 		switch mode {
 		case "dry-run":
@@ -119,9 +125,15 @@ func TestStorageWriteBurstUnlinks(t *testing.T) {
 				t.Fatalf("armed: %v %v", g.calls, g.enabled)
 			}
 		}
-		if !strings.Contains(logs.String(), "over the burn limit") {
-			t.Fatalf("logs:\n%s", logs)
-		}
+	}
+}
+
+func TestTotalBudgetSwitchesOffEveryListedProject(t *testing.T) {
+	h, g, mon, _ := setupCheck(t, "armed", checkAt)
+	mon.values["p1"], mon.values["p2"], mon.values["p3"] = perHour(9), perHour(9), perHour(8)
+	h.Check()
+	if fmt.Sprint(g.calls) != "[GET p1 PUT p1 GET p2 PUT p2 GET p3 PUT p3]" || !g.enabled["guard"] {
+		t.Fatalf("%v", g.calls)
 	}
 }
 
@@ -133,32 +145,6 @@ func TestMonitoringErrorsTriggerNothing(t *testing.T) {
 	}
 	if len(g.calls) != 0 || !strings.Contains(logs.String(), "HTTP 500") {
 		t.Fatalf("calls %v\n%s", g.calls, logs)
-	}
-}
-
-func TestMonthToDateAndProjection(t *testing.T) {
-	// 562 hours into December on the 24th at 10:05 Pacific, 174 left.
-	// p1: $0.01 an hour → $5.62 to date, projected $7.36: under budget and under 2 × $10.
-	// p3: $0.05 an hour → over budget by the 24th.
-	h, g, mon, logs := setupCheck(t, "armed", checkAt)
-	run := func(dollarsPerHour float64) map[string][]series {
-		return map[string][]series{"run.googleapis.com/request_count": {{"", dollarsPerHour / runRequest}}}
-	}
-	mon.values["p1"], mon.values["p3"] = run(0.01), run(0.05)
-	h.Check()
-	if fmt.Sprint(g.calls) != "[GET p3 PUT p3]" || !strings.Contains(logs.String(), "month to date $") {
-		t.Fatalf("calls %v\n%s", g.calls, logs)
-	}
-}
-
-func TestProjected(t *testing.T) {
-	now := time.Date(2026, 12, 31, 20, 0, 0, 0, time.UTC) // 12:00 Pacific on the 31st: 12 hours left
-	if got := Projected(3, 0.5, now); math.Abs(got-9) > 1e-9 {
-		t.Fatalf("got %v, want 3 + 0.5 × 12 = 9", got)
-	}
-	now = time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC) // midnight Pacific: the whole of January
-	if got := Projected(0, 1, now); got != 31*24 {
-		t.Fatalf("got %v", got)
 	}
 }
 
@@ -181,12 +167,28 @@ func TestCheckFromEnv(t *testing.T) {
 	t.Setenv("PROJECT_BUDGET", "20,p2=50")
 	t.Setenv("CHECK_INTERVAL", "30m")
 	c, err := checkFromEnv([]string{"p1", "p2"})
-	if err != nil || c.Budget["p1"] != 20 || c.Budget["p2"] != 50 || c.Interval != 30*time.Minute || c.Burn != 2 {
+	if err != nil || c.Budget["p1"] != 20 || c.Budget["p2"] != 50 || c.Interval != 30*time.Minute || c.Total != 25 || fmt.Sprint(c.Percents) != "[50]" {
 		t.Fatalf("%+v %v", c, err)
 	}
-	t.Setenv("CHECK_BURN", "-1")
+	t.Setenv("ALERT_PERCENTS", "90, 50%,75")
+	t.Setenv("TOTAL_BUDGET", "40")
+	if c, err = checkFromEnv(nil); err != nil || fmt.Sprint(c.Percents) != "[50 75 90]" || c.Total != 40 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	t.Setenv("ALERT_PERCENTS", "")
+	if c, err = checkFromEnv(nil); err != nil || len(c.Percents) != 0 {
+		t.Fatalf("empty: %+v %v", c, err)
+	}
+	for _, bad := range []string{"100", "0", "fifty"} {
+		t.Setenv("ALERT_PERCENTS", bad)
+		if _, err := checkFromEnv(nil); err == nil {
+			t.Errorf("ALERT_PERCENTS=%s accepted", bad)
+		}
+	}
+	t.Setenv("ALERT_PERCENTS", "50")
+	t.Setenv("TOTAL_BUDGET", "-1")
 	if _, err := checkFromEnv(nil); err == nil {
-		t.Fatal("negative burn accepted")
+		t.Fatal("negative total accepted")
 	}
 }
 
@@ -237,11 +239,7 @@ func TestPagingAndBilledSeries(t *testing.T) {
 	if c.series != 2+len(metrics)-1 {
 		t.Fatalf("series %d", c.series)
 	}
-	wantLast := 1000*c.classA + 1000*c.classB
-	if math.Abs(u.LastHour.Total-wantLast) > 1e-9 || math.Abs(u.MonthToDate.Total-(32000*c.classA+1000*c.classB)) > 1e-9 {
-		t.Fatalf("last %v (want %v), month %v", u.LastHour.Total, wantLast, u.MonthToDate.Total)
-	}
-	if math.Abs(u.PeakHour-30000*c.classA) > 1e-9 || !u.PeakAt.Equal(end.Add(-time.Hour)) {
-		t.Fatalf("peak %v at %v", u.PeakHour, u.PeakAt)
+	if math.Abs(u.Total-(32000*c.classA+1000*c.classB)) > 1e-9 {
+		t.Fatalf("month %v", u.Total)
 	}
 }

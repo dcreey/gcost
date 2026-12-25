@@ -46,7 +46,7 @@ func TestAlertFormat(t *testing.T) {
 	sc := a["serviceContext"].(map[string]any)
 	loc := a["context"].(map[string]any)["reportLocation"].(map[string]any)
 	if a["severity"] != "ERROR" || a["@type"] != reportedErrorEvent || sc["service"] != "killswitch" || sc["version"] != "killswitch-00007-abc" ||
-		loc["filePath"] == "" || loc["lineNumber"] != 1.0 || loc["functionName"] != "killswitch.budget.p1" {
+		loc["filePath"] == "" || loc["lineNumber"] != 1.0 || loc["functionName"] != "killswitch.budget.p1.2026-12" {
 		t.Fatalf("%v", a)
 	}
 	if a["message"] != `would switch off p1: budget "gcost-killswitch: p1" at $10.50 of 10.00` {
@@ -54,42 +54,76 @@ func TestAlertFormat(t *testing.T) {
 	}
 }
 
-func TestOneGroupPerProjectAndReason(t *testing.T) {
-	h, g, mon, logs := setupCheck(t, "dry-run", checkAt.Add(20*time.Minute))
-	burst := map[string][]series{"storage.googleapis.com/api/request_count": {{"WriteObject", 200_000}}}
-	mon.values["p1"], mon.values["p2"] = burst, burst
+// One group per reason, project and month: the check's 100% (per project and total), its
+// percentage alerts, and the budget handler's, each apart.
+func TestOneGroupPerReasonProjectAndMonth(t *testing.T) {
+	h, _, mon, logs := setupCheck(t, "dry-run", checkAt)
+	h.Checks.Percents = []float64{50, 90}
+	mon.values["p1"] = perHour(12)  // $12 this month: over its $10 budget
+	mon.values["p2"] = perHour(9.5) // 95%: both percentage alerts
+	mon.values["p3"] = perHour(6)   // 60%; total $27.50 > $25
 	h.Check()
-	push(t, h, note("gcost-killswitch total", 30, 25))
-	_ = g
+	push(t, h, note("gcost-killswitch: p3", 10.5, 10))
 	seen := map[string]string{}
 	for _, a := range alerts(t, logs.String()) {
-		seen[group(a)] = a["message"].(string)
-	}
-	for _, want := range []string{"killswitch.usage.p1", "killswitch.usage.p2", "killswitch.budget.p1", "killswitch.budget.p2", "killswitch.budget.p3"} {
-		if seen[want] == "" {
-			t.Errorf("no alert in group %s: %v", want, seen)
+		seen[strings.TrimSuffix(group(a), ".2026-12")] = a["message"].(string)
+		if !strings.HasSuffix(group(a), ".2026-12") {
+			t.Errorf("no month in %s", group(a))
 		}
 	}
-	if len(seen) != 5 {
-		t.Errorf("groups: %v", seen)
+	want := map[string]string{
+		"killswitch.usage.p1":       "would switch off p1: p1 at 120% of its $10.00 budget ($12.00 this month: Cloud Run requests $12.00)",
+		"killswitch.at-50pct.p2":    "p2 at 95% of its $10.00 budget ($9.50 this month: Cloud Run requests $9.50)",
+		"killswitch.at-90pct.p2":    "p2 at 95% of its $10.00 budget ($9.50 this month: Cloud Run requests $9.50)",
+		"killswitch.at-50pct.p3":    "p3 at 60% of its $10.00 budget ($6.00 this month: Cloud Run requests $6.00)",
+		"killswitch.usage-total.p1": "would switch off p1: the listed projects at 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
+		"killswitch.usage-total.p2": "would switch off p2: the listed projects at 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
+		"killswitch.usage-total.p3": "would switch off p3: the listed projects at 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
+		"killswitch.budget.p3":      `would switch off p3: budget "gcost-killswitch: p3" at $10.50 of 10.00`,
 	}
-	if m := seen["killswitch.usage.p1"]; !strings.HasPrefix(m, "would switch off p1: $") || !strings.Contains(m, "in the last hour (storage requests $") {
-		t.Errorf("usage message %q", m)
+	for g, m := range want {
+		if seen[g] != m {
+			t.Errorf("%s:\n got %q\nwant %q", g, seen[g], m)
+		}
+	}
+	if len(seen) != len(want) {
+		t.Errorf("groups: %v", seen)
 	}
 }
 
+// A percentage alert is logged once a month; a new month is a new group, so it emails again.
+func TestPercentAlertOnceAMonth(t *testing.T) {
+	h, _, mon, logs := setupCheck(t, "dry-run", checkAt)
+	mon.values["p1"] = perHour(6)
+	for i := 0; i < 12; i++ { // three hours of checks
+		h.Now = func() time.Time { return checkAt.Add(time.Duration(i) * 15 * time.Minute) }
+		h.Check()
+	}
+	if as := alerts(t, logs.String()); len(as) != 1 || group(as[0]) != "killswitch.at-50pct.p1.2026-12" {
+		t.Fatalf("%d alerts: %v", len(as), as)
+	}
+	jan := time.Date(2027, 1, 25, 18, 5, 0, 0, time.UTC) // 586 hours in: past 50% at the same rate
+	h.Now = func() time.Time { return jan }
+	h.Check()
+	as := alerts(t, logs.String())
+	if len(as) != 2 || group(as[1]) != "killswitch.at-50pct.p1.2027-01" {
+		t.Fatalf("January: %v", as)
+	}
+}
+
+// At 100% it repeats at most hourly while over (same group: no new email).
 func TestNoRepeatWithinTheHour(t *testing.T) {
-	at := checkAt.Add(20 * time.Minute)
-	h, _, mon, logs := setupCheck(t, "dry-run", at)
-	mon.values["p1"] = map[string][]series{"storage.googleapis.com/api/request_count": {{"WriteObject", 200_000}}}
+	h, _, mon, logs := setupCheck(t, "dry-run", checkAt)
+	h.Checks.Total = 1e9
+	mon.values["p1"] = perHour(12)
 	for i := 0; i < 4; i++ { // an hour of 15-minute checks, still over
-		h.Now = func() time.Time { return at.Add(time.Duration(i) * 15 * time.Minute) }
+		h.Now = func() time.Time { return checkAt.Add(time.Duration(i) * 15 * time.Minute) }
 		h.Check()
 	}
 	if n := len(alerts(t, logs.String())); n != 1 {
 		t.Fatalf("%d alerts in an hour, want 1", n)
 	}
-	h.Now = func() time.Time { return at.Add(61 * time.Minute) }
+	h.Now = func() time.Time { return checkAt.Add(61 * time.Minute) }
 	h.Check()
 	if n := len(alerts(t, logs.String())); n != 2 {
 		t.Fatalf("%d alerts after the hour, want 2", n)
@@ -104,7 +138,7 @@ func TestArmedAlerts(t *testing.T) {
 	for _, a := range alerts(t, logs.String()) {
 		seen[group(a)] = a["message"].(string)
 	}
-	if !strings.HasPrefix(seen["killswitch.budget.p1"], "switched off p1:") || !strings.HasPrefix(seen["killswitch.unlink-failed.p2"], "couldn't switch off p2: HTTP 403") {
+	if !strings.HasPrefix(seen["killswitch.budget.p1.2026-12"], "switched off p1:") || !strings.HasPrefix(seen["killswitch.unlink-failed.p2.2026-12"], "couldn't switch off p2: HTTP 403") {
 		t.Fatalf("%v", seen)
 	}
 }
