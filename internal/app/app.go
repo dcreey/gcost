@@ -77,6 +77,9 @@ type Flags struct {
 // DefaultFlags reads GCOST_MAX.
 func DefaultFlags() Flags {
 	f := Flags{MaxCost: -1, Ov: estimate.DefaultOverrides(), CacheTTL: facts.CacheTTLFromEnv()}
+	if d, err := time.ParseDuration(os.Getenv("GCOST_RUNNING_HORIZON")); err == nil && d > 0 {
+		f.Ov.Horizon = d
+	}
 	if v := os.Getenv("GCOST_MAX"); v != "" {
 		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil {
 			f.MaxCost = n
@@ -203,6 +206,9 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 	if IsBQ(argv) {
 		return estimateBQ(argv, f, src)
 	}
+	if IsResource(argv) {
+		return estimateResource(argv, f)
+	}
 	cmd, err := parse.Parse(argv)
 	if err != nil {
 		return nil, nil, err
@@ -269,6 +275,35 @@ func estimateBQ(argv []string, f Flags, src facts.Source) (*estimate.Bill, *pars
 	return e.BigQuery(argv, rt), nil, nil
 }
 
+// IsResource reports a gcloud command other than storage.
+func IsResource(argv []string) bool {
+	return len(argv) > 1 && (argv[0] == "gcloud" || strings.HasSuffix(argv[0], "/gcloud")) && !parse.HasStorageWord(argv[1:])
+}
+
+// estimateResource prices a gcloud command other than storage: free, unpriced and ask ones
+// return at once, without reading prices or gcloud's configuration.
+func estimateResource(argv []string, f Flags) (*estimate.Bill, *parse.Command, error) {
+	e := &estimate.Estimator{Ov: f.Ov, Now: ledger.Clock()}
+	k := estimate.ResourceKind(argv)
+	if k != "priced" && k != "ends" {
+		return e.Resource(argv, &rates.Table{}, estimate.Where{}), nil, nil
+	}
+	rt, err := rates.Load()
+	if err != nil {
+		return nil, nil, err
+	}
+	core, compute := facts.ReadGcloudSection("core"), facts.ReadGcloudSection("compute")
+	return e.Resource(argv, rt, estimate.Where{Project: core["project"], Zone: compute["zone"], Region: compute["region"]}), nil, nil
+}
+
+// Running is what the ledger records as left running, or ended, by the command (nil if neither).
+func Running(b *estimate.Bill) *ledger.Running {
+	if b == nil || b.Resource == nil {
+		return nil
+	}
+	return &ledger.Running{Rate: b.Resource.Rate, Names: b.Resource.Names, Ends: b.Resource.Ends}
+}
+
 // Charge is what a command counts as in the ledger: its expected and worst cost. A command gcost
 // can't price counts at its worst case if it has one, otherwise GCOST_UNKNOWN_COST (default
 // $0.10), and the note says so. So does one with inputs gcost can't see (Unresolved): its
@@ -326,6 +361,9 @@ func GcloudArgs(rest []string, storage bool) []string {
 func Canonical(words []string) string {
 	if IsBQ(words) {
 		return ledger.Redact(strings.Join(append([]string{"bq"}, words[1:]...), " "))
+	}
+	if IsResource(words) {
+		return ledger.Redact(strings.Join(append([]string{"gcloud"}, words[1:]...), " "))
 	}
 	return ledger.Redact(strings.Join(append([]string{"gcloud"}, GcloudArgs(words, true)...), " "))
 }

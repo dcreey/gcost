@@ -353,10 +353,13 @@ func (l *Live) Gcloud() map[string]string {
 // ReadGcloudProps reads the storage section of gcloud's properties in gcloud's order: the
 // installation's properties file, then the active configuration (CLOUDSDK_ACTIVE_CONFIG_NAME,
 // else active_config, else "default"), then CLOUDSDK_STORAGE_* variables.
-func ReadGcloudProps() map[string]string {
+func ReadGcloudProps() map[string]string { return ReadGcloudSection("storage") }
+
+// ReadGcloudSection reads one section of gcloud's properties (storage, core, compute), the same way.
+func ReadGcloudSection(section string) map[string]string {
 	props := map[string]string{}
 	if root := sdkRoot(); root != "" {
-		readStorageSection(filepath.Join(root, "properties"), props)
+		readSection(filepath.Join(root, "properties"), section, props)
 	}
 	dir := gcloudDir()
 	name := os.Getenv("CLOUDSDK_ACTIVE_CONFIG_NAME")
@@ -367,10 +370,11 @@ func ReadGcloudProps() map[string]string {
 	if name == "" {
 		name = "default"
 	}
-	readStorageSection(filepath.Join(dir, "configurations", "config_"+name), props)
+	readSection(filepath.Join(dir, "configurations", "config_"+name), section, props)
+	pre := "CLOUDSDK_" + strings.ToUpper(section) + "_"
 	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "CLOUDSDK_STORAGE_") {
-			props[strings.ToLower(strings.TrimPrefix(k, "CLOUDSDK_STORAGE_"))] = v
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, pre) {
+			props[strings.ToLower(strings.TrimPrefix(k, pre))] = v
 		}
 	}
 	return props
@@ -388,8 +392,8 @@ func sdkRoot() string {
 	return filepath.Dir(filepath.Dir(bin))
 }
 
-// readStorageSection adds the [storage] keys of an INI file (gcloud's format) to props.
-func readStorageSection(path string, props map[string]string) {
+// readSection adds the keys of one [section] of an INI file (gcloud's format) to props.
+func readSection(path, section string, props map[string]string) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -400,7 +404,7 @@ func readStorageSection(path string, props map[string]string) {
 		switch {
 		case line == "" || line[0] == '#' || line[0] == ';':
 		case line[0] == '[':
-			in = strings.EqualFold(strings.Trim(line, "[] \t"), "storage")
+			in = strings.EqualFold(strings.Trim(line, "[] \t"), section)
 		case in:
 			if k, v, ok := strings.Cut(line, "="); ok {
 				props[strings.TrimSpace(k)] = strings.TrimSpace(v)

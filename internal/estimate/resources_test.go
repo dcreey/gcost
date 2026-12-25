@@ -1,0 +1,153 @@
+package estimate
+
+import (
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dcreey/gcost/internal/rates"
+)
+
+func res(t *testing.T, rt *rates.Table, line string) *Bill {
+	t.Helper()
+	return (&Estimator{}).Resource(strings.Fields(line), rt, Where{Project: "p"})
+}
+
+// A table with made-up VM rates (round numbers, so the arithmetic is checkable), plus the real ones.
+func withVMRates(t *testing.T) *rates.Table {
+	rt := bqTable(t)
+	var add []rates.Rate
+	for _, f := range []string{"e2", "n2", "n1"} {
+		add = append(add, rates.Rate{Key: "gce." + f + ".core", Region: "us-central1", Unit: "h", Price: 0.01, Source: "test"},
+			rates.Rate{Key: "gce." + f + ".ram", Region: "us-central1", Unit: "GiBy.h", Price: 0.001, Source: "test"})
+	}
+	add = append(add, rates.Rate{Key: "gce.n2.custom-core", Region: "us-central1", Unit: "h", Price: 0.02, Source: "test"},
+		rates.Rate{Key: "gce.n2.custom-ram", Region: "us-central1", Unit: "GiBy.h", Price: 0.002, Source: "test"})
+	rt.Add(add)
+	return rt
+}
+
+func TestResourceKinds(t *testing.T) {
+	for line, want := range map[string]string{
+		"gcloud config list": "free", "gcloud auth login": "free", "gcloud compute instances list": "free",
+		"gcloud compute instances describe vm --zone z": "free", "gcloud logging read x": "free",
+		"gcloud projects add-iam-policy-binding p --member m --role r": "free", "gcloud iam service-accounts create sa": "free",
+		"gcloud container clusters get-credentials c": "free", "gcloud compute ssh vm": "free", "gcloud services enable x": "free",
+		"gcloud compute instances stop vm": "free", "gcloud beta compute instances list": "free",
+		"gcloud compute instances create vm --machine-type=n2-standard-8": "priced", "gcloud alpha compute disks create d --size=10GB": "priced",
+		"gcloud sql instances create db --tier=db-custom-1-3840": "priced", "gcloud container clusters create-auto c": "priced",
+		"gcloud compute instances delete vm": "ends", "gcloud sql instances delete db": "ends",
+		"gcloud compute instances start vm": "ask", "gcloud run deploy svc --image x": "ask", "gcloud redis instances create r": "ask",
+		"gcloud compute routers create r": "ask", "gcloud functions deploy f": "ask", "gcloud dataproc clusters create d": "ask",
+		"gcloud compute instances create vm --weird-flag value": "ask", "gcloud compute instances create --flags-file=f.yaml": "ask",
+		"gcloud pubsub topics publish t --message hi": "unpriced", "gcloud compute instances add-tags vm --tags x": "unpriced",
+	} {
+		if got := ResourceKind(strings.Fields(line)); got != want {
+			t.Errorf("%s: %s, want %s", line, got, want)
+		}
+	}
+}
+
+func TestMachineSpec(t *testing.T) {
+	for typ, want := range map[string][3]float64{"n2-standard-8": {8, 32, 0}, "e2-standard-4": {4, 16, 0}, "n1-standard-2": {2, 7.5, 0},
+		"n2-highmem-4": {4, 32, 0}, "custom-4-16384": {4, 16, 1}, "n2-custom-2-4096": {2, 4, 1}} {
+		_, c, r, custom, ok := MachineSpec(typ)
+		if !ok || c != want[0] || r != want[1] || custom != (want[2] == 1) {
+			t.Errorf("%s: %v %v %v %v", typ, c, r, custom, ok)
+		}
+	}
+	for _, typ := range []string{"e2-medium", "e2-micro", "n2-custom-2-20480-ext", "a2-highgpu-1g", "m3-ultramem-32"} {
+		if _, _, _, _, ok := MachineSpec(typ); ok {
+			t.Errorf("%s: sized a machine gcost can't", typ)
+		}
+	}
+}
+
+// The four sample bills' resource parts, with the real table: no VM rates yet, so VMs and GKE
+// nodes ask and say what's missing; Cloud SQL is priced.
+func TestSampleBills(t *testing.T) {
+	rt := bqTable(t)
+	vm := res(t, rt, "gcloud compute instances create vm1 --zone=us-central1-a --machine-type=n2-standard-8")
+	if vm.Kind != "not-estimated" || !strings.Contains(vm.Reason, "gce.n2.core in us-central1") || !strings.Contains(vm.Reason, "the parts it can price") {
+		t.Errorf("VM: %s %s", vm.Kind, vm.Reason)
+	}
+	gke := res(t, rt, "gcloud container clusters create c1 --zone=us-central1-a --num-nodes=3 --machine-type=e2-standard-4")
+	if gke.Kind != "not-estimated" || !strings.Contains(gke.Reason, "gce.e2.core") || !strings.Contains(gke.Reason, "$0.1") {
+		t.Errorf("GKE: %s %s", gke.Kind, gke.Reason)
+	}
+	sql := res(t, rt, "gcloud sql instances create db1 --tier=db-custom-4-16384 --region=us-central1 --availability-type=REGIONAL")
+	rate := 4*0.0826 + 16*0.014 + 10*0.000465753
+	if sql.Kind != "estimated" || math.Abs(sql.Resource.Rate-rate) > 1e-9 || math.Abs(sql.Expected-rate*24) > 1e-9 {
+		t.Fatalf("SQL: %s %v %v %s", sql.Kind, sql.Resource, sql.Expected, sql.Reason)
+	}
+	if sql.Resource.Names[0] != "sql|p|us-central1|db1" || !strings.Contains(sql.Running, "/month while it runs") {
+		t.Errorf("%+v %s", sql.Resource, sql.Running)
+	}
+	t.Log("\n" + vm.Text() + "\n" + gke.Text() + "\n" + sql.Text())
+	if m := SortedMissing([]*Bill{vm, gke, sql}); len(m) != 4 {
+		t.Errorf("missing %v", m)
+	}
+}
+
+func TestVMArithmetic(t *testing.T) {
+	rt := withVMRates(t)
+	// 2 VMs, n2-standard-8 (8 vCPU, 32 GiB), 50 GiB pd-balanced, one local SSD, an external IP.
+	b := res(t, rt, "gcloud compute instances create a b --zone=us-central1-a --machine-type=n2-standard-8 --boot-disk-size=50GB --boot-disk-type=pd-balanced --local-ssd=interface=nvme")
+	per := 8*0.01 + 32*0.001 + 50*0.000136986 + 375*0.000109589 + 0.005
+	if b.Kind != "estimated" || math.Abs(b.Resource.Rate-2*per) > 1e-9 || len(b.Resource.Names) != 2 {
+		t.Fatalf("%s %v %s", b.Kind, b.Resource, b.Reason)
+	}
+	// No --zone and no configured zone: asks.
+	if b := (&Estimator{}).Resource(strings.Fields("gcloud compute instances create a --machine-type=n2-standard-8"), rt, Where{}); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "zone") {
+		t.Errorf("%s %s", b.Kind, b.Reason)
+	}
+	// A configured zone counts; a GPU asks; no machine type asks; shared-core asks.
+	if b := (&Estimator{}).Resource(strings.Fields("gcloud compute instances create a --machine-type=n2-standard-2"), rt, Where{Zone: "us-central1-b"}); b.Kind != "estimated" {
+		t.Errorf("configured zone: %s %s", b.Kind, b.Reason)
+	}
+	for _, l := range []string{"--machine-type=n2-standard-8 --accelerator=type=nvidia-l4,count=1", "", "--machine-type=e2-medium", "--machine-type=n2-standard-8 --create-disk=size=100GB"} {
+		if b := res(t, rt, "gcloud compute instances create a --zone=us-central1-a "+l); b.Kind != "not-estimated" {
+			t.Errorf("%q: %s", l, b.Kind)
+		}
+	}
+	// A region gcost has no rates for asks.
+	if b := res(t, rt, "gcloud compute instances create a --zone=europe-west4-a --machine-type=n2-standard-2"); b.Kind != "not-estimated" {
+		t.Errorf("europe: %s", b.Kind)
+	}
+	// Custom types use the custom rates.
+	b = res(t, rt, "gcloud compute instances create a --zone=us-central1-a --machine-type=n2-custom-2-4096 --boot-disk-type=pd-standard --no-address")
+	if want := 2*0.02 + 4*0.002 + 10*0.000054795; math.Abs(b.Resource.Rate-want) > 1e-9 {
+		t.Errorf("custom: %v want %v", b.Resource.Rate, want)
+	}
+	// The horizon: GCOST_RUNNING_HORIZON.
+	e := &Estimator{Ov: Overrides{Horizon: 72 * time.Hour}}
+	b = e.Resource(strings.Fields("gcloud compute instances create a --zone=us-central1-a --machine-type=n2-custom-2-4096 --boot-disk-type=pd-standard --no-address"), rt, Where{})
+	if math.Abs(b.Expected-72*b.Resource.Rate) > 1e-9 {
+		t.Errorf("horizon: %v", b.Expected)
+	}
+}
+
+// GKE: --num-nodes is per zone (regional = 3 zones), autoscaling's max is the worst case, plus the fee.
+func TestGKEMultipliers(t *testing.T) {
+	rt := withVMRates(t)
+	node := 4*0.01 + 16*0.001 + 100*0.000136986
+	b := res(t, rt, "gcloud container clusters create c --zone=us-central1-a --num-nodes=3 --machine-type=e2-standard-4")
+	if math.Abs(b.Resource.Rate-(0.10+3*node)) > 1e-9 {
+		t.Errorf("zonal: %v", b.Resource.Rate)
+	}
+	b = res(t, rt, "gcloud container clusters create c --region=us-central1 --num-nodes=2 --machine-type=e2-standard-4 --enable-autoscaling --max-nodes=5")
+	if math.Abs(b.Resource.Rate-(0.10+6*node)) > 1e-9 || math.Abs(b.Resource.WorstRate-(0.10+15*node)) > 1e-9 || b.Worst < b.Resource.WorstRate*24-1e-9 {
+		t.Errorf("regional: %v %v %v", b.Resource.Rate, b.Resource.WorstRate, b.Worst)
+	}
+	if b := res(t, rt, "gcloud container clusters create-auto c --region=us-central1"); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "Autopilot") {
+		t.Errorf("autopilot: %s %s", b.Kind, b.Reason)
+	}
+}
+
+func TestDeleteEnds(t *testing.T) {
+	b := (&Estimator{}).Resource(strings.Fields("gcloud compute instances delete a b --zone=us-central1-a"), bqTable(t), Where{Project: "p"})
+	if b.Kind != "estimated" || b.Expected != 0 || len(b.Resource.Ends) != 2 || b.Resource.Ends[0] != "instance|p|us-central1-a|a" {
+		t.Fatalf("%s %v %+v", b.Kind, b.Expected, b.Resource)
+	}
+}

@@ -521,7 +521,7 @@ func isDigits(s string) bool {
 func FindStorageCommands(line string) [][]string {
 	var out [][]string
 	for _, f := range Scan(line) {
-		if f.Tool == "gcloud" {
+		if f.Tool == "gcloud" && isStorage(f.Words) {
 			out = append(out, f.Words)
 		}
 	}

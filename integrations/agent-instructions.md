@@ -2,7 +2,8 @@
 ## Cloud Storage costs
 
 Every write, read, list and early delete in Google Cloud Storage is billed. Before running any
-`gcloud storage` command that touches more than a few files:
+`gcloud storage` command that touches more than a few files (the same goes for `bq query` and for
+gcloud commands that create, start, resize or deploy something, such as VMs, clusters and databases):
 
 1. Estimate it: `gcost estimate <the same arguments>` (or the `estimate_gcloud_storage_cost` MCP tool).
    It never runs the command and never lists a bucket. It places a hold for the cost and prints its

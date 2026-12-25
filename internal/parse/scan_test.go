@@ -42,7 +42,6 @@ func TestScanLoops(t *testing.T) {
 		`gsutil cp a gs://b`, // gsutil outside a loop isn't estimated or flagged
 		`for f in a b; do echo $f; done`,
 		`ls | xargs rm`,
-		`find . -exec gcloud compute ssh {} \;`,
 		`echo gcloud storage cp`,
 	} {
 		if got := Scan(none); len(got) != 0 {
@@ -120,5 +119,13 @@ func TestScanCd(t *testing.T) {
 		if got[0].Dir != c.dir || got[0].DirUnknown != c.unknown {
 			t.Errorf("%s: dir %q unknown %q, want %q %q", c.line, got[0].Dir, got[0].DirUnknown, c.dir, c.unknown)
 		}
+	}
+}
+
+// Every gcloud command is found (storage, or priced as a resource), in loops too.
+func TestScanFindsResourceCommands(t *testing.T) {
+	got := Scan(`find . -exec gcloud compute ssh {} \;`)
+	if len(got) != 1 || got[0].Loop != "find -exec" || got[0].Tool != "gcloud" {
+		t.Fatalf("%+v", got)
 	}
 }

@@ -161,6 +161,7 @@ var tool = map[string]any{
 	"description": "Estimate what a `gcloud storage` command (cp, mv, rsync, ls, du, rm, cat, objects update, buckets update, restore) " +
 		"will cost in Google Cloud Storage before running it. Returns a line-item bill (operations × unit price, retrieval, egress, " +
 		"replication, minimum-duration storage), expected and worst-case totals, a confidence level, and what it can't know. " +
+		"Also prices `bq` commands (a query from a free dry run) and other gcloud commands that create billed resources (VMs, disks, GKE, Cloud SQL: $/hour while they run). " +
 		"Never runs the command and never lists a bucket. Ask the person before running anything whose estimate is above $1. " +
 		"It places a hold for the cost (`hold_id`), which counts toward the person's budget at once: run the command, then call " + ConfirmName +
 		" with the hold_id and the exit code; if you don't run it, call " + CancelName + ". An unconfirmed hold expires after 15 minutes. " +
@@ -283,7 +284,7 @@ type Hold struct {
 // cost is unknown), it first asks the person (elicitation), naming the hold; their yes is tied to that
 // hold, not to an amount. gate is what the budget is checked against: expected, or worst when the
 // expected total can't be trusted.
-func (s *session) hold(command, bucket string, expected, worst, gate float64, note, unknown string) (*Hold, error) {
+func (s *session) hold(command, bucket string, expected, worst, gate float64, note, unknown string, run *ledger.Running) (*Hold, error) {
 	limits, err := ledger.LimitsFromEnv()
 	if err != nil {
 		return nil, err
@@ -302,7 +303,7 @@ func (s *session) hold(command, bucket string, expected, worst, gate float64, no
 		h.Over = append(h.Over, o.String())
 	}
 	h.Unconfirmed = ledger.UnconfirmedCount(entries, now, "", ledger.MCP)
-	e := ledger.Entry{ID: ledger.NewHoldID(entries), Source: ledger.MCP, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Note: note}
+	e := ledger.Entry{ID: ledger.NewHoldID(entries), Source: ledger.MCP, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Note: note, Running: run}
 	if len(h.Over) > 0 && ledger.OverBudgetMode() == "deny" {
 		h.Message = "This would go over the person's budget (" + strings.Join(h.Over, "; ") + "), and GCOST_OVER_BUDGET=deny: no hold placed, and it will be refused. Tell the person; only they can raise the limit."
 		return h, nil
@@ -517,7 +518,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 				}
 			}
 			cmd := append([]string{"gcloud"}, app.GcloudArgs(words[0], true)...)
-			h, err := s.hold(app.Key(words[0], b), app.BucketsIn(cmd), e, w, gate, note, unknown)
+			h, err := s.hold(app.Key(words[0], b), app.BucketsIn(cmd), e, w, gate, note, unknown, app.Running(b))
 			if err != nil {
 				text += "\ngcost can't place a hold or check the budget: " + err.Error() + "\n"
 			} else {

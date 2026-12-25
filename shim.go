@@ -9,10 +9,10 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/dcreey/gcost/internal/estimate"
 	"github.com/dcreey/gcost/internal/ledger"
-	"github.com/dcreey/gcost/internal/parse"
 )
 
 // exitNeedsApproval: the command needs the person's approval and nobody could be asked (no
@@ -67,7 +67,7 @@ func shimArgs(name string, args []string) ([]string, bool) {
 		return append([]string{"bq"}, args...), true
 	}
 	if name == "gcloud" {
-		return append([]string{"gcloud"}, args...), parse.HasStorageWord(args)
+		return append([]string{"gcloud"}, args...), true // storage, or priced as a resource
 	}
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
@@ -196,4 +196,82 @@ func approve(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Approved: hold %s counts toward your spend now. The command can run once, unchanged, in the next %s.\n", hold, ledger.HoldTTL())
 	return 0
+}
+
+// gone is `gcost gone <name>`: the person says a resource gcost recorded as running was deleted
+// another way (the console), so it stops counting. Like approve, only the person, at a terminal.
+func gone(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	led, err := ledger.Open()
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost gone:", err)
+		return 1
+	}
+	entries, err := led.Read()
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost gone:", err)
+		return 1
+	}
+	up := ledger.RunningNow(entries, led.Now())
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, "gcost gone: give one name from `gcost spend`'s Running list:")
+		for _, r := range up {
+			fmt.Fprintln(stderr, "  "+r.Name)
+		}
+		return exitUsage
+	}
+	var found *ledger.Up
+	for i := range up {
+		if up[i].Name == args[0] {
+			found = &up[i]
+		}
+	}
+	if found == nil {
+		fmt.Fprintf(stderr, "gcost gone: %q isn't running in gcost's ledger (`gcost spend` lists what is).\n", args[0])
+		return exitUsage
+	}
+	if k := agentEnv(); k != "" {
+		fmt.Fprintf(stderr, "gcost gone: refused: this is an agent's shell (%s is set). Only the person says a resource is gone, in their own terminal.\n", k)
+		return exitDeclined
+	}
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil || !isTerminal(stdin) {
+		fmt.Fprintln(stderr, "gcost gone: refused: no terminal. Only the person says a resource is gone, in their own terminal.")
+		return exitDeclined
+	}
+	defer tty.Close()
+	fmt.Fprintf(tty, "gcost: %s, %s/hour since %s.\nIs it deleted (so it stops counting toward your budget)? [y/N] ", found.Name, estimate.Money(found.PerHour), found.Since.Local().Format("2006-01-02 15:04"))
+	var ans string
+	fmt.Fscanln(tty, &ans)
+	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+		fmt.Fprintln(stderr, "gcost: unchanged.")
+		return exitDeclined
+	}
+	if _, err := led.Add(ledger.Entry{Source: ledger.CLI, State: ledger.Ran, Command: "gcost gone " + found.Name,
+		Running: &ledger.Running{Ends: []string{found.Name}}}); err != nil {
+		fmt.Fprintln(stderr, "gcost gone:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Recorded: %s no longer counts from now (saves %s a day).\n", found.Name, estimate.Money(found.PerHour*24))
+	return 0
+}
+
+// savesNote says what a delete ends, from the ledger.
+func savesNote(b *estimate.Bill, entries []ledger.Entry, now time.Time) string {
+	if b.Resource == nil || len(b.Resource.Ends) == 0 {
+		return ""
+	}
+	var day float64
+	var names []string
+	for _, r := range ledger.RunningNow(entries, now) {
+		for _, n := range b.Resource.Ends {
+			if r.Name == n {
+				day += r.PerHour * 24
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("gcost: this ends %s, which saves %s a day once it succeeds.", strings.Join(names, ", "), estimate.Money(day))
 }

@@ -77,6 +77,8 @@ type Entry struct {
 	Reason string `json:"reason,omitempty"`
 
 	Updated time.Time `json:"-"` // time of the latest state record
+	// Running: a resource the command created, billed by the hour until a delete ends it.
+	Running *Running `json:"running,omitempty"`
 }
 
 // Live reports a hold that still counts: placed, not confirmed or cancelled, not expired.

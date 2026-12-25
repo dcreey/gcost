@@ -1,8 +1,152 @@
 {
  "note": "Typed in from public Google pricing pages, read 2026-12-25, until the owner runs go run ./tools/fetchprices -rates (the free Cloud Billing Catalog API). Only prices read on a page are here; anything else has no row, and gcost asks.",
  "rates": [
-  {"key": "bq.analysis", "region": "us", "unit": "TiBy", "price": 6.25, "free": 1, "source": "cloud.google.com/bigquery/pricing (on-demand compute; read 2026-12-25)", "effective": "2026-12-25"},
-  {"key": "bq.storage.active-logical", "region": "us", "unit": "GiBy.h", "price": 0.000031507, "free": 7300, "source": "cloud.google.com/bigquery/pricing (storage; read 2026-12-25)", "effective": "2026-12-25"},
-  {"key": "bq.storage.long-term-logical", "region": "us", "unit": "GiBy.h", "price": 0.000021918, "free": 7300, "source": "cloud.google.com/bigquery/pricing (storage; read 2026-12-25)", "effective": "2026-12-25"}
+  {
+   "key": "bq.analysis",
+   "region": "us",
+   "unit": "TiBy",
+   "price": 6.25,
+   "free": 1,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "us",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "free": 7300,
+   "source": "cloud.google.com/bigquery/pricing (storage; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "us",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "free": 7300,
+   "source": "cloud.google.com/bigquery/pricing (storage; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.ip.in-use",
+   "region": "global",
+   "unit": "h",
+   "price": 0.005,
+   "source": "cloud.google.com/vpc/network-pricing (IPv4 in use on a standard VM; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.ip.unused",
+   "region": "global",
+   "unit": "h",
+   "price": 0.01,
+   "source": "cloud.google.com/vpc/network-pricing (static IP assigned but unused; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.000109589,
+   "source": "cloud.google.com/compute/disks-image-pricing (read 2026-12-25; the first region in the page's table, assumed us-central1: its label wasn't legible to gcost's reader)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.000136986,
+   "source": "cloud.google.com/compute/disks-image-pricing (read 2026-12-25; the first region in the page's table, assumed us-central1: its label wasn't legible to gcost's reader)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/compute/disks-image-pricing (read 2026-12-25; the first region in the page's table, assumed us-central1: its label wasn't legible to gcost's reader)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 5.4795e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (read 2026-12-25; the first region in the page's table, assumed us-central1: its label wasn't legible to gcost's reader)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "gke.cluster-fee",
+   "region": "global",
+   "unit": "h",
+   "price": 0.1,
+   "source": "cloud.google.com/kubernetes-engine/pricing (cluster management fee; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 0.0413,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 0.0826,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.007,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.014,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.000123288,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.000246575,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.000465753,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
+   "effective": "2026-12-25"
+  }
  ]
 }

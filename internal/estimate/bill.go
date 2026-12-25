@@ -75,6 +75,10 @@ type Bill struct {
 	// Key is what an approval or hold must also match beyond the command's words: for a query, the
 	// project, location and (from a file) the query text's hash.
 	Key string `json:"key,omitempty"`
+	// Resource: what keeps running (and billing) after the command, or what a delete ends.
+	Resource *Resource `json:"resource,omitempty"`
+	Running  string    `json:"running,omitempty"` // "$X/hour, about $Y/month while it runs"
+	Missing  []string  `json:"missingPrices,omitempty"`
 
 	conf string // worst confidence seen while building
 }
@@ -307,6 +311,8 @@ func (b *Bill) Text() string {
 		page := "https://cloud.google.com/storage/pricing"
 		if strings.HasPrefix(b.Command, "bq ") {
 			page = "https://cloud.google.com/bigquery/pricing"
+		} else if !strings.Contains(b.Command, " storage ") {
+			page = "https://cloud.google.com/pricing/list"
 		}
 		fmt.Fprintf(&s, "  NOT ESTIMATED: %s.\n  gcost can't tell you what this costs. Check the pricing page before running it:\n  %s\n", b.Reason, page)
 		for _, w := range b.Warnings {
@@ -390,6 +396,9 @@ func (b *Bill) Text() string {
 		}
 	}
 	s.WriteString("\n")
+	if b.Running != "" {
+		fmt.Fprintf(&s, "  While it runs:             %s\n", b.Running)
+	}
 	fmt.Fprintf(&s, "  Charged as it runs:        %s\n", Money(b.Now))
 	if b.Committed > 0 {
 		fmt.Fprintf(&s, "  Committed minimum storage: %s  (owed even if the data is deleted early)\n", Money(b.Committed))
@@ -433,7 +442,7 @@ func (b *Bill) Text() string {
 	for _, x := range b.Unknowns {
 		fmt.Fprintf(&s, "  - %s\n", x)
 	}
-	if strings.HasPrefix(b.Command, "bq ") {
+	if strings.HasPrefix(b.Command, "bq ") || b.Resource != nil {
 		fmt.Fprintf(&s, "\n  Prices: %s.\n", b.PricesSource)
 	} else {
 		fmt.Fprintf(&s, "\n  Prices: %s, fetched %s. Rules: data/ops.yaml.\n", b.PricesSource, b.PricesFetched)

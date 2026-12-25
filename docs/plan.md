@@ -174,5 +174,6 @@ A **big gap** is a worst case more than 5× the expected total, or more than $1 
    - Estimate `gsutil` commands too.
    - Read the user's billing export (BigQuery is metered, so this would be opt-in only) to show free-tier use so far.
 4. **BigQuery (done, v0.2):** `bq query` priced from a free dry run (on demand, `us` only so far), the other `bq` commands sorted into free, ask and unpriced; `data/rates.json` and `internal/rates` hold prices beyond Cloud Storage, with a generator (`go run ./tools/fetchprices -rates`) tested on a saved sample. gcost's own cloud calls go through one allow-list (`internal/realbin/allow.go`).
-5. **Next after that:** billed resources (VMs, clusters, databases, services), and the kill switch checking those usages.
-6. **Maybe:** Pub/Sub, Firestore exports.
+5. **Billed resources (done, v0.2):** every other gcloud command is classed free, priced, ask or unpriced (`internal/estimate/resources.go`, one table); created resources are recorded as running in the ledger and counted by the hour until a successful delete (`internal/ledger/running.go`). VM component prices wait for the first real `fetchprices -rates` run.
+6. **Next:** the kill switch checks those usages.
+7. **Maybe:** Pub/Sub, Firestore exports.

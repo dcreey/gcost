@@ -74,6 +74,11 @@ func fetchRates(out, tok string) int {
 		files[name] = f
 	}
 	t, missing := rates.FromCatalog(files)
+	if old, err := os.ReadFile(out); err == nil {
+		if prev, err := rates.Parse(old); err == nil {
+			t.Add(rates.Keep(prev, missing))
+		}
+	}
 	b, _ := json.MarshalIndent(t, "", " ")
 	if err := os.WriteFile(out, append(b, '\n'), 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, "fetchprices:", err)

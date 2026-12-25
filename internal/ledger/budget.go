@@ -136,10 +136,26 @@ func in(e Entry, l Limit, now time.Time, session string) bool {
 	return !e.Time.Before(now.Add(-l.Span))
 }
 
-// Spend sums confirmed runs (ran, failed) and live holds in the limit's window.
+// Spend sums confirmed runs (ran, failed) and live holds in the limit's window, and what
+// resources gcost recorded cost while they ran in it (see Running).
 func Spend(entries []Entry, l Limit, now time.Time, session string) Totals {
 	var t Totals
+	var ended map[string]time.Time
 	for _, e := range entries {
+		if e.Running != nil && e.Running.Rate > 0 && e.Counts(now) && l.Window != "session" {
+			if ended == nil {
+				ended = Ended(entries)
+			}
+			c, _ := runningCost(e, now.Add(-l.Span), now, ended)
+			if c > 0 {
+				t.Expected += c
+				t.Worst += max(c, c*e.Worst/max(e.Expected, 1e-12))
+				if in(e, l, now, session) {
+					t.Commands += e.N()
+				}
+			}
+			continue
+		}
 		if e.Counts(now) && in(e, l, now, session) {
 			t.Expected += e.Expected
 			t.Worst += e.Worst

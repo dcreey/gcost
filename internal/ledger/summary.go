@@ -19,6 +19,7 @@ type Summary struct {
 	Unconfirmed []Entry       `json:"unconfirmed"` // holds that expired unconfirmed (not counted)
 	Failed      int           `json:"failed"`
 	Declined    int           `json:"declined"`
+	Running     []Up          `json:"running"` // resources gcost recorded that no delete through gcost has ended
 }
 
 // WindowSpend is spend in one window.
@@ -57,6 +58,11 @@ func Summarize(path string, entries []Entry, limits []Limit, now time.Time, sinc
 		s.Windows = append(s.Windows, WindowSpend{Window: w, Totals: Spend(entries, Limit{Window: w, Span: spans[w]}, now, "")})
 	}
 	var all Totals
+	ended := Ended(entries)
+	s.Running = RunningNow(entries, now)
+	if s.Running == nil {
+		s.Running = []Up{}
+	}
 	cmds, buckets := map[string]*Totals{}, map[string]*Totals{}
 	for _, e := range entries {
 		switch e.State {
@@ -74,8 +80,14 @@ func Summarize(path string, entries []Entry, limits []Limit, now time.Time, sinc
 		if !e.Counts(now) {
 			continue
 		}
-		all.Expected += e.Expected
-		all.Worst += e.Worst
+		if e.Running != nil && e.Running.Rate > 0 {
+			c, _ := runningCost(e, time.Time{}, now, ended)
+			all.Expected += c
+			all.Worst += max(c, e.Worst)
+		} else {
+			all.Expected += e.Expected
+			all.Worst += e.Worst
+		}
 		all.Commands += e.N()
 		add(cmds, e.Command, e)
 		for _, b := range strings.Split(e.Bucket, ",") {
@@ -143,6 +155,16 @@ func (s Summary) Text(now time.Time) string {
 			label = strings.ToUpper(w.Window[:1]) + w.Window[1:]
 		}
 		fmt.Fprintf(&b, "  %-16s %10s  (worst %s)  %d commands\n", label+":", money(w.Expected), money(w.Worst), w.Commands)
+	}
+	if len(s.Running) > 0 {
+		var day float64
+		for _, r := range s.Running {
+			day += r.PerHour * 24
+		}
+		fmt.Fprintf(&b, "\nRunning (billed by the hour until deleted through gcost; `gcost gone NAME` if you deleted it elsewhere): %s a day\n", money(day))
+		for _, r := range s.Running {
+			fmt.Fprintf(&b, "  %s  since %s, %s/hour (%s a day)\n", r.Name, r.Since.Local().Format("2006-01-02 15:04"), money(r.PerHour), money(r.PerHour*24))
+		}
 	}
 	if len(s.Limits) > 0 {
 		fmt.Fprintln(&b, "\nLimits (GCOST_BUDGET):")

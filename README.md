@@ -86,6 +86,23 @@ gcost prices `bq` commands too: through the wrapper (a `bq` script beside the ot
 
 Prices come from `data/rates.json`, which cites its source and date for every price. A price gcost doesn't have isn't guessed: the command asks.
 
+### Other gcloud commands: billed resources
+
+Every other `gcloud` command goes through gcost too (wrapper, hook, `gcost estimate`, MCP). gcost reads only the command's flags and gcloud's configured project, zone and region; it never looks a resource up.
+
+- **Free, passed silently:** reads (`list`, `describe`, `get-*`, `logging read`, `ssh`), `config`, `auth`, IAM, `projects`, `services`, and stops and deletes.
+- **Priced**, as "$X/hour, about $Y/month while it runs":
+  - `compute instances create` (machine type incl. custom types, boot disk, local SSD, external IP, several names or `--count`; Spot at the on-demand rate)
+  - `compute disks create`, `compute addresses create`
+  - `container clusters create` and `node-pools create` (the $0.10/hour cluster fee plus the nodes; `--num-nodes` is per zone, so a regional cluster counts 3 zones; autoscaling's `--max-nodes` is the worst case)
+  - `sql instances create` with a `db-custom-CPUS-MiB` tier or `--cpu`/`--memory` (zonal or high availability, SSD or HDD storage)
+- **Asks:** anything it can't price that creates, starts, resizes, deploys or updates something: GPUs, `instances start`/`set-machine-type`, managed instance groups, cluster and node-pool resizes, Autopilot (the fee is shown, the pods aren't), `sql instances patch`, `run deploy`, `functions deploy`, Redis, Filestore, AlloyDB, Spanner, Bigtable, Dataproc, Vertex AI endpoints, and a command with no zone or region given or configured. Also an unknown flag followed by a word, or `--flags-file`.
+- **Anything else** runs with a one-line note that its cost is unknown.
+
+**Prices.** The table has Cloud SQL (Enterprise edition), persistent disks, local SSD, IP addresses and the GKE fee, in `us-central1`, read from Google's pricing pages (each row cites its page and date). **It has no VM vCPU or memory prices yet**: Google's VM pricing pages couldn't be read as text, so `compute instances create` and GKE nodes ask until the owner runs `go run ./tools/fetchprices -rates`, which fills them from the free Cloud Billing Catalog API. Other regions ask.
+
+**Running resources and your budget.** A create holds `GCOST_RUNNING_HORIZON` of its cost (default 24h) against the budget. If it's still running after that, gcost keeps counting it by the hour: in each budget window it counts the larger of that hold and its rate over the hours it ran in the window, so a VM left on for a week counts a full day in every daily window and the week in a monthly one. A create that failed counts too (it may exist). Only a delete through gcost that succeeds, naming the same kind, project, location and name, ends it; the delete says how much a day it saves. `gcost spend` lists what's running and what it costs a day. If you deleted something another way (the console), `gcost gone <name>` (the person, in a terminal) stops it counting. Stopping a VM doesn't end the count (its disks and address are still billed), so it over-counts until the delete.
+
 ### For AI agents
 
 - **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything. It places a hold for the command's cost and returns its `hold_id`; the agent runs the command, then calls `gcost_confirm` with the hold id and exit code, or `gcost_cancel` if it doesn't run it (see [Spending limits](#spending-limits)). `no_hold: true` gives a pure estimate.

@@ -36,8 +36,20 @@ func TestFromCatalogSample(t *testing.T) {
 	if r, ok := tbl.Get("bq.storage.active-logical", "us"); !ok || r.Price != 0.000031507 {
 		t.Fatalf("%+v", r)
 	}
-	if len(missing) != 1 || missing[0] != "bq.storage.long-term-logical" {
-		t.Fatalf("missing %v", missing)
+	if len(missing) != 11 || missing[0] != "bq.storage.long-term-logical" || missing[1] != "gce.e2.core" {
+		t.Fatalf("missing %v", missing) // and every compute key: no compute sample given
+	}
+	// A rebuild keeps the prices typed in from pages (keys with no rule) and replaces the rest.
+	old, _ := Load()
+	tbl.Add(Keep(old, missing))
+	if _, ok := tbl.Get("bq.storage.long-term-logical", "us"); !ok {
+		t.Fatal("a page price no SKU matched was lost")
+	}
+	if _, ok := tbl.Get("sql.enterprise.core.ha", "us-central1"); !ok {
+		t.Fatal("a typed-in price was lost")
+	}
+	if r, _ := tbl.Get("bq.analysis", "us"); r.SKU != "SAMPLE-ANALYSIS-US" {
+		t.Fatal("a ruled key kept its old row")
 	}
 	if _, ok := tbl.Get("bq.analysis", "asia-northeast1"); ok {
 		t.Fatal("a price for a region the catalog didn't list")

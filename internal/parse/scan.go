@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Found is a cloud storage command found in a shell line.
+// Found is a gcloud, gsutil or bq command found in a shell line.
 type Found struct {
 	Words []string // the command, from gcloud or gsutil on
 	Tool  string   // "gcloud", "gsutil" or "bq"
@@ -52,7 +52,7 @@ func (w where) cd(args []string, uncertain bool) where {
 	return where{dir: strings.TrimSuffix(w.dir, "/") + "/" + target}
 }
 
-// Scan finds gcloud storage commands in a shell line, including those inside for/while/until
+// Scan finds gcloud, gsutil and bq commands in a shell line, including those inside for/while/until
 // loops, xargs, parallel and find -exec, and gsutil commands inside such loops. It's a heuristic
 // for what an agent runs, not a shell parser.
 func Scan(line string) []Found {
@@ -247,11 +247,7 @@ func command(w []string) ([]string, string, string, int) {
 		return -1
 	}
 	keep := func(cmd []string) ([]string, string) {
-		t := tool(cmd[0])
-		if t == "gcloud" && !isStorage(cmd) {
-			return nil, ""
-		}
-		return cmd, t
+		return cmd, tool(cmd[0]) // every gcloud command: storage, or priced as a resource
 	}
 	switch {
 	case tool(w[0]) != "":

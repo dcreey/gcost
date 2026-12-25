@@ -19,19 +19,20 @@ import (
 
 // Overrides are facts given on the command line. Negative numbers mean "not given".
 type Overrides struct {
-	Class            string  // --class
-	Location         string  // --location
-	LocationType     string  // --location-type
-	Objects          int64   // --objects
-	Bytes            int64   // --bytes
-	SoftDeleteDays   float64 // --soft-delete-days
-	LocalFiles       int64   // --local-files
-	LocalBytes       int64   // --local-bytes
-	EgressDest       string  // --egress: worldwide, apac, china, australia, gcp (same region, free)
-	NoLookup         bool    // --offline: don't call gcloud or Cloud Monitoring
-	Unexpanded       bool    // the words are a shell line before the shell ran it (hook, MCP): $ and ` may still expand
-	AssumeMaxObjects int64   // ceiling for the worst case when a bucket's object count is unknown
-	AssumeMaxBytes   int64   // ceiling for the worst case when a bucket's size is unknown
+	Class            string        // --class
+	Location         string        // --location
+	LocationType     string        // --location-type
+	Objects          int64         // --objects
+	Bytes            int64         // --bytes
+	SoftDeleteDays   float64       // --soft-delete-days
+	LocalFiles       int64         // --local-files
+	LocalBytes       int64         // --local-bytes
+	EgressDest       string        // --egress: worldwide, apac, china, australia, gcp (same region, free)
+	NoLookup         bool          // --offline: don't call gcloud or Cloud Monitoring
+	Horizon          time.Duration // GCOST_RUNNING_HORIZON: how long a created resource is held for (default 24h)
+	Unexpanded       bool          // the words are a shell line before the shell ran it (hook, MCP): $ and ` may still expand
+	AssumeMaxObjects int64         // ceiling for the worst case when a bucket's object count is unknown
+	AssumeMaxBytes   int64         // ceiling for the worst case when a bucket's size is unknown
 	// Dir is the directory relative local paths are read from ("": the current one). The hook
 	// sets it to where the shell will be: Claude Code's cwd, after any cd earlier in the line.
 	Dir string

@@ -42,14 +42,47 @@ type Rule struct {
 	Key, Service, Match, Unit string
 }
 
-// Services: Cloud Billing Catalog service ids.
-var Services = map[string]string{"bigquery": "24E6-581D-38E5"}
+// Services: Cloud Billing Catalog service ids. (Not yet checked against the live API: the
+// generator has only run on saved samples. A wrong id fails the fetch; it can't misprice.)
+var Services = map[string]string{"bigquery": "24E6-581D-38E5", "compute": "6F81-5844-456A"}
 
-// Rules are the SKUs gcost needs.
+// Rules are the SKUs gcost needs. A key no SKU matches is left out, and commands needing it ask.
+// Keys with no rule (typed in from a pricing page) are kept as they are when the table is rebuilt.
+// The descriptions are as the Catalog is believed to name them; check the generator's "no SKU
+// matched" list after the first real run.
 var Rules = []Rule{
 	{"bq.analysis", "bigquery", `^Analysis$`, "TiBy"},
 	{"bq.storage.active-logical", "bigquery", `^Active Logical Storage$`, "GiBy.h"},
 	{"bq.storage.long-term-logical", "bigquery", `^Long Term Logical Storage$`, "GiBy.h"},
+	{"gce.e2.core", "compute", `^E2 Instance Core running in `, "h"},
+	{"gce.e2.ram", "compute", `^E2 Instance Ram running in `, "GiBy.h"},
+	{"gce.n2.core", "compute", `^N2 Instance Core running in `, "h"},
+	{"gce.n2.ram", "compute", `^N2 Instance Ram running in `, "GiBy.h"},
+	{"gce.n2d.core", "compute", `^N2D AMD Instance Core running in `, "h"},
+	{"gce.n2d.ram", "compute", `^N2D AMD Instance Ram running in `, "GiBy.h"},
+	{"gce.n1.core", "compute", `^N1 Predefined Instance Core running in `, "h"},
+	{"gce.n1.ram", "compute", `^N1 Predefined Instance Ram running in `, "GiBy.h"},
+	{"gce.n2.custom-core", "compute", `^N2 Custom Instance Core running in `, "h"},
+	{"gce.n2.custom-ram", "compute", `^N2 Custom Instance Ram running in `, "GiBy.h"},
+}
+
+// Keep returns old's rates whose key has no rule, or that no SKU matched this time: prices typed
+// in from a page survive a rebuild (each still names its source and date).
+func Keep(old *Table, missing []string) []Rate {
+	ruled := map[string]bool{}
+	for _, r := range Rules {
+		ruled[r.Key] = true
+	}
+	for _, k := range missing {
+		ruled[k] = false
+	}
+	var out []Rate
+	for _, r := range old.Rates {
+		if !ruled[r.Key] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Load reads the embedded table.
@@ -115,10 +148,17 @@ func FromCatalog(files map[string]*catalog.File) (*Table, []string) {
 			missing = append(missing, rule.Key)
 		}
 	}
+	t.sortIndex()
+	return t, missing
+}
+
+func (t *Table) sortIndex() {
 	sort.Slice(t.Rates, func(i, j int) bool {
 		a, b := t.Rates[i], t.Rates[j]
 		return a.Key < b.Key || a.Key == b.Key && a.Region < b.Region
 	})
 	t.index()
-	return t, missing
 }
+
+// Add appends rates and re-sorts.
+func (t *Table) Add(rs []Rate) { t.Rates = append(t.Rates, rs...); t.sortIndex() }

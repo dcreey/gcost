@@ -132,6 +132,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cancel(args[1:], stdout, stderr)
 	case "approve":
 		return approve(args[1:], stdin, stdout, stderr)
+	case "gone":
+		return gone(args[1:], stdin, stdout, stderr)
 	case "before":
 		return wrap(args[1:], true, tty(stderr), stdout, stderr) // from a PATH wrapper script: the args are gcloud's or gsutil's own
 	case "after":
@@ -217,11 +219,11 @@ func wrap(args []string, shim bool, stdin io.Reader, stdout, stderr io.Writer) i
 	case shim && b.Kind == "unpriced":
 		fmt.Fprintf(stderr, "gcost: %s; it runs, and isn't counted.\n", b.Reason)
 		return 0
-	case b.Kind == "not-storage":
+	case b.Kind == "not-storage" || !shim && app.IsResource(rest) && (b.Kind == "free" || b.Kind == "unpriced"):
 		return gcloud(rest, false, stdin, stdout, stderr) // passed through quietly, not counted
-	case !shim && app.IsBQ(rest):
+	case !shim && (app.IsBQ(rest) || app.IsResource(rest)):
 		print(b, f.JSON, stderr)
-		fmt.Fprintln(stderr, "gcost: gcost runs bq only through the PATH wrapper (gcost before); use gcost estimate to price it.")
+		fmt.Fprintln(stderr, "gcost: gcost runs this only through the PATH wrapper (gcost before); use gcost estimate to price it.")
 		return exitUsage
 	}
 	g := newGuard(b, rest, f, stderr)
@@ -257,6 +259,16 @@ func wrap(args []string, shim bool, stdin io.Reader, stdout, stderr io.Writer) i
 	case shim:
 		if os.Getenv("GCOST_QUIET") == "" {
 			fmt.Fprintf(stderr, "gcost: %s: expected %s, worst %s.\n", args[0], estimate.Money(g.expected), estimate.Money(g.worst))
+			if b.Running != "" {
+				fmt.Fprintf(stderr, "gcost: it then runs at %s, counted until it's deleted through gcost.\n", b.Running)
+			}
+		}
+		if g.led != nil {
+			if es, err := g.led.Read(); err == nil {
+				if n := savesNote(b, es, g.led.Now()); n != "" {
+					fmt.Fprintln(stderr, n)
+				}
+			}
 		}
 		return g.run(stdin, stdout)
 	}
@@ -345,7 +357,7 @@ func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *g
 func (g *guard) entry(s ledger.State) ledger.Entry {
 	words := append([]string{"gcloud"}, gcloudArgs(g.rest, true)...)
 	return ledger.Entry{Source: g.src, State: s, Command: g.canonical(),
-		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note, Files: g.files}
+		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note, Files: g.files, Running: app.Running(g.b)}
 }
 
 // broken reports a ledger that can't be used. Without a budget gcost runs anyway (it never blocks
