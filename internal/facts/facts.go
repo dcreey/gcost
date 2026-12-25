@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/dcreey/gcost/internal/realbin"
 	"io"
 	"io/fs"
 	"net/http"
@@ -84,10 +85,11 @@ type Source interface {
 // Runner runs gcloud and returns stdout.
 type Runner func(args ...string) ([]byte, error)
 
-// GcloudBin is the gcloud gcost runs: GCOST_GCLOUD (a path), or "gcloud" from PATH. Set it when
-// a shim named gcloud that calls gcost sits first on PATH, so gcost reaches the real one.
+// GcloudBin is the gcloud gcost runs: GCOST_GCLOUD (a path), or the first gcloud on PATH that
+// isn't gcost's own wrapper (realbin.Find), so gcost's lookups never go through the wrapper. If
+// there is none, it returns "gcloud", and running it fails as not installed.
 func GcloudBin() string {
-	if p := os.Getenv("GCOST_GCLOUD"); p != "" {
+	if p, err := realbin.Find("gcloud"); err == nil {
 		return p
 	}
 	return "gcloud"
@@ -437,6 +439,10 @@ var (
 func WalkLocal(paths []string, recursive bool) (*Local, error) {
 	out := &Local{}
 	start := time.Now()
+	maxEntries := MaxLocalEntries
+	if n, err := strconv.Atoi(os.Getenv("GCOST_MAX_LOCAL_FILES")); err == nil && n > 0 {
+		maxEntries = n // a lower bound for a slow disk, or for testing; past it the count is unknown
+	}
 	var seen atomic.Int64
 	var stopped atomic.Bool
 	var mu sync.Mutex // guards out
@@ -452,8 +458,8 @@ func WalkLocal(paths []string, recursive bool) (*Local, error) {
 			return errStop
 		}
 		n := seen.Add(1)
-		if n > int64(MaxLocalEntries) {
-			stop(fmt.Sprintf("%d entries", MaxLocalEntries))
+		if n > int64(maxEntries) {
+			stop(fmt.Sprintf("%d entries", maxEntries))
 			return errStop
 		}
 		if n%1024 == 0 && time.Since(start) > MaxLocalWalk {

@@ -5,6 +5,7 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/dcreey/gcost/internal/realbin"
 	"io"
 	"net/http"
 	"net/url"
@@ -143,7 +144,11 @@ func Convert(pages []apiPage, fetched time.Time) *File {
 
 // Token returns a gcloud access token. `gcloud auth print-access-token` is free: it calls no billed API.
 func Token() (string, error) {
-	out, err := exec.Command("gcloud", "auth", "print-access-token").Output()
+	bin, err := realbin.Find("gcloud") // never gcost's own wrapper
+	if err != nil {
+		return "", fmt.Errorf("gcloud: %w", err)
+	}
+	out, err := exec.Command(bin, "auth", "print-access-token").Output()
 	if err != nil {
 		return "", fmt.Errorf("gcloud auth print-access-token: %w", err)
 	}

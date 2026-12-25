@@ -41,6 +41,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
+	// The wrapper tests run gsutil too: the same fake, under that name.
+	if err := os.Symlink(filepath.Join(dir, "gcloud"), filepath.Join(dir, "gsutil")); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

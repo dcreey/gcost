@@ -42,6 +42,7 @@ import (
 	"github.com/dcreey/gcost/internal/facts"
 	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/parse"
+	"github.com/dcreey/gcost/internal/wrapper"
 )
 
 // Source lets tests replace the live lookups.
@@ -102,8 +103,28 @@ type item struct {
 
 // Run is the PreToolUse hook. It always exits 0: a broken hook must not block work.
 func Run(stdin io.Reader, stdout, stderr io.Writer) int {
-	in, found, ok := read(stdin)
-	if !ok {
+	var in input
+	if err := json.NewDecoder(stdin).Decode(&in); err != nil || in.ToolName != "Bash" {
+		return 0
+	}
+	line := in.ToolInput.Command
+	if !mightMatter(line) {
+		return 0 // the common case: nothing about gcloud, gcost or PATH
+	}
+	found := parse.Scan(line)
+	pre := guardAsks(line)
+	if wrapper.Active(in.SessionID) {
+		// This session's shell runs gcloud and gsutil through gcost's wrapper, which prices each
+		// call as it runs. The hook prices only what gets past it, and asks about that.
+		dir, _ := wrapper.Dir()
+		var by []string
+		by, found = bypasses(line, found, dir)
+		pre = append(pre, by...)
+	}
+	if len(found) == 0 {
+		if len(pre) > 0 {
+			emit(stdout, "ask", reasonText(pre, nil))
+		}
 		return 0
 	}
 	limit := 1.0
@@ -112,7 +133,8 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 			limit = n
 		}
 	}
-	var asks, bills []string
+	asks := pre
+	var bills []string
 	var items []item
 	var total, totalWorst, totalGate float64
 	unknown := false
@@ -234,21 +256,30 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	reason := denyReason
 	if decision == "ask" {
-		reason = "gcost: " + asks[0]
-		if len(asks) > 1 {
-			reason = "gcost:\n- " + strings.Join(asks, "\n- ")
-		}
-		if len(bills) > 0 {
-			reason += "\n\n" + strings.Join(bills, "\n")
-		}
+		reason = reasonText(asks, bills)
 	}
+	emit(stdout, decision, reason)
+	return 0
+}
+
+func reasonText(asks, bills []string) string {
+	reason := "gcost: " + asks[0]
+	if len(asks) > 1 {
+		reason = "gcost:\n- " + strings.Join(asks, "\n- ")
+	}
+	if len(bills) > 0 {
+		reason += "\n\n" + strings.Join(bills, "\n")
+	}
+	return reason
+}
+
+func emit(stdout io.Writer, decision, reason string) {
 	out := map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":            "PreToolUse",
 		"permissionDecision":       decision,
 		"permissionDecisionReason": reason,
 	}}
 	_ = json.NewEncoder(stdout).Encode(out)
-	return 0
 }
 
 // price estimates one found command over all its runs, and says why the person should be asked.

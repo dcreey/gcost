@@ -586,6 +586,11 @@ func (e *Estimator) local(paths []string, recursive, source bool) (l *facts.Loca
 			l.Stopped, commas(l.Files), HumanBytes(l.Bytes)))
 		e.b.unknown("How many local files there are past the first " + commas(l.Files) + ".")
 		e.b.lower(Low)
+		if source {
+			// Never pass at the partial count: what lies past it is unknown, like a missing source.
+			e.b.unresolved("the local files past the first " + commas(l.Files) + " (gcost stopped counting after " + l.Stopped + "; the worst case shown is not a bound)")
+			unseen = true
+		}
 	}
 	for _, m := range l.Missing {
 		name := m

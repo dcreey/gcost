@@ -54,6 +54,8 @@ Usage:
   gcost hook                                          Claude Code PreToolUse hook (reads the hook's JSON)
   gcost hook --post                                   Claude Code PostToolUse hook: marks what ran
   gcost spend [--json] [--since 2026-12-01]           what gcost let run, against your budget
+  gcost approve [<id>]                                approve a request the wrapper recorded (the person, at a terminal)
+  gcost wrapper install|status|uninstall|env          gcloud and gsutil links that run gcost first (see README)
   gcost version
 
 Flags (before the command):
@@ -82,10 +84,16 @@ once, until "gcost confirmed <hold> --exit $?" records how the command ended, "g
 "Spending limits" in the README. "gcost cache clear" forgets the cached lookups.
 
 Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-cost or the budget;
-5 not estimated with --max-cost; 127 gcloud missing.
+5 not estimated with --max-cost; 6 needs the person's approval (the wrapper, with no terminal);
+127 gcloud missing.
 `
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() {
+	if name := shimName(os.Args[0]); name != "" {
+		os.Exit(shim(name, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) // started as the wrapper's gcloud or gsutil
+	}
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -111,6 +119,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(args) > 1 && args[1] == "--post" {
 			return hook.Post(stdin, stdout, stderr)
 		}
+		if len(args) > 1 && args[1] == "--session-start" {
+			return hook.SessionStart(stdin, stdout, stderr)
+		}
 		return hook.Run(stdin, stdout, stderr)
 	case "spend":
 		return spend(args[1:], stdout, stderr)
@@ -120,6 +131,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return confirmed(args[1:], stdout, stderr)
 	case "cancel":
 		return cancel(args[1:], stdout, stderr)
+	case "approve":
+		return approve(args[1:], stdin, stdout, stderr)
+	case "wrapper":
+		return wrapperCmd(args[1:], stdout, stderr)
 	case "cache":
 		if len(args) != 2 || args[1] != "clear" {
 			fmt.Fprintln(stderr, "usage: gcost cache clear")
@@ -243,6 +258,12 @@ type guard struct {
 	note     string
 	overOK   bool   // the person approved going over the budget at the terminal
 	src      string // ledger.Wrapper, or ledger.CLI for gcost estimate
+	// The PATH wrapper (shim.go) runs the real tool with the call's own arguments.
+	bin     string   // the real gcloud or gsutil
+	argv    []string // its arguments, as given
+	asRun   string   // the command as run, for messages
+	files   int64    // local files it was priced with
+	noAdopt bool     // don't take over an approved hold (it no longer covers the command)
 }
 
 func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *guard {
@@ -267,7 +288,7 @@ func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *g
 func (g *guard) entry(s ledger.State) ledger.Entry {
 	words := append([]string{"gcloud"}, gcloudArgs(g.rest, true)...)
 	return ledger.Entry{Source: g.src, State: s, Command: g.canonical(),
-		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note}
+		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note, Files: g.files}
 }
 
 // broken reports a ledger that can't be used. Without a budget gcost runs anyway (it never blocks
@@ -343,12 +364,12 @@ func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 		if code := g.broken(g.ledErr); code != 0 {
 			return code
 		}
-		return gcloud(g.rest, true, stdin, stdout, g.stderr)
+		return g.exec(stdin, stdout, func(int) {})
 	}
 	var id string
 	var o []ledger.Over
 	err := g.led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
-		if h, ok := ledger.FindAdoptable(entries, g.canonical(), tx.Now()); ok {
+		if h, ok := ledger.FindAdoptable(entries, g.canonical(), tx.Now()); ok && !g.noAdopt {
 			tx.Adopt(h.ID, "wrapper", g.session, "")
 			id = h.ID
 			return nil
@@ -373,12 +394,23 @@ func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	if g.note != "" {
 		fmt.Fprintln(g.stderr, "gcost: "+g.note+".")
 	}
-	code := gcloud(g.rest, true, stdin, stdout, g.stderr)
-	if id != "" {
-		if err := g.led.Finish(id, code); err != nil {
-			fmt.Fprintln(g.stderr, "gcost: warning: couldn't record how the command ended:", err)
+	return g.exec(stdin, stdout, func(code int) {
+		if id != "" {
+			if err := g.led.Finish(id, code); err != nil {
+				fmt.Fprintln(g.stderr, "gcost: warning: couldn't record how the command ended:", err)
+			}
 		}
+	})
+}
+
+// exec runs the command and settles it with its exit code: the real tool with the call's own
+// arguments for the PATH wrapper, else gcloud with the person's words.
+func (g *guard) exec(stdin io.Reader, stdout io.Writer, settle func(int)) int {
+	if g.bin != "" {
+		return runReal(g.bin, g.argv, stdin, stdout, g.stderr, settle)
 	}
+	code := gcloud(g.rest, true, stdin, stdout, g.stderr)
+	settle(code)
 	return code
 }
 

@@ -35,6 +35,11 @@ const (
 	Failed    State = "failed"    // confirmed: ran and exited non-zero (counts: it may have written part of its files)
 	Cancelled State = "cancelled" // the hold was released (doesn't count)
 	Declined  State = "declined"  // a person said no at gcost's prompt (counts for repetition, never for spend)
+	// Requested: the wrapper needed a person's approval and nobody could be asked (an agent's
+	// shell). `gcost approve <id>`, run by the person at a terminal, turns it into Approved and
+	// places an approved hold for the command. Neither counts toward spend.
+	Requested State = "requested"
+	Approved  State = "approved"
 
 	pending State = "pending" // older ledgers: read as a hold placed at its time
 )
@@ -65,6 +70,11 @@ type Entry struct {
 	Note     string     `json:"note,omitempty"`
 	Expires  *time.Time `json:"expires,omitempty"` // when a hold lapses
 	OverOK   bool       `json:"overOK,omitempty"`  // the person approved going over the budget for this hold
+	// Files is how many local files the command was priced with (requests and approved holds):
+	// an approval lapses if the command would now upload more.
+	Files int64 `json:"files,omitempty"`
+	// Reason is why a request needed the person (requests only).
+	Reason string `json:"reason,omitempty"`
 
 	Updated time.Time `json:"-"` // time of the latest state record
 }
@@ -536,6 +546,30 @@ func UnconfirmedCount(entries []Entry, now time.Time, session, source string) in
 // UnconfirmedLimit is how many expired, unconfirmed holds make the hook and the MCP server ask
 // the person before placing more.
 const UnconfirmedLimit = 3
+
+// RequestTTL is how long a request waits for `gcost approve`.
+const RequestTTL = time.Hour
+
+// FindRequest returns the request with this id, if it is still waiting for approval.
+func FindRequest(entries []Entry, id string, now time.Time) (Entry, bool) {
+	for _, e := range entries {
+		if e.ID == id && e.State == Requested && now.Sub(e.Time) < RequestTTL {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
+// OpenRequests lists requests still waiting for approval, oldest first.
+func OpenRequests(entries []Entry, now time.Time) []Entry {
+	var out []Entry
+	for _, e := range entries {
+		if e.State == Requested && now.Sub(e.Time) < RequestTTL {
+			out = append(out, e)
+		}
+	}
+	return out
+}
 
 // FindAdoptable returns a live hold that gcost mcp or gcost estimate placed for this command and
 // that no tool call has adopted yet (the oldest), so the hook or wrapper uses it instead of placing
