@@ -1,4 +1,4 @@
-// Command gcost estimates what a `gcloud storage` command will cost before it runs.
+// Command gcost estimates what a Google Cloud command will cost before it runs.
 //
 //	gcost [gcost flags] [gcloud] [storage] <command> [args]   estimate, confirm, then run
 //	gcost estimate [gcost flags] <command> [args]             estimate and place a hold, never runs
@@ -42,7 +42,7 @@ const (
 	exitNoGcloud     = 127
 )
 
-const usage = `gcost: estimate what a gcloud storage command costs before it runs.
+const usage = `gcost: estimate what a Google Cloud command costs before it runs.
 
 Usage:
   gcost [flags] [gcloud] [storage] <command> [args]   estimate, confirm, then run it
@@ -56,7 +56,7 @@ Usage:
   gcost hook --post                                   Claude Code PostToolUse hook: marks what ran
   gcost spend [--json] [--since 2026-12-01]           what gcost let run, against your budget
   gcost approve [<id>]                                approve a request the wrapper recorded (the person, at a terminal)
-  gcost before gcloud|gsutil ARGS                     the PATH wrapper's scripts: price, hold, print the hold id
+  gcost before gcloud|gsutil|bq ARGS                  the PATH wrapper's scripts: price, hold, print the hold id
   gcost after <hold> <exit code>                      the PATH wrapper's scripts: record how it ended
   gcost version
 
@@ -161,7 +161,7 @@ func orUsage(err error) string {
 	if err != nil {
 		return err.Error()
 	}
-	return "give a gcloud storage command, e.g. gcost estimate cp -r ./photos gs://my-bucket"
+	return "give a command, e.g. gcost estimate cp -r ./photos gs://my-bucket"
 }
 
 func print(b *estimate.Bill, asJSON bool, w io.Writer) {

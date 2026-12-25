@@ -158,10 +158,10 @@ func (s *Status) text() string {
 
 var tool = map[string]any{
 	"name": ToolName,
-	"description": "Estimate what a `gcloud storage` command (cp, mv, rsync, ls, du, rm, cat, objects update, buckets update, restore) " +
-		"will cost in Google Cloud Storage before running it. Returns a line-item bill (operations × unit price, retrieval, egress, " +
-		"replication, minimum-duration storage), expected and worst-case totals, a confidence level, and what it can't know. " +
-		"Also prices `bq` commands (a query from a free dry run) and other gcloud commands that create billed resources (VMs, disks, GKE, Cloud SQL: $/hour while they run). " +
+	"description": "Estimate what a Google Cloud command (gcloud, gsutil or bq) will cost before running it, not only storage commands: " +
+		"storage copies, syncs, listings and deletes, BigQuery queries (from a free dry run), and commands that create billed " +
+		"resources (VMs, disks, GKE, Cloud SQL: $/hour while they run). Returns a line-item bill, expected and worst-case totals, " +
+		"a confidence level, and what it can't know. " +
 		"Never runs the command and never lists a bucket. Ask the person before running anything whose estimate is above $1. " +
 		"It places a hold for the cost (`hold_id`), which counts toward the person's budget at once: run the command, then call " + ConfirmName +
 		" with the hold_id and the exit code; if you don't run it, call " + CancelName + ". An unconfirmed hold expires after 15 minutes. " +
@@ -313,7 +313,7 @@ func (s *session) hold(command, bucket string, expected, worst, gate float64, no
 		why = append(why, unknown)
 	}
 	if len(h.Over) > 0 {
-		why = append(why, "That goes over your Cloud Storage budget:\n- "+strings.Join(h.Over, "\n- "))
+		why = append(why, "That goes over your cloud budget:\n- "+strings.Join(h.Over, "\n- "))
 	}
 	if h.Unconfirmed >= ledger.UnconfirmedLimit {
 		why = append(why, fmt.Sprintf("%d earlier holds from this agent expired in the last 24 hours without being confirmed, so gcost can't tell whether those commands ran or what they cost.", h.Unconfirmed))
@@ -433,7 +433,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "gcost", "version": app.Version},
-			"instructions": "Call " + ToolName + " before running any gcloud storage command that touches many files or bytes: it places a hold. " +
+			"instructions": "Call " + ToolName + " before running any gcloud, gsutil or bq command that touches many files or much data, or creates, starts or resizes something billed: it places a hold. " +
 				"Run the command, then call " + ConfirmName + " with the hold_id and exit code (or " + CancelName + " if you don't run it). Call " +
 				SpendName + " before planning many commands, to see what's left of the person's budget.",
 		}, nil

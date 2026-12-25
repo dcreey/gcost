@@ -1,9 +1,9 @@
 <!-- Paste into CLAUDE.md, AGENTS.md, .cursorrules or any agent's instructions. -->
-## Cloud Storage costs
+## Cloud costs
 
-Every write, read, list and early delete in Google Cloud Storage is billed. Before running any
-`gcloud storage` command that touches more than a few files (the same goes for `bq query` and for
-gcloud commands that create, start, resize or deploy something, such as VMs, clusters and databases):
+Many Google Cloud commands are billed: by the file, by the data read, or by the hour until what they
+made is deleted. Before running any `gcloud`, `gsutil` or `bq` command that touches more than a few
+files, queries data, or creates, starts, resizes or deploys something:
 
 1. Estimate it: `gcost estimate <the same arguments>` (or the `estimate_gcloud_storage_cost` MCP tool).
    It never runs the command and never lists a bucket. It places a hold for the cost and prints its
@@ -16,7 +16,7 @@ gcloud commands that create, start, resize or deploy something, such as VMs, clu
    Or skip the hold and run it through gcost with a ceiling: `gcost --max-cost 1 <the same arguments>`,
    which holds, runs and confirms by itself. Exit code 4 means it was over the ceiling and nothing ran.
    To compare options you won't all run, use `gcost estimate --no-hold` (MCP: `no_hold: true`).
-4. Never list a bucket (`ls -r`, `du`, a full `rsync`) to find out what's in it; listing is billed.
+4. For storage, never list a bucket (`ls -r`, `du`, a full `rsync`) to find out what's in it; listing is billed.
    Keep a local manifest of what was uploaded instead, and pack many small files into one archive.
 5. Never retry a costly command "to see if it works"; test on a few files first.
 6. Before planning many commands, check what's left of the person's budget: `gcost spend` (or the

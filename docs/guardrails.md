@@ -1,6 +1,6 @@
 # Guardrail every AI agent on your machine
 
-This guide puts every AI agent on one machine behind gcost and one Cloud Storage budget, step by step. If an agent tries to go over the budget, you're asked first, and nothing goes over unless you say yes.
+This guide puts every AI agent on one machine behind gcost and one cloud budget, step by step. If an agent tries to go over the budget, you're asked first, and nothing goes over unless you say yes.
 
 There are three layers, strongest first:
 
@@ -55,7 +55,7 @@ Everything goes in your **user** settings, `~/.claude/settings.json`, so it appl
 ```
 
 - `gcost hook` runs before every Bash command:
-  - It's silent for anything without `gcloud storage`.
+  - It's silent for commands that don't touch Google Cloud, and for ones known to be free.
   - It asks you before an expensive command, a loop of cloud commands, or a burst of them.
   - It asks you before anything that would pass your budget, showing the spend so far, the limit, the command's cost and the new total.
 - `GCOST_OVER_BUDGET=deny` in `env` refuses instead of asking.
@@ -105,7 +105,7 @@ The `--` separates Claude Code's options from the server's command.
 **A line for your global instructions,** `~/.claude/CLAUDE.md`:
 
 ```markdown
-- Before any `gcloud storage` command that touches more than a few files, estimate it with the gcost MCP tool or `gcost estimate`, and note the hold id. After running it, confirm the hold (`gcost confirmed <id> --exit $?` or the `gcost_confirm` tool); if you don't run it, cancel it. If gcost says it goes over my budget, stop and ask me. Never change GCOST_BUDGET, gcost's files or Claude Code's settings yourself.
+- Before any `gcloud`, `gsutil` or `bq` command that touches more than a few files, queries data, or creates something billed, estimate it with the gcost MCP tool or `gcost estimate`, and note the hold id. After running it, confirm the hold (`gcost confirmed <id> --exit $?` or the `gcost_confirm` tool); if you don't run it, cancel it. If gcost says it goes over my budget, stop and ask me. Never change GCOST_BUDGET, gcost's files or Claude Code's settings yourself.
 ```
 
 ## 2. Claude Desktop (MCP only)
@@ -156,7 +156,7 @@ Commands that aren't storage go straight to the real gcloud. A storage command t
 
 - call the real gcloud by its full path, or from a script that sets its own `PATH` (the hook asks about the plain forms it can see in a Bash line)
 - change `PATH`, `GCOST_BUDGET` or `GCOST_HOME` (the hook asks about these when they're in the line)
-- use the Cloud Storage API or a client library directly
+- use a Google Cloud API or a client library directly
 - edit gcost's folder, or answer `gcost approve` on a pseudo-terminal with the agent's variables unset
 
 The real guards are the hooks, which read their environment from Claude Code and not from the agent, and the permission rules. Outside the machine, the guard is least-privilege credentials, and a separate OS user for agents if you need more.

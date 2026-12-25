@@ -255,7 +255,7 @@ func TestElicitationAccepted(t *testing.T) {
 	sc := r[2]["result"].(map[string]any)["structuredContent"].(map[string]any)
 	b := sc["hold"].(map[string]any)
 	id, _ := sc["hold_id"].(string)
-	if !strings.Contains(msg, "over your Cloud Storage budget") || !strings.Contains(msg, "gcloud storage cp -r ./x gs://b") || !strings.Contains(msg, "Approve hold "+id+" ") {
+	if !strings.Contains(msg, "over your cloud budget") || !strings.Contains(msg, "gcloud storage cp -r ./x gs://b") || !strings.Contains(msg, "Approve hold "+id+" ") {
 		t.Errorf("the approval names the hold: %s", msg)
 	}
 	if b["approved"] != true || b["allowed"] != true || id == "" {

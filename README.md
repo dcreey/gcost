@@ -1,16 +1,18 @@
 # gcost
 
-**See what a Google Cloud command will cost before it runs: `gcloud storage`, `gsutil`, `bq`, and the `gcloud` commands that create things you pay for.**
+**See what a Google Cloud command will cost before it runs.**
 
-Google Cloud Storage bills every upload, download, listing and early delete, BigQuery bills the data a query scans, and a virtual machine or database bills by the hour until you delete it. One command can cost real money, and nothing tells you first. gcost puts a price in front of the command and asks before running it. It's free, open source (MIT), and one small program with no dependencies. It's made for people and especially for AI agents, which run cloud commands without seeing a price.
+Many cloud commands cost money: some bill for every file they touch, some for the data they read, and some by the hour until you delete what they made. Nothing tells you first. gcost puts a price in front of the command and asks before running it. It covers `gcloud`, `gsutil` and `bq`. It's free, open source (MIT), and one small program with no dependencies. It's made for people and especially for AI agents, which run cloud commands without seeing a price.
 
 Project page: https://usefulailab.org/projects/gcost
 
 ## Why
 
-The Useful AI Lab got a surprise $34 Google Cloud bill. A backup had copied about 685,000 small photos (60 GB), one by one, into an Archive-class bucket: about 685,000 separate write requests. Archive is the cheapest place to *keep* data, but it's one of the most expensive places to *write* it: each write costs 10 times what it costs in Standard, and every file is billed for a full year even if it's deleted the next day. gcost would have shown that before the first photo was copied.
+Any command can hide a big bill. Ours was a storage backup: the Useful AI Lab got a surprise $34 Google Cloud bill. A backup had copied about 685,000 small photos (60 GB), one by one, into an Archive-class bucket: about 685,000 separate write requests. Archive is the cheapest place to *keep* data, but it's one of the most expensive places to *write* it: each write costs 10 times what it costs in Standard, and every file is billed for a full year even if it's deleted the next day. gcost would have shown that before the first photo was copied.
 
 ## What it looks like
+
+The example is a Cloud Storage upload. Every command gcost can price gets the same kind of bill.
 
 ```
 $ gcost cp -r ./photos gs://my-backup
@@ -62,15 +64,15 @@ gcost spend                                    # what gcost let run, against you
 gcost update                                   # fetch the latest prices
 ```
 
-You can write `gcost gcloud storage cp ...`, `gcost storage cp ...` or `gcost cp ...`. Without a terminal to ask in, gcost won't run anything unless you pass `--yes` or `--max-cost` (or set `GCOST_MAX`). The [PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call) is different: called as plain `gcloud`, it runs what fits under `GCOST_MAX` and the budget without asking, and needs you only for the rest.
+These examples use Cloud Storage; `gcost estimate` takes [`bq`](#bigquery-bq) and [other `gcloud` commands](#other-gcloud-commands-billed-resources) the same way, and those run through the [PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call). For storage you can write `gcost gcloud storage cp ...`, `gcost storage cp ...` or `gcost cp ...`. Without a terminal to ask in, gcost won't run anything unless you pass `--yes` or `--max-cost` (or set `GCOST_MAX`). The [PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call) is different: called as plain `gcloud`, it runs what fits under `GCOST_MAX` and the budget without asking, and needs you only for the rest.
 
 When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-central1`, `--objects 685682`, `--bytes 60GB`. Pass `--egress gcp` if the machine runs in Google Cloud next to the bucket. Pass `--offline` to make no lookups at all.
 
-**What it estimates.** `cp`, `mv`, `rsync`, `ls`, `du`, `rm`, `cat`, `objects update` (including class changes), `objects list`, `objects compose`, `buckets update` and `restore`.
+**Storage commands it estimates.** `cp`, `mv`, `rsync`, `ls`, `du`, `rm`, `cat`, `objects update` (including class changes), `objects list`, `objects compose`, `buckets update` and `restore`.
 
-**What it runs with a note.** Small commands such as `buckets describe`, IAM changes and `sign-url`, which cost well under a cent.
+**Storage commands it runs with a note.** Small ones such as `buckets describe`, IAM changes and `sign-url`, which cost well under a cent.
 
-**What it doesn't estimate.** Anything else, such as `buckets relocate`. It says "not estimated" and asks.
+**Storage commands it doesn't estimate.** Anything else, such as `buckets relocate`. It says "not estimated" and asks.
 
 ### BigQuery (`bq`)
 
@@ -107,9 +109,9 @@ A create gcost can't price, run after you approve it, counts once as `GCOST_UNKN
 
 ### For AI agents
 
-- **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything. It places a hold for the command's cost and returns its `hold_id`; the agent runs the command, then calls `gcost_confirm` with the hold id and exit code, or `gcost_cancel` if it doesn't run it (see [Spending limits](#spending-limits)). `no_hold: true` gives a pure estimate.
+- **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` prices any command gcost knows, not only storage (the name is kept so existing setups don't break). It never runs anything. It places a hold for the command's cost and returns its `hold_id`; the agent runs the command, then calls `gcost_confirm` with the hold id and exit code, or `gcost_cancel` if it doesn't run it (see [Spending limits](#spending-limits)). `no_hold: true` gives a pure estimate.
 - **MCP spend check:** `gcost_spend_status` shows what's been spent in each budget window, live holds, unconfirmed ones, your limits and what's left. Given an `expected_cost`, it says whether a command or batch of that cost would fit, so an agent can check before planning many commands. It's read-only: it records nothing and approves nothing.
-- **Claude Code:** add the hooks in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any `gcloud storage` command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first, and over your budget it refuses (see [Spending limits](#spending-limits)). Cheaper commands run as usual. With the wrapper scripts and the SessionStart hook, each `gcloud` call is also priced at the moment it runs ([the PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
+- **Claude Code:** add the hooks in [`integrations/claude-code-settings.json`](integrations/claude-code-settings.json). Before any command estimated above $1 (set `GCOST_MAX`), Claude Code asks you first, and over your budget it refuses (see [Spending limits](#spending-limits)). Cheaper commands run as usual. With the wrapper scripts and the SessionStart hook, each `gcloud` call is also priced at the moment it runs ([the PATH wrapper](#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
 - **Any agent:** paste [`integrations/agent-instructions.md`](integrations/agent-instructions.md) into its instructions.
 - `--json` gives `confidence`, `min`, `expected`, `max`, every line with its SKU and source, `assumptions`, `unknowns` and `missingPermissions`.
 
@@ -365,8 +367,8 @@ The hook reads a Bash line the way the shell will run it, in these ways:
 
 ## How accurate is it?
 
-- **Prices** are every Cloud Storage SKU from Google's own Cloud Billing Catalog API, in US dollars. They're refreshed weekly and cross-checked with [google-cloud-pricing-cost-calculator](https://github.com/Cyclenerd/google-cloud-pricing-cost-calculator).
-- **Rules** are in [`data/ops.yaml`](data/ops.yaml). They map each command to Google's billed operations (Class A, Class B, free), and each rule cites the Google page it comes from and the date it was checked. They cover:
+- **Prices** are Google's own list prices, in US dollars. BigQuery, machine and database prices come from its pricing pages, each with its source and date. Cloud Storage prices are every SKU from its Cloud Billing Catalog API. The storage ones are refreshed weekly and cross-checked with [google-cloud-pricing-cost-calculator](https://github.com/Cyclenerd/google-cloud-pricing-cost-calculator).
+- **Storage rules** are in [`data/ops.yaml`](data/ops.yaml). They map each storage command to Google's billed operations (Class A, Class B, free), and each rule cites the Google page it comes from and the date it was checked. They cover:
   - listing at 1,000 per page
   - resumable and parallel composite uploads
   - sliced downloads
@@ -392,7 +394,7 @@ gcost estimates; your Google Cloud bill is what counts. Set a budget alert on ev
 
 ## How it stays up to date
 
-- **Weekly:** a GitHub workflow fetches prices from Google (free) and opens a pull request when any changed.
+- **Weekly:** a GitHub workflow fetches storage prices from Google (free) and opens a pull request when any changed.
 - **Monthly:** another workflow checks whether the Google pages behind each rule have changed, and opens an issue if so.
 - **Your copy:** `gcost update` fetches the newest prices yourself.
 
