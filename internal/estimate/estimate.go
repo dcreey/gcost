@@ -29,6 +29,7 @@ type Overrides struct {
 	LocalBytes       int64   // --local-bytes
 	EgressDest       string  // --egress: worldwide, apac, china, australia, gcp (same region, free)
 	NoLookup         bool    // --offline: don't call gcloud or Cloud Monitoring
+	Unexpanded       bool    // the words are a shell line before the shell ran it (hook, MCP): $ and ` may still expand
 	AssumeMaxObjects int64   // ceiling for the worst case when a bucket's object count is unknown
 	AssumeMaxBytes   int64   // ceiling for the worst case when a bucket's size is unknown
 	// Dir is the directory relative local paths are read from ("": the current one). The hook

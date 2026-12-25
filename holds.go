@@ -12,6 +12,7 @@ import (
 	"github.com/dcreey/gcost/internal/app"
 	"github.com/dcreey/gcost/internal/estimate"
 	"github.com/dcreey/gcost/internal/ledger"
+	"github.com/dcreey/gcost/internal/parse"
 )
 
 // held is the bill as JSON, with the hold.
@@ -199,6 +200,9 @@ func confirmed(args []string, stdout, stderr io.Writer) int {
 // storage ..., gcost ... or gcost estimate ....
 func canonicalCommand(s string) string {
 	w := strings.Fields(s)
+	if c := parse.Commands(s); len(c) == 1 {
+		w = c[0] // unquoted, as the shell would pass it
+	}
 	if len(w) > 0 && (w[0] == "gcost" || strings.HasSuffix(w[0], "/gcost")) {
 		w = w[1:]
 		if len(w) > 0 && w[0] == "estimate" {

@@ -265,7 +265,7 @@ func estimateBQ(argv []string, f Flags, src facts.Source) (*estimate.Bill, *pars
 		return nil, nil, err
 	}
 	src, _ = source(f, src)
-	e := &estimate.Estimator{F: src, Now: ledger.Clock()}
+	e := &estimate.Estimator{F: src, Ov: f.Ov, Now: ledger.Clock()}
 	return e.BigQuery(argv, rt), nil, nil
 }
 

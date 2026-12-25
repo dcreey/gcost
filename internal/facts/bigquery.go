@@ -18,6 +18,8 @@ type DryRun struct {
 	Statement string `json:"statement"` // SELECT, INSERT, CREATE_TABLE_AS_SELECT, SCRIPT, ...
 	Project   string `json:"project"`
 	Location  string `json:"location"`
+	Accuracy  string `json:"accuracy,omitempty"` // totalBytesProcessedAccuracy, if bq gave it
+	From      string `json:"-"`                  // "from cache, 3h old" when it came from the cache
 }
 
 // DryRunArgs is the bq command gcost runs for a query: the person's flags that say how to read
@@ -43,6 +45,7 @@ func ParseDryRun(b []byte) (*DryRun, error) {
 		Statistics struct {
 			TotalBytesProcessed string `json:"totalBytesProcessed"`
 			Query               struct {
+				Accuracy         string            `json:"totalBytesProcessedAccuracy"`
 				ReferencedTables []json.RawMessage `json:"referencedTables"`
 				StatementType    string            `json:"statementType"`
 			} `json:"query"`
@@ -59,7 +62,7 @@ func ParseDryRun(b []byte) (*DryRun, error) {
 		return nil, &LookupError{Kind: Other, Msg: "bq dry run: no bytes processed in its answer"}
 	}
 	return &DryRun{Bytes: n, Tables: len(j.Statistics.Query.ReferencedTables), Statement: j.Statistics.Query.StatementType,
-		Project: j.JobReference.ProjectID, Location: j.JobReference.Location}, nil
+		Project: j.JobReference.ProjectID, Location: j.JobReference.Location, Accuracy: j.Statistics.Query.Accuracy}, nil
 }
 
 // DryRun runs `bq query --dry_run` (free: "you are not charged for performing a dry run").
@@ -81,9 +84,10 @@ func (c *Cached) DryRun(args []string) (*DryRun, error) {
 		}
 	}
 	p := c.path("bq", "dryrun", append([]string{rc}, args...)...)
-	if e, _ := c.get(p); e != nil && e.Err == nil {
+	if e, from := c.get(p); e != nil && e.Err == nil {
 		var d DryRun
 		if json.Unmarshal(e.Value, &d) == nil {
+			d.From = from
 			return &d, nil
 		}
 	}

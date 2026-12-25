@@ -463,7 +463,7 @@ func (l *Ledger) Confirm(id string, exit *int, command string) (e Entry, done bo
 		if e.State != Held {
 			return nil // confirmed or cancelled already: nothing to do
 		}
-		if command != "" && command != e.Command {
+		if held, _, _ := strings.Cut(e.Command, " ["); command != "" && command != e.Command && command != held {
 			warning = fmt.Sprintf("the command differs from the held one (held: %s; given: %s); recorded anyway", e.Command, command)
 		}
 		s := Ran

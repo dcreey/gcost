@@ -21,10 +21,10 @@ import (
 // Rate is one price.
 type Rate struct {
 	Key       string  `json:"key"`
-	Region    string  `json:"region"` // lower case: "us", "eu", "us-central1", or "global"
-	Unit      string  `json:"unit"`   // the catalog's usage unit: TiBy, GiBy.h, h, ...
-	Price     float64 `json:"price"`  // per unit, after any free tier
-	Free      float64 `json:"free,omitempty"`
+	Region    string  `json:"region"`         // lower case: "us", "eu", "us-central1", or "global"
+	Unit      string  `json:"unit"`           // the catalog's usage unit: TiBy, GiBy.h, h, ...
+	Price     float64 `json:"price"`          // per unit, after any free tier
+	Free      float64 `json:"free,omitempty"` // units free each month, in Unit (10 GiB-months = 7300 GiBy.h)
 	SKU       string  `json:"sku,omitempty"`
 	Source    string  `json:"source"`
 	Effective string  `json:"effective"`

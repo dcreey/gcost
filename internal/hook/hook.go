@@ -312,7 +312,7 @@ func price(f parse.Found, limit float64, cwd string) (it item, asks, bills []str
 			words = substitute(words, f.Var, f.Item) // estimate one run with the list's first item
 		}
 		flags := app.DefaultFlags()
-		flags.Ov.Dir, flags.Ov.DirUnknown = dir(cwd, f.Dir), f.DirUnknown
+		flags.Ov.Dir, flags.Ov.DirUnknown, flags.Ov.Unexpanded = dir(cwd, f.Dir), f.DirUnknown, true
 		b, _, err := app.Estimate(words, flags, Source)
 		if err != nil {
 			u := ledger.UnknownCost()

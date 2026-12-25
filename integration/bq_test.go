@@ -3,6 +3,7 @@ package integration
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -63,7 +64,7 @@ func TestBQThroughWrapper(t *testing.T) {
 		t.Fatalf("lookups %q ran %q", lk, ran)
 	}
 	es := e.held()
-	if len(es) != 1 || es[0].Expected < 0.006 || es[0].Expected > 0.0062 || !strings.Contains(es[0].Command, "[project=p location=us]") {
+	if len(es) != 1 || es[0].Expected < 0.006 || es[0].Expected > 0.0062 || !strings.Contains(es[0].Command, "[project=p location=us query=") {
 		t.Fatalf("%+v", es)
 	}
 
@@ -163,5 +164,27 @@ func TestBQMCP(t *testing.T) {
 	}
 	if lk, ran := e.bqCalls(); len(lk) != 1 || len(ran) != 0 {
 		t.Fatalf("lookups %q ran %q", lk, ran)
+	}
+}
+
+// Through the wrapper the query is final: a backticked table and a JSON path are priced, not
+// treated as shell. And an estimate's hold for a query confirms cleanly with its command.
+func TestBQBackticksAndConfirm(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.vars["GCOST_BUDGET"] = "5/day"
+	e.dryRun("1073741824")
+	if code, _, errs := e.sh("bq query --nouse_legacy_sql 'SELECT * FROM `p.ds.t` WHERE JSON_VALUE(j, \"$.a\") = 1'", ""); code != 0 {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if es := e.held(); len(es) != 1 || es[0].Expected < 0.006 {
+		t.Fatalf("%+v", e.held())
+	}
+	code, out, errs := e.gcost("", "estimate", "bq", "query", "SELECT 1")
+	m := regexp.MustCompile(`gcost confirmed ([0-9a-f]{6,8})`).FindStringSubmatch(out + errs)
+	if code != 0 || m == nil {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+	if code, _, errs := e.gcost("", "confirmed", m[1], "--exit", "0", "--command", "bq query 'SELECT 1'"); code != 0 || strings.Contains(errs, "differs") {
+		t.Fatalf("confirm: %d %s", code, errs)
 	}
 }

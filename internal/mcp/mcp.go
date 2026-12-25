@@ -492,6 +492,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 		}
 		f := app.DefaultFlags()
 		f.Ov.Class, f.Ov.Location, f.Ov.NoLookup = p.Arguments.Class, p.Arguments.Location, p.Arguments.Offline
+		f.Ov.Unexpanded = true
 		if p.Arguments.Objects != nil {
 			f.Ov.Objects = *p.Arguments.Objects
 		}

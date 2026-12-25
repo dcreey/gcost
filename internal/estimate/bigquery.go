@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -42,7 +41,11 @@ func init() {
 		target_dataset max_rows n start_row s udf_resource time_partitioning_type time_partitioning_field
 		time_partitioning_expiration clustering_fields destination_kms_key request_id connection_property
 		external_table_definition min_completion_ratio range_partitioning schema_update_option
-		script_statement_timeout_ms reservation_id job_timeout_ms session_id`) {
+		script_statement_timeout_ms reservation_id job_timeout_ms session_id max_results page_token filter
+		selected_fields c schema description expiration default_table_expiration default_partition_expiration
+		view materialized_view source_format field_delimiter skip_leading_rows max_bad_records encoding
+		destination_format compression transfer_location transfer_config_name ca_certificates_file
+		httplib2_debuglevel discovery_file service_account service_account_credential_file trace`) {
 		bqValueFlags[f] = true
 	}
 }
@@ -81,8 +84,10 @@ func parseBQ(argv []string) bqArgs {
 				val = "false"
 				name = strings.TrimPrefix(name, "no")
 			default:
+				// A flag gcost doesn't know, followed by a word: is the word its value, or the
+				// command (before it) or an argument? Either way gcost can't tell what runs.
 				val = "true"
-				if i+1 < len(words) && a.cmd != "" && !strings.HasPrefix(words[i+1], "-") && !knownBool(name) {
+				if i+1 < len(words) && !strings.HasPrefix(words[i+1], "-") && !knownBool(name) {
 					a.unclear = append(a.unclear, w+" "+words[i+1])
 				}
 			}
@@ -101,7 +106,9 @@ func parseBQ(argv []string) bqArgs {
 func knownBool(name string) bool {
 	switch name {
 	case "use_legacy_sql", "dry_run", "batch", "append_table", "replace", "allow_large_results", "flatten_results",
-		"use_cache", "require_cache", "create_session", "sync", "synchronous_mode", "quiet", "q", "headless", "debug_mode", "f", "force", "r", "recursive", "t", "d", "view":
+		"use_cache", "require_cache", "create_session", "sync", "synchronous_mode", "quiet", "q", "headless", "debug_mode",
+		"f", "force", "r", "recursive", "t", "d", "a", "all", "j", "jobs", "p", "projects", "m", "models", "routines",
+		"datasets", "table", "dataset", "if_exists", "ignore_unknown_values", "autodetect", "enable_gdrive", "use_gce_service_account":
 		return true
 	}
 	return false
@@ -127,6 +134,12 @@ func BQKind(argv []string) string {
 	k := bqKinds[a.cmd]
 	if a.cmd == "" {
 		k = "free" // bq alone, or bq --help
+	}
+	if len(a.unclear) > 0 {
+		return "ask" // gcost can't tell which command this is, or what it's given
+	}
+	if _, ok := a.vals["flagfile"]; ok && !(k == "query" && len(a.pos) == 0) {
+		return "ask" // the file may hold the command or more flags
 	}
 	if k == "" {
 		return "unpriced"
@@ -168,6 +181,12 @@ func (e *Estimator) BigQuery(argv []string, rt *rates.Table) *Bill {
 }
 
 func bqAskReason(a bqArgs, rt *rates.Table) string {
+	if len(a.unclear) > 0 {
+		return "gcost doesn't know the flag in `" + a.unclear[0] + "`, so it can't tell what this runs"
+	}
+	if _, ok := a.vals["flagfile"]; ok {
+		return "it reads flags from " + a.vals["flagfile"] + ", which gcost doesn't interpret here"
+	}
 	switch a.cmd {
 	case "load", "cp", "partition":
 		r := "it adds data to BigQuery, which is stored at a monthly rate on data gcost can't size"
@@ -189,6 +208,19 @@ func bqAskReason(a bqArgs, rt *rates.Table) string {
 
 const mib = 1 << 20
 
+// analysisPriced: statement types billed at the analysis rate for the bytes they read. CREATE_*,
+// DROP_* and ALTER_* (DDL, and CTAS) are too, except models. Anything else (SCRIPT, CALL,
+// EXPORT_DATA, an empty type) asks.
+var analysisPriced = map[string]bool{"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true,
+	"CREATE_TABLE_AS_SELECT": true, "TRUNCATE_TABLE": true}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "statement of unknown type"
+	}
+	return s
+}
+
 func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 	if hasFlag(a, "schedule") {
 		b.Kind, b.Reason = "not-estimated", bqAskReason(a, rt)
@@ -197,7 +229,7 @@ func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 	}
 	b.Kind = "estimated"
 	text := strings.Join(a.pos, " ")
-	from, unreadable := "", ""
+	unreadable := ""
 	if f := a.vals["flagfile"]; f != "" && text == "" {
 		body, err := os.ReadFile(f)
 		switch {
@@ -206,13 +238,13 @@ func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 		case strings.Contains("\n"+string(body), "\n-"):
 			unreadable = "the query in " + f + " (the file also sets bq flags, which gcost doesn't read)"
 		default:
-			text, from = strings.TrimSpace(string(body)), "from "+filepath.Base(f)
+			text = strings.TrimSpace(string(body))
 		}
 	}
 	var mbb int64 = -1
 	if v := a.vals["maximum_bytes_billed"]; v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			mbb = n
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			mbb = n // 0 or less means no limit
 		}
 	}
 	location := a.vals["location"]
@@ -240,8 +272,10 @@ func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 		worst(unreadable)
 	case text == "":
 		worst("the query (it comes from stdin, which gcost can't read without taking it from bq)")
-	case strings.ContainsAny(text, "$`"):
-		worst("the query `" + text + "` (a shell variable or command)")
+	case e.Ov.Unexpanded && strings.ContainsAny(text, "$`"):
+		// Seen before the shell runs it: $X or `...` may still expand (and a quoted `table`
+		// can't be told apart). Through the wrapper the text is final, and this doesn't apply.
+		worst("the query `" + text + "` (it has $ or `, which the shell may still expand)")
 	default:
 		d, err = e.F.DryRun(facts.DryRunArgs(keep(a.global), keep(a.flags), text))
 		if err != nil {
@@ -254,9 +288,17 @@ func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 			location = d.Location
 			rate, priced = rt.Get("bq.analysis", location)
 		}
+		if d.From != "" {
+			b.assume("The dry run is " + d.From + " (GCOST_CACHE_TTL; --refresh looks again).")
+			b.lower(Medium)
+		}
 		switch {
 		case !priced:
 			b.Kind, b.Reason = "not-estimated", "gcost has no BigQuery on-demand price for location "+location+" in its rates table"
+		case !analysisPriced[d.Statement] && !strings.HasPrefix(d.Statement, "CREATE_") && !strings.HasPrefix(d.Statement, "DROP_") && !strings.HasPrefix(d.Statement, "ALTER_") || strings.Contains(d.Statement, "MODEL"):
+			worst("the cost of a " + orUnknown(d.Statement) + " (it may run more than the dry run shows, or be billed at another rate)")
+		case d.Accuracy == "LOWER_BOUND" || d.Accuracy == "UNKNOWN":
+			worst("how much the query reads (the dry run gives only a " + strings.ToLower(d.Accuracy) + " figure)")
 		case d.Bytes == 0 && d.Tables > 0:
 			worst("how much the query reads (the dry run said 0 bytes, as it does for tables with row-level security and some external tables)")
 		default:
@@ -265,10 +307,8 @@ func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 				Count: tib(n), Unit: "TiB", UnitPrice: rate.Price, SKU: rate.SKU, Source: rate.Source})
 		}
 		switch {
-		case strings.Contains(d.Statement, "CREATE_TABLE_AS_SELECT") || a.vals["destination_table"] != "":
+		case d.Statement == "CREATE_TABLE_AS_SELECT" || a.vals["destination_table"] != "":
 			b.assume("The result is kept as a table, which is then billed for storage every month (not counted here).")
-		case d.Statement == "SCRIPT":
-			b.assume("A script: the dry run prices its statements as written; loops or conditions may read more.")
 		case d.Statement == "INSERT" || d.Statement == "UPDATE" || d.Statement == "DELETE" || d.Statement == "MERGE":
 			b.assume("DML: billed for the bytes it reads, as priced; the rows it writes change the table's stored size.")
 		}
@@ -287,14 +327,10 @@ func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 	if d != nil {
 		proj = d.Project
 	}
-	b.Key = "project=" + proj + " location=" + strings.ToLower(location)
-	if from != "" {
-		h := sha256.Sum256([]byte(text))
-		b.Key += " query-sha256=" + hex.EncodeToString(h[:8])
-	}
-	for _, u := range a.unclear {
-		b.unresolved("`" + u + "` (gcost doesn't know that flag)")
-	}
+	// The hash of the exact text: the canonical command is redacted, and two queries must never
+	// share an approval.
+	h := sha256.Sum256([]byte(text))
+	b.Key = "project=" + proj + " location=" + strings.ToLower(location) + " query=" + hex.EncodeToString(h[:6])
 	b.finish()
 	if b.Kind == "estimated" && math.IsNaN(b.Expected) {
 		b.Kind = "not-estimated"

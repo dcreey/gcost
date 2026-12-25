@@ -57,7 +57,7 @@ func TestBQQueryPriced(t *testing.T) {
 	if b.Kind != "estimated" || math.Abs(b.Expected-want) > 1e-9 || b.Worst != b.Expected || len(b.Unresolved) != 0 {
 		t.Fatalf("%s: %v %v %v\n%s", b.Kind, b.Expected, want, b.Unresolved, b.Text())
 	}
-	if math.Abs(b.Expected-11.3687) > 0.001 || b.Key != "project=p location=us" {
+	if math.Abs(b.Expected-11.3687) > 0.001 || !strings.HasPrefix(b.Key, "project=p location=us query=") {
 		t.Fatalf("%v %q", b.Expected, b.Key)
 	}
 	if len(f.Calls) != 1 || !strings.Contains(f.Calls[0], "query --dry_run --use_legacy_sql=false "+q) {
@@ -69,7 +69,7 @@ func TestBQQueryPriced(t *testing.T) {
 // 10 MB minimum per table referenced (3 tables: 30 MiB billed for a 1 KB query).
 func TestBQMinimum(t *testing.T) {
 	q := "SELECT a FROM x JOIN y JOIN z"
-	f := &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1000, Tables: 3, Location: "US"}}}
+	f := &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1000, Tables: 3, Statement: "SELECT", Location: "US"}}}
 	b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", q}, bqTable(t))
 	if want := 30.0 * (1 << 20) / (1 << 40) * 6.25; math.Abs(b.Expected-want) > 1e-12 {
 		t.Fatalf("%v want %v", b.Expected, want)
@@ -119,13 +119,79 @@ func TestBQUnknowns(t *testing.T) {
 func TestBQFlagfile(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "q.sql")
 	os.WriteFile(p, []byte("SELECT * FROM ds.t\n"), 0o644)
-	f := &facts.Fake{DryRuns: map[string]*facts.DryRun{"SELECT * FROM ds.t": {Bytes: 1 << 30, Tables: 1, Project: "p", Location: "US"}}}
+	f := &facts.Fake{DryRuns: map[string]*facts.DryRun{"SELECT * FROM ds.t": {Bytes: 1 << 30, Tables: 1, Statement: "SELECT", Project: "p", Location: "US"}}}
 	b := bq(t, f, "bq query --flagfile="+p)
 	k1 := b.Key
 	os.WriteFile(p, []byte("SELECT * FROM ds.other\n"), 0o644)
-	f.DryRuns["SELECT * FROM ds.other"] = &facts.DryRun{Bytes: 1 << 30, Tables: 1, Project: "p", Location: "US"}
-	if b2 := bq(t, f, "bq query --flagfile="+p); b2.Key == k1 || !strings.Contains(k1, "query-sha256=") {
+	f.DryRuns["SELECT * FROM ds.other"] = &facts.DryRun{Bytes: 1 << 30, Tables: 1, Statement: "SELECT", Project: "p", Location: "US"}
+	if b2 := bq(t, f, "bq query --flagfile="+p); b2.Key == k1 || b2.Kind != "estimated" {
 		t.Fatalf("%q %q", k1, b2.Key)
+	}
+	// A flagfile that sets flags, or a flagfile with inline text, or with another command: asks.
+	os.WriteFile(p, []byte("--destination_table=d.t\nSELECT 1\n"), 0o644)
+	if b := bq(t, f, "bq query --flagfile="+p); b.Kind != "not-estimated" {
+		t.Fatalf("flags in a flagfile: %s", b.Kind)
+	}
+	for _, l := range []string{"bq --flagfile=" + p, "bq query --flagfile=" + p + " SELECT"} {
+		if k := BQKind(strings.Fields(l)); k != "ask" {
+			t.Errorf("%s: %s", l, k)
+		}
+	}
+}
+
+// Fail closed on what gcost can't read: an unknown flag before a word may make that word the
+// command (or swallow it), so it asks, never "free" or "unpriced".
+func TestBQUnknownFlagsAsk(t *testing.T) {
+	for _, l := range []string{"bq --some_new_flag ls query", "bq --some_new_flag x query SELECT", "bq query --new_flag x SELECT"} {
+		if k := BQKind(strings.Fields(l)); k != "ask" {
+			t.Errorf("%s: %s", l, k)
+		}
+	}
+	if k := BQKind(strings.Fields("bq ls --max_results 10 ds")); k != "free" {
+		t.Errorf("ls with a known value flag: %s", k)
+	}
+}
+
+// Statement types the analysis rate doesn't settle ask; a lower-bound figure asks; a cached
+// dry run says so.
+func TestBQStatementsAndAccuracy(t *testing.T) {
+	q := "x"
+	for st, want := range map[string]string{"SELECT": "estimated", "MERGE": "estimated", "CREATE_TABLE": "estimated",
+		"SCRIPT": "ask", "CALL": "ask", "EXPORT_DATA": "ask", "CREATE_MODEL": "ask", "": "ask"} {
+		f := &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1 << 30, Tables: 1, Statement: st, Location: "US"}}}
+		b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", q}, bqTable(t))
+		got := "estimated"
+		if b.Kind != "estimated" || len(b.Unresolved) > 0 {
+			got = "ask"
+		}
+		if got != want {
+			t.Errorf("%q: %s (%s %v)", st, got, b.Kind, b.Unresolved)
+		}
+	}
+	f := &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1 << 30, Tables: 1, Statement: "SELECT", Location: "US", Accuracy: "LOWER_BOUND"}}}
+	if b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", q}, bqTable(t)); b.Kind == "estimated" && len(b.Unresolved) == 0 {
+		t.Error("priced a lower bound")
+	}
+	f = &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1 << 30, Tables: 1, Statement: "SELECT", Location: "US", From: "from cache, 3h old"}}}
+	if b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", q}, bqTable(t)); b.Confidence != Medium || !strings.Contains(strings.Join(b.Assumptions, " "), "from cache, 3h old") {
+		t.Errorf("cache age: %s %v", b.Confidence, b.Assumptions)
+	}
+	// --maximum_bytes_billed=0 means no limit, not a $0 worst case.
+	if b := bq(t, &facts.Fake{}, "bq query --maximum_bytes_billed=0"); b.Kind != "not-estimated" {
+		t.Errorf("mbb 0: %s %v", b.Kind, b.Worst)
+	}
+}
+
+// Backticks and $ are literal once the shell has run (the wrapper); only a line seen before the
+// shell (hook, MCP) treats them as unknown.
+func TestBQBackticks(t *testing.T) {
+	q := "SELECT * FROM `p.ds.t` WHERE JSON_VALUE(j, '$.a') = 1"
+	f := &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1 << 30, Tables: 1, Statement: "SELECT", Location: "US"}}}
+	if b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", q}, bqTable(t)); b.Kind != "estimated" || len(b.Unresolved) > 0 {
+		t.Fatalf("expanded: %s %v", b.Kind, b.Unresolved)
+	}
+	if b := (&Estimator{F: f, Ov: Overrides{Unexpanded: true}}).BigQuery([]string{"bq", "query", q}, bqTable(t)); b.Kind == "estimated" && len(b.Unresolved) == 0 {
+		t.Fatal("unexpanded: priced a line the shell may still change")
 	}
 }
 
