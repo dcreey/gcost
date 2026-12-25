@@ -283,7 +283,24 @@ func SplitShell(line string) [][]string {
 type Segment struct {
 	Words []string
 	End   string
+	Sub   bool // inside a command substitution
 }
+
+// Commands returns the line's simple commands outside command substitutions: what the line
+// itself runs, for callers that want exactly one.
+func Commands(line string) [][]string {
+	var out [][]string
+	for _, s := range Segments(line) {
+		if len(s.Words) > 0 && !s.Sub {
+			out = append(out, s.Words)
+		}
+	}
+	return out
+}
+
+// reserved are the words that open or continue a compound command; a substitution in the
+// command after them runs inside it (in the loop, in the branch).
+var reserved = map[string]bool{"do": true, "then": true, "else": true, "elif": true, "if": true, "{": true, "!": true}
 
 // Segments splits a shell line into simple commands, keeping the operators between them.
 func Segments(line string) []Segment {
@@ -305,10 +322,24 @@ func Segments(line string) []Segment {
 	flushCmd := func(end string) {
 		flushWord()
 		skip = false
+		if len(inner) > 0 {
+			// `do X=$(gcloud ...)`: the loop opens before the substitution runs.
+			k := 0
+			for k < len(words) && reserved[words[k]] {
+				k++
+			}
+			if k > 0 {
+				segs = append(segs, Segment{Words: words[:k], End: ""})
+				words = words[k:]
+			}
+		}
 		for _, in := range inner {
-			segs = append(segs, Segment{End: "("})
-			segs = append(segs, Segments(in)...)
-			segs = append(segs, Segment{End: ")"})
+			segs = append(segs, Segment{End: "(", Sub: true})
+			for _, s := range Segments(in) {
+				s.Sub = true
+				segs = append(segs, s)
+			}
+			segs = append(segs, Segment{End: ")", Sub: true})
 		}
 		inner = nil
 		segs = append(segs, Segment{Words: words, End: end})
@@ -400,6 +431,13 @@ func Segments(line string) []Segment {
 		case isSubst(i):
 			i = subst(i)
 			inWord = true
+		case ch == '#' && !inWord:
+			// A comment, to the end of the line (an apostrophe in it opens no quote).
+			if j := strings.IndexByte(line[i:], '\n'); j >= 0 {
+				i += j - 1
+			} else {
+				i = len(line)
+			}
 		case ch == '>' || ch == '<' || ch == '&' && i+1 < len(line) && line[i+1] == '>':
 			// A redirection: drop a file-descriptor number written just before it, the operator
 			// (>, >>, >|, >&, <, <<, <<<, <&, <>, &>, &>>) and its target.
@@ -434,7 +472,7 @@ func Segments(line string) []Segment {
 	flushCmd(";")
 	var out []Segment
 	for _, s := range segs {
-		if len(s.Words) > 0 || s.End != ";" && s.End != "\n" {
+		if len(s.Words) > 0 || s.End != ";" && s.End != "\n" && s.End != "" {
 			out = append(out, s)
 		}
 	}

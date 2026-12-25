@@ -202,6 +202,7 @@ func (e *Estimator) run(c *parse.Command) *Bill {
 	b.Kind = "estimated"
 	e.b = b
 	e.shellInputs(c)
+	c = shellURLs(c)
 	for _, u := range c.Unknown {
 		b.NotEstimated = append(b.NotEstimated, "flag "+u+": gcost doesn't know it, and estimated the command without it")
 		b.lower(Medium)
@@ -609,6 +610,42 @@ func (e *Estimator) local(paths []string, recursive, source bool) (l *facts.Loca
 // shellWord reports a word the shell would expand: a variable, a command substitution or
 // backticks. gcost sees it as written, never its value.
 func shellWord(w string) bool { return strings.ContainsAny(w, "$`") }
+
+// shellURLs prices a whole argument in a variable ($U, `cmd`) as a bucket gcost can't see, where
+// it may be one: any argument of ls, rm, cat, du and the like, and the destination of a copy from
+// local files (an upload; a local copy would be free). Sources of a copy stay local paths, which
+// are unseen and widen the upload's worst case.
+func shellURLs(c *parse.Command) *parse.Command {
+	whole := func(a string) bool { return strings.HasPrefix(a, "$") || strings.HasPrefix(a, "`") }
+	args := append([]string(nil), c.Args...)
+	changed := false
+	switch c.Name {
+	case "cp", "mv", "rsync":
+		if n := len(args); n >= 2 && whole(args[n-1]) {
+			local := true
+			for _, a := range args[:n-1] {
+				if parse.IsCloud(a) {
+					local = false
+				}
+			}
+			if local {
+				args[n-1], changed = "gs://"+args[n-1], true
+			}
+		}
+	default:
+		for i, a := range args {
+			if whole(a) {
+				args[i], changed = "gs://"+a, true
+			}
+		}
+	}
+	if !changed {
+		return c
+	}
+	cc := *c
+	cc.Args = args
+	return &cc
+}
 
 // shellInputs lists the command's words that are shell variables or commands. A local
 // destination is left out (where files land doesn't change the price), unless it may be a

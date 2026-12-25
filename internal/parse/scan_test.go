@@ -23,6 +23,10 @@ func TestScanLoops(t *testing.T) {
 		{`find . -name '*.jpg' -exec gcloud storage cp {} gs://b \;`, "find -exec", "gcloud storage cp {} gs://b", 0, "gcloud"},
 		{`for f in a b; do gsutil cp $f gs://b; done`, "for", "gsutil cp $f gs://b", 2, "gsutil"},
 		{`for d in x y; do for f in 1 2 3; do gcloud storage cp $d/$f gs://b; done; done`, "for", "gcloud storage cp $d/$f gs://b", 6, "gcloud"},
+		// A substitution right after `do` runs inside the loop.
+		{`while true; do out=$(gcloud storage ls gs://b); sleep 1; done`, "while", "gcloud storage ls gs://b", 0, "gcloud"},
+		{`for i in 1 2 3; do X=$(gcloud storage ls gs://b); done`, "for", "gcloud storage ls gs://b", 3, "gcloud"},
+		{"# don't upload twice\ngcloud storage cp a gs://b # the photos", "", "gcloud storage cp a gs://b", 1, "gcloud"},
 	} {
 		got := Scan(c.line)
 		if len(got) != 1 {

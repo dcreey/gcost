@@ -371,7 +371,7 @@ func confirm(id string, exit *int, command string) map[string]any {
 		return toolError("gcost can't open its ledger: " + err.Error())
 	}
 	if command != "" {
-		if w := parse.SplitShell(command); len(w) == 1 {
+		if w := parse.Commands(command); len(w) == 1 {
 			command = app.Canonical(w[0])
 		}
 	}
@@ -486,7 +486,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name != ToolName {
 			return nil, &rpcError{-32602, "unknown tool or bad arguments"}
 		}
-		words := parse.SplitShell(p.Arguments.Command)
+		words := parse.Commands(p.Arguments.Command)
 		if len(words) != 1 {
 			return toolError("give exactly one command (no pipes or ;)"), nil
 		}

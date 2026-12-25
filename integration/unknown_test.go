@@ -88,9 +88,18 @@ func TestUnresolvedInputsAsk(t *testing.T) {
 		`cd $D && gcloud storage cp -r photos gs://arch`:             "`photos` (after `cd $D`)",
 		`cd "$(mktemp -d)" && gcloud storage cp -r photos gs://arch`: "(after `cd $(mktemp -d)`)",
 		`gcloud storage cp -r photos gs://arch --storage-class=$C`:   "`--storage-class=$C`",
+		`D=gs://arch; gcloud storage cp -r photos $D/`:               "`$D/` is",
+		`gcloud storage rm -r $U`:                                    "`$U` is",
+		`gcloud storage cat "$U"`:                                    "`$U` is",
 	} {
 		mustAsk(t, e, line, want, "so the cost is unknown: worst case")
 	}
+	// A comment isn't an argument (it once could be read as a local destination), and an
+	// apostrophe in one opens no quote.
+	e.objects("arch", 0, 0)
+	mustAsk(t, e, "# don't run twice\ngcloud storage cp -r nothere gs://arch # the photos", "`nothere` (not found")
+	// A loop around a substitution is still a loop.
+	mustAsk(t, e, `while true; do out=$(gcloud storage ls gs://arch); sleep 1; done`, "can't tell how many times")
 	// No budget is set: the unknown cost still asks (above). With a budget, the check uses the
 	// worst case, not the expected one.
 	e.vars["GCOST_BUDGET"] = "5/day"
@@ -170,6 +179,28 @@ func TestMCPAsksWhenInputsAreUnknown(t *testing.T) {
 		t.Errorf("unresolved: %v", sc["unresolved"])
 	}
 	mustPass(t, e, cmd)
+	// A command substitution is one command with an input gcost can't see, not two commands.
+	sc = mcpEstimate(t, e, "gcloud storage cp $(ls photos/*.jpg) gs://arch", decline)
+	if sc["hold_id"] != "" {
+		t.Fatalf("$(...): declined, yet a hold: %v", sc)
+	}
+	if u, _ := sc["unresolved"].([]any); len(u) != 1 {
+		t.Errorf("$(...): unresolved %v", sc["unresolved"])
+	}
+}
+
+// gcost estimate places a hold the hook adopts. For a prefix copy, whose expected total leaves out
+// the uncounted objects, that hold must not let the worst case past the budget.
+func TestEstimateHoldKeepsTheWorstCaseGate(t *testing.T) {
+	e := unknownEnv(t)
+	e.bucket("mid", "STANDARD", "us-central1", "region", 7)
+	e.objects("mid", 1_000_000, 1_000_000)
+	e.vars["GCOST_BUDGET"] = "0.02/day"
+	code, out, errs := e.gcostDevNull("estimate", "cp", "-r", "gs://mid/2026/", "restore/")
+	if strings.Contains(out, "gcost: hold ") {
+		t.Fatalf("estimate placed a hold past the budget at the worst case: %d %s %s", code, out, errs)
+	}
+	mustAsk(t, e, `gcloud storage cp -r gs://mid/2026/ restore/`, "over budget")
 }
 
 // The wrapper asks too (in a script, with no terminal, it refuses), and --max-cost compares
