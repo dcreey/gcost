@@ -157,7 +157,8 @@ func TestBQUnknownFlagsAsk(t *testing.T) {
 func TestBQStatementsAndAccuracy(t *testing.T) {
 	q := "x"
 	for st, want := range map[string]string{"SELECT": "estimated", "MERGE": "estimated", "CREATE_TABLE": "estimated",
-		"SCRIPT": "ask", "CALL": "ask", "EXPORT_DATA": "ask", "CREATE_MODEL": "ask", "": "ask"} {
+		"SCRIPT": "ask", "CALL": "ask", "EXPORT_DATA": "ask", "CREATE_MODEL": "ask", "": "ask",
+		"CREATE_MATERIALIZED_VIEW": "ask", "CREATE_CAPACITY": "ask", "CREATE_RESERVATION": "ask", "CREATE_SEARCH_INDEX": "ask"} {
 		f := &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1 << 30, Tables: 1, Statement: st, Location: "US"}}}
 		b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", q}, bqTable(t))
 		got := "estimated"

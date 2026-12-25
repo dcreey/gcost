@@ -253,7 +253,7 @@ func (l *Ledger) Read() ([]Entry, error) {
 			break
 		}
 	}
-	return fold(data), nil
+	return l.withRunning(fold(data))
 }
 
 func fold(data []byte) []Entry {
@@ -400,15 +400,72 @@ func (l *Ledger) Update(fn func(entries []Entry, tx *Tx) error) error {
 		buf.Write(js)
 		buf.WriteByte('\n')
 	}
-	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err := appendFile(l.Path, buf.Bytes()); err != nil {
+		return err
+	}
+	// Records about resources left running (and the deletes that end them) also go to a small
+	// side file that Read always reads whole: a VM created two months ago must keep counting
+	// though Read looks back only LookBack.
+	running := map[string]bool{}
+	for _, e := range entries {
+		if e.Running != nil {
+			running[e.ID] = true
+		}
+	}
+	var side bytes.Buffer
+	for _, r := range tx.records {
+		if r.Running != nil {
+			running[r.ID] = true
+		}
+		if running[r.ID] {
+			js, _ := json.Marshal(r)
+			side.Write(js)
+			side.WriteByte('\n')
+		}
+	}
+	if side.Len() > 0 {
+		return appendFile(l.runningPath(), side.Bytes())
+	}
+	return nil
+}
+
+func appendFile(path string, b []byte) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(buf.Bytes()); err != nil {
+	if _, err := f.Write(b); err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
+}
+
+func (l *Ledger) runningPath() string { return strings.TrimSuffix(l.Path, ".jsonl") + "-running.jsonl" }
+
+// withRunning adds the side file's entries that fell out of Read's window.
+func (l *Ledger) withRunning(entries []Entry) ([]Entry, error) {
+	data, err := os.ReadFile(l.runningPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return entries, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, e := range entries {
+		have[e.ID] = true
+	}
+	var old []Entry
+	for _, e := range fold(data) {
+		if !have[e.ID] {
+			old = append(old, e)
+		}
+	}
+	if len(old) == 0 {
+		return entries, nil
+	}
+	return append(old, entries...), nil
 }
 
 // Add records one entry and returns it.

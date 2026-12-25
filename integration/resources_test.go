@@ -36,18 +36,18 @@ func TestResourcesThroughWrapper(t *testing.T) {
 		t.Fatalf("%d %s", code, errs)
 	}
 	es := e.held()
-	if len(es) != 1 || es[0].Running == nil || es[0].Running.Names[0] != "sql|p|us-central1|db1" {
+	if len(es) != 1 || es[0].Running == nil || es[0].Running.Names[0] != "sql|p|-|db1" {
 		t.Fatalf("%+v", es)
 	}
 	// It's running: spend lists it; a second one goes over the day's $20 and asks.
-	if _, out, _ := e.gcost("", "spend"); !strings.Contains(out, "sql|p|us-central1|db1") || !strings.Contains(out, "$13.42 a day") {
+	if _, out, _ := e.gcost("", "spend"); !strings.Contains(out, "sql|p|-|db1") || !strings.Contains(out, "$13.42 a day") {
 		t.Fatalf("spend:\n%s", out)
 	}
 	if code, _, errs := e.sh(strings.Replace(sqlCreate, "db1", "db2", 1), ""); code != 6 || !strings.Contains(errs, "goes over your budget") {
 		t.Fatalf("second: %d %s", code, errs)
 	}
 	// The delete is free, says what it saves, and ends it once it succeeds.
-	code, _, errs = e.sh("gcloud sql instances delete db1 --region=us-central1", "")
+	code, _, errs = e.sh("gcloud sql instances delete db1", "")
 	if code != 0 || !strings.Contains(errs, "saves $13.42 a day") {
 		t.Fatalf("delete: %d %s", code, errs)
 	}
@@ -91,5 +91,34 @@ func TestResourcesHookAndMCP(t *testing.T) {
 	}
 	if len(e.log()) != 0 {
 		t.Fatalf("gcost ran gcloud: %q", e.log())
+	}
+}
+
+// At the default GCOST_MAX ($1) a create needs the person: approved once, it runs, is listed as
+// running, and its delete ends it, even when the budget is already spent (a delete adds nothing).
+func TestResourceApprovedThenDeletedOverBudget(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.vars["GCOST_BUDGET"] = "20/day"
+	e.vars["CLOUDSDK_CORE_PROJECT"] = "p"
+	code, _, errs := e.sh(sqlCreate, "")
+	m := requestID.FindStringSubmatch(errs)
+	if code != 6 || m == nil {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if c, out := e.approveAtTerminal(m[1], "y"); c != 0 {
+		t.Fatalf("approve: %d %s", c, out)
+	}
+	if code, _, errs := e.sh(sqlCreate, ""); code != 0 {
+		t.Fatalf("approved run: %d %s", code, errs)
+	}
+	if _, out, _ := e.gcost("", "spend"); !strings.Contains(out, "sql|p|-|db1") {
+		t.Fatalf("not running after an approved create:\n%s", out)
+	}
+	e.vars["GCOST_BUDGET"] = "5/day" // now over
+	if code, _, errs := e.sh("gcloud sql instances delete db1", ""); code != 0 || !strings.Contains(errs, "saves $13.42 a day") {
+		t.Fatalf("delete over budget: %d %s", code, errs)
+	}
+	if _, out, _ := e.gcost("", "spend"); strings.Contains(out, "Running") {
+		t.Fatalf("still running:\n%s", out)
 	}
 }

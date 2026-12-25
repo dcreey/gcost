@@ -17,7 +17,7 @@ func TestEveryKindPriced(t *testing.T) {
 	}
 	n2, _ := machineHour("n2-standard-8")
 	ssd, _ := priced("gce.pd-ssd", regionMargin)
-	sqlDisk, _ := priced("sql.ssd.ha", 1)
+	sqlDisk, _ := priced("sql.ssd.ha", regionMargin)
 	mon.values["p1"] = map[string][]series{
 		"compute.googleapis.com/instance/uptime":                 {{"n2-standard-8", 3600}}, // one VM, all month
 		"compute.googleapis.com/instance/disk/provisioning/size": {{"pd-ssd", 100 * gib}},

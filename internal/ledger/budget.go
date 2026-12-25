@@ -140,7 +140,7 @@ func in(e Entry, l Limit, now time.Time, session string) bool {
 // resources gcost recorded cost while they ran in it (see Running).
 func Spend(entries []Entry, l Limit, now time.Time, session string) Totals {
 	var t Totals
-	var ended map[string]time.Time
+	var ended Ends
 	for _, e := range entries {
 		if e.Running != nil && e.Running.Rate > 0 && e.Counts(now) && l.Window != "session" {
 			if ended == nil {
@@ -202,6 +202,9 @@ func OverBudgetMode() string {
 // Check returns the limits that spending `adds` more (expected cost) would break. A session limit
 // is skipped when there is no session id (outside the Claude Code hook).
 func Check(entries []Entry, limits []Limit, now time.Time, session string, adds float64) []Over {
+	if adds <= 0 {
+		return nil // adding nothing (a delete that ends a running resource) can't go over
+	}
 	var out []Over
 	for _, l := range limits {
 		if l.Window == "session" && session == "" {

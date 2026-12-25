@@ -26,7 +26,7 @@ var (
 	freeGroups = set("config auth components info version help topic init feedback survey cheat-sheet iam " +
 		"organizations resource-manager projects services billing meta emulators")
 	readWords = set("describe list read tail logs ssh scp wait search browse get-iam-policy get-credentials " +
-		"get-serial-port-output connect-to-serial-port print-access-token print-identity-token versions")
+		"get-serial-port-output connect-to-serial-port print-access-token print-identity-token")
 	stopWords   = set("stop suspend delete remove")
 	changeWords = set("create create-auto deploy start resume resize update patch scale set-machine-type clone " +
 		"restore import submit execute run failover deploy-model upgrade enable-ha promote-replica add-iam-member")
@@ -152,6 +152,39 @@ func (g gcloudArgs) flag(name string) string {
 
 func (g gcloudArgs) has(name string) bool { _, ok := g.flags[name]; return ok }
 
+// Flags a priced command may carry: those gcost prices, and those known not to change the cost.
+// Any other flag, in either form, makes the command ask.
+var neutralFlags = set("project quiet q format verbosity account configuration impersonate-service-account billing-project " +
+	"async help h log-http user-output-enabled no-user-output-enabled trace-token flatten zone region location labels " +
+	"description tags metadata metadata-from-file network subnet subnetwork scopes no-scopes service-account " +
+	"no-service-account shielded-secure-boot no-shielded-secure-boot shielded-vtpm shielded-integrity-monitoring " +
+	"deletion-protection no-deletion-protection enable-display-device maintenance-policy can-ip-forward " +
+	"boot-disk-auto-delete no-boot-disk-auto-delete hostname private-network-ip restart-on-failure no-restart-on-failure " +
+	"image image-family image-project network-tier")
+
+var pricedFlags = map[string]map[string]bool{
+	"compute instances create": set("machine-type custom-cpu custom-memory custom-vm-type boot-disk-size boot-disk-type " +
+		"local-ssd accelerator provisioning-model preemptible no-address create-disk disk instance-termination-action address"),
+	"compute disks create":     set("size type"),
+	"compute addresses create": set("global ip-version purpose addresses"),
+	"container clusters create": set("num-nodes machine-type disk-size disk-type enable-autoscaling no-enable-autoscaling " +
+		"max-nodes min-nodes node-locations release-channel cluster-version workload-pool enable-ip-alias no-enable-ip-alias " +
+		"enable-private-nodes master-ipv4-cidr image-type accelerator spot preemptible enable-shielded-nodes"),
+	"container clusters create-auto": set("release-channel cluster-version workload-pool enable-private-nodes master-ipv4-cidr"),
+	"container node-pools create": set("cluster num-nodes machine-type disk-size disk-type enable-autoscaling " +
+		"no-enable-autoscaling max-nodes min-nodes node-locations image-type accelerator spot preemptible node-version"),
+	"sql instances create": set("tier cpu memory availability-type storage-size storage-type edition database-version " +
+		"root-password storage-auto-increase no-storage-auto-increase backup backup-start-time enable-bin-log " +
+		"require-ssl assign-ip no-assign-ip enable-point-in-time-recovery maintenance-window-day maintenance-window-hour"),
+}
+
+func init() {
+	pricedFlags["compute instances bulk create"] = set("count name-pattern predefined-names")
+	for k := range pricedFlags["compute instances create"] {
+		pricedFlags["compute instances bulk create"][k] = true
+	}
+}
+
 // ResourceKind is how gcost treats a gcloud command other than storage, without any lookup:
 // free, priced, ask, ends (a delete gcost tracks), or unpriced.
 func ResourceKind(argv []string) string {
@@ -181,6 +214,16 @@ func resourceKind(g gcloudArgs) (string, string) {
 		return "free", "it stops or removes something"
 	}
 	if pricer(p) != nil {
+		var flags []string
+		for f := range g.flags {
+			flags = append(flags, f)
+		}
+		sort.Strings(flags)
+		for _, f := range flags {
+			if !neutralFlags[f] && !pricedFlags[p][f] {
+				return "ask", "gcost doesn't know what `--" + f + "` does to the cost, so it can't price this"
+			}
+		}
 		if len(g.unclear) > 0 {
 			return "ask", "gcost doesn't know the flag in `" + g.unclear[0] + "`, so it can't tell what this creates"
 		}
@@ -295,15 +338,27 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 		b.Kind, b.Reason = "not-estimated", why
 	case "ends":
 		// A delete: free, and recorded (with a $0 hold) so that, once it succeeds, it ends what it
-		// names in the ledger.
+		// names in the ledger. Keys are built as the create built them.
 		b.Kind, b.Reason = "estimated", "a delete: free"
-		loc := w.Zone
-		if endKinds[p] == "sql" || endKinds[p] == "address" || g.has("region") {
-			loc = w.Region
-		}
 		b.Resource = &Resource{}
 		for _, n := range g.pos {
-			b.Resource.Ends = append(b.Resource.Ends, resourceKey(endKinds[p], w.Project, loc, n))
+			var key string
+			switch kind := endKinds[p]; kind {
+			case "sql":
+				key = resourceKey(kind, w.Project, "-", n) // names are unique in a project
+			case "address":
+				key = resourceKey(kind, w.Project, addressLoc(g, w), n)
+			case "cluster":
+				loc, _ := gkeLoc(g, w)
+				key = resourceKey(kind, w.Project, loc, n)
+				b.Resource.Ends = append(b.Resource.Ends, resourceKey("node-pool", w.Project, loc, n+"/*"))
+			case "node-pool":
+				loc, _ := gkeLoc(g, w)
+				key = resourceKey(kind, w.Project, loc, g.flag("cluster")+"/"+n)
+			default:
+				key = resourceKey(kind, w.Project, w.Zone, n)
+			}
+			b.Resource.Ends = append(b.Resource.Ends, key)
 		}
 		b.assume("Deleting it is free. Anything gcost recorded as running under that name stops counting once this succeeds.")
 	default:
@@ -360,6 +415,25 @@ func shortHours(d time.Duration) string {
 		return fmt.Sprintf("%d days", int(d.Hours()/24))
 	}
 	return fmt.Sprintf("%g hours", d.Hours())
+}
+
+// gkeLoc is where a GKE command runs (--location, --zone, --region, then gcloud's compute/zone
+// or compute/region), and whether that's a region (nodes in every zone) rather than a zone.
+func gkeLoc(g gcloudArgs, w Where) (string, bool) {
+	loc := g.flag("location")
+	for _, x := range []string{g.flag("zone"), g.flag("region"), w.Zone, w.Region} {
+		if loc == "" {
+			loc = x
+		}
+	}
+	return loc, loc != "" && regionOf(loc) == loc
+}
+
+func addressLoc(g gcloudArgs, w Where) string {
+	if g.has("global") {
+		return "global"
+	}
+	return w.Region
 }
 
 func regionOf(zone string) string {
@@ -462,6 +536,47 @@ func (c *priceCtx) vm(label, machine string, n, worstN float64, diskSize float64
 	}
 }
 
+// number reads a count; one that doesn't parse makes the command ask.
+func (c *priceCtx) number(flag, v string) float64 {
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || n < 0 {
+		c.unknown = append(c.unknown, "the value of "+flag+" ("+v+")")
+		return 0
+	}
+	return n
+}
+
+// size reads a size; one that doesn't parse makes the command ask.
+func (c *priceCtx) size(flag, v string) float64 {
+	n, ok := sizeGiB(v, 1)
+	if !ok {
+		c.unknown = append(c.unknown, "the value of "+flag+" ("+v+")")
+	}
+	return n
+}
+
+// paidImage: an image with a licence fee gcost has no price for.
+func (c *priceCtx) paidImage() {
+	img := strings.ToLower(c.g.flag("image") + " " + c.g.flag("image-family") + " " + c.g.flag("image-project") + " " + c.g.flag("image-type"))
+	for _, w := range []string{"windows", "rhel", "sles", "suse", "sql-", "ubuntu-pro"} {
+		if strings.Contains(img, w) {
+			c.missing = append(c.missing, "the licence of a "+strings.TrimSuffix(w, "-")+" image")
+			return
+		}
+	}
+}
+
+// gkeWhere resolves a GKE command's location and prices in its region.
+func (c *priceCtx) gkeWhere() bool {
+	loc, _ := gkeLoc(c.g, c.w)
+	if loc == "" {
+		c.unknown = append(c.unknown, "the location (no --location, --zone or --region, and gcloud has no compute/zone or compute/region set)")
+		return false
+	}
+	c.w.Region = regionOf(loc)
+	return true
+}
+
 func (c *priceCtx) needZone() bool {
 	if c.w.Zone == "" && c.w.Region == "" {
 		c.unknown = append(c.unknown, "the zone (no --zone, and gcloud has no compute/zone set)")
@@ -475,10 +590,9 @@ func priceInstances(c *priceCtx) []string {
 	ns := names(c)
 	n := float64(len(ns))
 	if v := g.flag("count"); v != "" {
-		if k, err := strconv.ParseFloat(v, 64); err == nil {
-			n = k
-		}
+		n = c.number("--count", v)
 	}
+	c.paidImage()
 	if !c.needZone() {
 		return ns
 	}
@@ -486,6 +600,9 @@ func priceInstances(c *priceCtx) []string {
 	if g.has("custom-cpu") || g.has("custom-memory") {
 		cpu, _ := strconv.Atoi(g.flag("custom-cpu"))
 		mem, ok := sizeGiB(g.flag("custom-memory"), 1)
+		if strings.HasSuffix(g.flag("custom-memory"), "MB") || strings.HasSuffix(g.flag("custom-memory"), "MiB") {
+			ok = ok && mem > 0
+		}
 		fam := g.flag("custom-vm-type")
 		if fam == "" {
 			fam = "n1"
@@ -502,9 +619,7 @@ func priceInstances(c *priceCtx) []string {
 	}
 	size, dtype := 10.0, "pd-ssd"
 	if v := g.flag("boot-disk-size"); v != "" {
-		if s, ok := sizeGiB(v, 1); ok {
-			size = s
-		}
+		size = c.size("--boot-disk-size", v)
 	} else {
 		c.b.assume("Boot disk size not given: assumed 10 GiB, gcloud's usual default (bigger images need more).")
 	}
@@ -567,7 +682,7 @@ func priceAddresses(c *priceCtx) []string {
 	n := float64(len(ns))
 	c.charge(fmt.Sprintf("%g static IP address, unused (in use on a VM it costs less)", n), "gce.ip.unused", c.w.Region, n, 0, "address")
 	for i, x := range ns {
-		ns[i] = resourceKey("address", c.w.Project, c.w.Region, x)
+		ns[i] = resourceKey("address", c.w.Project, addressLoc(c.g, c.w), x)
 	}
 	return ns
 }
@@ -577,17 +692,17 @@ func (c *priceCtx) nodes() (float64, float64) {
 	g := c.g
 	per := 3.0
 	if v := g.flag("num-nodes"); v != "" {
-		per, _ = strconv.ParseFloat(v, 64)
+		per = c.number("--num-nodes", v)
 	}
 	most := per
 	if v := g.flag("max-nodes"); v != "" && g.has("enable-autoscaling") {
-		most, _ = strconv.ParseFloat(v, 64)
-		most = math.Max(most, per)
+		most = math.Max(c.number("--max-nodes", v), per)
 	}
 	zones := 1.0
+	_, regional := gkeLoc(g, c.w)
 	if v := g.flag("node-locations"); v != "" {
 		zones = float64(len(strings.Split(v, ",")))
-	} else if g.has("region") {
+	} else if regional {
 		zones = 3
 		c.b.assume("A regional cluster: --num-nodes is per zone, and a region has 3 zones unless --node-locations says otherwise.")
 	}
@@ -604,7 +719,14 @@ func (c *priceCtx) nodeVMs(label string) {
 	}
 	size := 100.0
 	if v := g.flag("disk-size"); v != "" {
-		size, _ = sizeGiB(v, 1)
+		size = c.size("--disk-size", v)
+	}
+	if g.has("accelerator") {
+		c.missing = append(c.missing, "GPUs ("+g.flag("accelerator")+")")
+	}
+	c.paidImage()
+	if g.has("spot") || g.has("preemptible") {
+		c.b.assume("Spot or preemptible nodes: priced at the on-demand rate, an upper bound.")
 	}
 	dtype := g.flag("disk-type")
 	if dtype == "" {
@@ -615,7 +737,7 @@ func (c *priceCtx) nodeVMs(label string) {
 
 func priceCluster(c *priceCtx) []string {
 	ns := names(c)
-	if !c.needZone() {
+	if !c.gkeWhere() {
 		return ns
 	}
 	c.charge("GKE cluster management fee", "gke.cluster-fee", "global", float64(len(ns)), 0, "cluster")
@@ -625,10 +747,7 @@ func priceCluster(c *priceCtx) []string {
 	} else {
 		c.nodeVMs("Nodes")
 	}
-	loc := c.w.Zone
-	if c.g.has("region") {
-		loc = c.w.Region
-	}
+	loc, _ := gkeLoc(c.g, c.w)
 	for i, x := range ns {
 		ns[i] = resourceKey("cluster", c.w.Project, loc, x)
 	}
@@ -637,14 +756,11 @@ func priceCluster(c *priceCtx) []string {
 
 func priceNodePool(c *priceCtx) []string {
 	ns := names(c)
-	if !c.needZone() {
+	if !c.gkeWhere() {
 		return ns
 	}
 	c.nodeVMs("Nodes")
-	loc := c.w.Zone
-	if c.g.has("region") {
-		loc = c.w.Region
-	}
+	loc, _ := gkeLoc(c.g, c.w)
 	for i, x := range ns {
 		ns[i] = resourceKey("node-pool", c.w.Project, loc, c.g.flag("cluster")+"/"+x)
 	}
@@ -669,8 +785,8 @@ func priceSQL(c *priceCtx) []string {
 		mb, _ := strconv.ParseFloat(m[2], 64)
 		ram = mb / 1024
 	} else if g.flag("tier") == "" && g.has("cpu") && g.has("memory") {
-		cpus, _ = strconv.ParseFloat(g.flag("cpu"), 64)
-		ram, _ = sizeGiB(g.flag("memory"), 1)
+		cpus = c.number("--cpu", g.flag("cpu"))
+		ram = c.size("--memory", g.flag("memory"))
 	}
 	if cpus <= 0 || ram <= 0 {
 		c.unknown = append(c.unknown, "the instance's size (gcost prices db-custom-CPUS-MiB tiers or --cpu and --memory; shared-core and Enterprise Plus tiers aren't in its table)")
@@ -689,7 +805,7 @@ func priceSQL(c *priceCtx) []string {
 	c.charge(fmt.Sprintf("Cloud SQL memory (%s): %g GiB", what, ram), "sql.enterprise.ram"+sfx, c.w.Region, ram, 0, "GiB")
 	size := 10.0
 	if v := g.flag("storage-size"); v != "" {
-		size, _ = sizeGiB(v, 1)
+		size = c.size("--storage-size", v)
 	} else {
 		c.b.assume("Storage size not given: Cloud SQL's 10 GB minimum. With automatic storage increases on (the default), it grows and costs more.")
 	}
@@ -700,7 +816,7 @@ func priceSQL(c *priceCtx) []string {
 	c.charge(fmt.Sprintf("Cloud SQL %s storage (%s): %g GiB", strings.ToUpper(st), what, size), "sql."+st+sfx, c.w.Region, size, 0, "GiB")
 	c.b.assume("Backups, network egress and read replicas are billed separately and aren't counted.")
 	for i, x := range ns {
-		ns[i] = resourceKey("sql", c.w.Project, c.w.Region, x)
+		ns[i] = resourceKey("sql", c.w.Project, "-", x) // names are unique in a project
 	}
 	return ns
 }

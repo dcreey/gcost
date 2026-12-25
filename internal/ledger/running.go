@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -23,31 +24,60 @@ type Running struct {
 	Ends  []string `json:"ends,omitempty"`
 }
 
-// Ended maps each resource name to when a successful delete ended it.
-func Ended(entries []Entry) map[string]time.Time {
-	m := map[string]time.Time{}
+// Ends is every successful delete through gcost: when each name (or name prefix, for a name
+// ending in *) was ended.
+type Ends map[string][]time.Time
+
+// Ended collects the successful deletes.
+func Ended(entries []Entry) Ends {
+	m := Ends{}
 	for _, e := range entries {
 		if e.Running == nil || e.State != Ran {
 			continue
 		}
 		for _, n := range e.Running.Ends {
-			if t, ok := m[n]; !ok || e.Updated.Before(t) {
-				m[n] = e.Updated
-			}
+			m[n] = append(m[n], e.Updated)
 		}
+	}
+	for _, ts := range m {
+		sort.Slice(ts, func(i, j int) bool { return ts[i].Before(ts[j]) })
 	}
 	return m
 }
 
+// For is when name, created at since, was ended: the first delete at or after its creation (so
+// a name deleted, created again and deleted again ends each time). ok is false while it runs.
+func (m Ends) For(name string, since time.Time) (time.Time, bool) {
+	var best time.Time
+	found := false
+	try := func(ts []time.Time) {
+		for _, t := range ts {
+			if !t.Before(since) {
+				if !found || t.Before(best) {
+					best, found = t, true
+				}
+				return
+			}
+		}
+	}
+	try(m[name])
+	for k, ts := range m {
+		if p, ok := strings.CutSuffix(k, "*"); ok && strings.HasPrefix(name, p) {
+			try(ts)
+		}
+	}
+	return best, found
+}
+
 // runningCost is what a running entry costs in [start, now]: the larger of its hold (if made in
 // the window) and its rate over the hours each of its resources was alive in the window.
-func runningCost(e Entry, start, now time.Time, ended map[string]time.Time) (float64, bool) {
+func runningCost(e Entry, start, now time.Time, ended Ends) (float64, bool) {
 	var run float64
 	alive := false
 	per := e.Running.Rate / float64(max(len(e.Running.Names), 1))
 	for _, n := range e.Running.Names {
 		end := now
-		if t, ok := ended[n]; ok && !t.Before(e.Time) && !t.After(now) {
+		if t, ok := ended.For(n, e.Time); ok && !t.After(now) {
 			end = t
 		} else {
 			alive = true
@@ -87,7 +117,7 @@ func RunningNow(entries []Entry, now time.Time) []Up {
 		}
 		per := e.Running.Rate / float64(max(len(e.Running.Names), 1))
 		for _, n := range e.Running.Names {
-			if t, ok := ended[n]; ok && !t.Before(e.Time) {
+			if t, ok := ended.For(n, e.Time); ok && !t.After(now) {
 				continue
 			}
 			out = append(out, Up{Name: n, Since: e.Time, PerHour: per})

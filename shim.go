@@ -179,7 +179,7 @@ func approve(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return fmt.Errorf("request %s is no longer waiting", id)
 		}
 		h := tx.Add(ledger.Entry{Source: ledger.CLI, State: ledger.Held, Command: req.Command, Bucket: req.Bucket,
-			Expected: req.Expected, Worst: req.Worst, Files: req.Files, OverOK: true,
+			Expected: req.Expected, Worst: req.Worst, Files: req.Files, OverOK: true, Running: req.Running,
 			Note: "approved by the person at a terminal (request " + id + ")"})
 		hold = h.ID
 		tx.Set(id, ledger.Approved, nil, "approved as hold "+h.ID)

@@ -208,11 +208,12 @@ func bqAskReason(a bqArgs, rt *rates.Table) string {
 
 const mib = 1 << 20
 
-// analysisPriced: statement types billed at the analysis rate for the bytes they read. CREATE_*,
-// DROP_* and ALTER_* (DDL, and CTAS) are too, except models. Anything else (SCRIPT, CALL,
-// EXPORT_DATA, an empty type) asks.
-var analysisPriced = map[string]bool{"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true,
-	"CREATE_TABLE_AS_SELECT": true, "TRUNCATE_TABLE": true}
+// analysisPriced: statement types billed at the analysis rate for the bytes they read (DML,
+// CTAS) or free (plain DDL). Anything else asks: SCRIPT, CALL, EXPORT_DATA, models, materialized
+// views, reservations and capacity commitments, search indexes, an empty type.
+var analysisPriced = set("SELECT INSERT UPDATE DELETE MERGE CREATE_TABLE_AS_SELECT TRUNCATE_TABLE CREATE_TABLE " +
+	"CREATE_VIEW CREATE_SCHEMA CREATE_FUNCTION CREATE_TABLE_FUNCTION CREATE_PROCEDURE DROP_TABLE DROP_VIEW " +
+	"DROP_SCHEMA DROP_FUNCTION DROP_TABLE_FUNCTION DROP_PROCEDURE ALTER_TABLE ALTER_VIEW ALTER_SCHEMA")
 
 func orUnknown(s string) string {
 	if s == "" {
@@ -295,7 +296,7 @@ func (e *Estimator) query(b *Bill, a bqArgs, rt *rates.Table) {
 		switch {
 		case !priced:
 			b.Kind, b.Reason = "not-estimated", "gcost has no BigQuery on-demand price for location "+location+" in its rates table"
-		case !analysisPriced[d.Statement] && !strings.HasPrefix(d.Statement, "CREATE_") && !strings.HasPrefix(d.Statement, "DROP_") && !strings.HasPrefix(d.Statement, "ALTER_") || strings.Contains(d.Statement, "MODEL"):
+		case !analysisPriced[d.Statement]:
 			worst("the cost of a " + orUnknown(d.Statement) + " (it may run more than the dry run shows, or be billed at another rate)")
 		case d.Accuracy == "LOWER_BOUND" || d.Accuracy == "UNKNOWN":
 			worst("how much the query reads (the dry run gives only a " + strings.ToLower(d.Accuracy) + " figure)")

@@ -87,7 +87,7 @@ func TestSampleBills(t *testing.T) {
 	if sql.Kind != "estimated" || math.Abs(sql.Resource.Rate-sqlRate) > 1e-9 || math.Abs(sql.Expected-sqlRate*24) > 1e-9 {
 		t.Fatalf("SQL: %s %v %v %s", sql.Kind, sql.Resource, sql.Expected, sql.Reason)
 	}
-	if sql.Resource.Names[0] != "sql|p|us-central1|db1" || !strings.Contains(sql.Running, "/month while it runs") {
+	if sql.Resource.Names[0] != "sql|p|-|db1" || !strings.Contains(sql.Running, "/month while it runs") {
 		t.Errorf("%+v %s", sql.Resource, sql.Running)
 	}
 	t.Log("\n" + vm.Text() + "\n" + gke.Text() + "\n" + sql.Text())
@@ -162,5 +162,77 @@ func TestDeleteEnds(t *testing.T) {
 	b := (&Estimator{}).Resource(strings.Fields("gcloud compute instances delete a b --zone=us-central1-a"), bqTable(t), Where{Project: "p"})
 	if b.Kind != "estimated" || b.Expected != 0 || len(b.Resource.Ends) != 2 || b.Resource.Ends[0] != "instance|p|us-central1-a|a" {
 		t.Fatalf("%s %v %+v", b.Kind, b.Expected, b.Resource)
+	}
+}
+
+// Command lines as people type them: flags gcost doesn't model ask, in either form; GPUs on GKE
+// nodes, licensed images and sizes that don't parse ask too.
+func TestResourcesFailClosed(t *testing.T) {
+	rt := bqTable(t)
+	for _, l := range []string{
+		"gcloud container node-pools create gpu --cluster c --zone us-central1-a --accelerator type=nvidia-l4,count=1",
+		"gcloud compute instances create v --zone=us-central1-a --machine-type=n2-standard-2 --reservation-affinity=any",
+		"gcloud compute instances create v --zone=us-central1-a --machine-type=n2-standard-2 --image-family=windows-2022 --image-project=windows-cloud",
+		"gcloud compute instances create v --zone=us-central1-a --machine-type=n2-standard-2 --boot-disk-size=lots",
+		"gcloud container clusters create c --zone=us-central1-a --num-nodes=three",
+		"gcloud container clusters create c --zone=us-central1-a --image-type=WINDOWS_LTSC_CONTAINERD",
+		"gcloud sql instances create db --region=us-central1 --tier=db-custom-2-7680 --replica-type=READ",
+	} {
+		if b := res(t, rt, l); b.Kind != "not-estimated" {
+			t.Errorf("%s: %s %v", l, b.Kind, b.Expected)
+		}
+	}
+	// versions isn't a read: starting or creating a version is billed.
+	for l, want := range map[string]string{"gcloud app versions start v1": "ask", "gcloud ai-platform versions create v --model m": "ask", "gcloud app versions list": "free"} {
+		if k := ResourceKind(strings.Fields(l)); k != want {
+			t.Errorf("%s: %s", l, k)
+		}
+	}
+}
+
+// GKE's location: --location or the configured zone or region decides zonal (one zone of nodes)
+// or regional (three).
+func TestGKELocation(t *testing.T) {
+	rt := bqTable(t)
+	node := 4*rate(t, rt, "gce.e2.core") + 16*rate(t, rt, "gce.e2.ram") + 100*rate(t, rt, "gce.pd-balanced")
+	for _, c := range []struct {
+		line  string
+		w     Where
+		nodes float64
+	}{
+		{"gcloud container clusters create c --location=us-central1 --machine-type=e2-standard-4", Where{Zone: "us-central1-a"}, 9},
+		{"gcloud container clusters create c --machine-type=e2-standard-4", Where{Region: "us-central1"}, 9},
+		{"gcloud container clusters create c --location=us-central1-a --machine-type=e2-standard-4", Where{}, 3},
+		{"gcloud container clusters create c --machine-type=e2-standard-4", Where{Zone: "us-central1-b"}, 3},
+	} {
+		b := (&Estimator{}).Resource(strings.Fields(c.line), rt, c.w)
+		if b.Kind != "estimated" || math.Abs(b.Resource.Rate-(0.10+c.nodes*node)) > 1e-9 {
+			t.Errorf("%s %+v: %s %v %s", c.line, c.w, b.Kind, b.Resource, b.Reason)
+		}
+	}
+	if b := (&Estimator{}).Resource(strings.Fields("gcloud container clusters create c"), rt, Where{}); b.Kind != "not-estimated" {
+		t.Errorf("no location: %s", b.Kind)
+	}
+}
+
+// A delete's keys are the create's: Cloud SQL by project and name; node pools by cluster; a
+// cluster's delete ends its pools.
+func TestDeleteKeysMatchCreates(t *testing.T) {
+	rt := bqTable(t)
+	w := Where{Project: "p", Zone: "us-central1-a"}
+	e := &Estimator{}
+	create := func(l string) []string { return e.Resource(strings.Fields(l), rt, w).Resource.Names }
+	ends := func(l string) []string { return e.Resource(strings.Fields(l), rt, w).Resource.Ends }
+	if c, d := create("gcloud sql instances create db --region=us-central1 --tier=db-custom-1-3840"), ends("gcloud sql instances delete db"); c[0] != d[0] {
+		t.Errorf("sql: %v %v", c, d)
+	}
+	if c, d := create("gcloud container node-pools create np --cluster=c1 --location=us-central1 --machine-type=e2-standard-4"),
+		ends("gcloud container node-pools delete np --cluster=c1 --location=us-central1"); c[0] != d[0] {
+		t.Errorf("node pool: %v %v", c, d)
+	}
+	pool := create("gcloud container node-pools create np --cluster=c1 --machine-type=e2-standard-4")
+	d := ends("gcloud container clusters delete c1")
+	if len(d) != 2 || !strings.HasPrefix(pool[0], strings.TrimSuffix(d[0], "*")) {
+		t.Errorf("cluster delete: %v ends %v", pool, d)
 	}
 }

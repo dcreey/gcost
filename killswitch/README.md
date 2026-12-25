@@ -181,7 +181,7 @@ The budgets use `credit_types_treatment = "EXCLUDE_ALL_CREDITS"`: they count the
 
 The usage check leaves every discount and free tier out, and prices on the high side:
 - Cloud Storage requests at the dearest class present in each bucket, at its location type. New buckets, buckets past `max_buckets` and unmapped methods are priced at the dearest class and location type.
-- Cloud SQL as highly available, with SSD storage.
+- Cloud SQL as highly available, with SSD storage, 40% above us-central1 prices.
 - Compute Engine, persistent disks, Cloud Run and BigQuery 40% above us-central1 / US prices.
 - Prices come from gcost's own table, `data/rates.json`, the same one gcost prices commands with. Each rate cites its page and date.
 - **Usage with no rate** (GPU and other machine types not in the table, hyperdisks, a VM whose machine type Monitoring didn't return) is never counted as $0 and never switches anything off. It's listed under `unpriced` in a WARNING log line each check. The budgets still see it.
@@ -199,11 +199,11 @@ It reads these metrics, each checked on Google's public metrics list on 25 Decem
 | `bigquery.googleapis.com/query/scanned_bytes_billed` | DELTA, By; `priority`; visible up to 6 hours late | $6.25/TiB × 1.4 | 40% plus the free TiB; nothing on reservations (slots aren't priced) |
 | `compute.googleapis.com/instance/uptime` | DELTA, s; `instance_name` only | grouped by `metadata.system_labels.machine_type`, vCPU and memory × 1.4 | 40% (region margin) plus sustained-use discounts; custom types use predefined rates (the margin covers their premium) |
 | `compute.googleapis.com/instance/disk/provisioning/size` | GAUGE, By; `device_name`, `storage_type` | per GiB-hour by storage type × 1.4 | 40% plus pd-standard's free 30 GiB |
-| `cloudsql.googleapis.com/database/cpu/reserved_cores` | GAUGE, 1; no labels | Enterprise, high availability | 2× for a zonal instance |
-| `cloudsql.googleapis.com/database/memory/quota` | GAUGE, By; no labels | Enterprise, high availability | 2× for a zonal instance |
-| `cloudsql.googleapis.com/database/disk/quota` | GAUGE, By; no labels | SSD, high availability | 2× zonal, ~4× zonal HDD |
+| `cloudsql.googleapis.com/database/cpu/reserved_cores` | GAUGE, 1; no labels | Enterprise, high availability, × 1.4 | 2.8× for a zonal instance in us-central1 |
+| `cloudsql.googleapis.com/database/memory/quota` | GAUGE, By; no labels | Enterprise, high availability, × 1.4 | 2.8× for a zonal instance |
+| `cloudsql.googleapis.com/database/disk/quota` | GAUGE, By; no labels | SSD, high availability, × 1.4 | 2.8× zonal, ~5× zonal HDD |
 
-**Not verified:** Google documents `metadata.system_labels.machine_type` for filters, but no public page says `groupByFields` accepts it. If Monitoring refuses it, that query fails and is logged (a failed query never switches anything off). If it returns no machine type, the hours are unpriced. Check the first real run's log for `Compute Engine` lines. The check before this change grouped uptime by `metric.label.machine_type`, a label that metric doesn't have, so every VM-hour was priced as an unknown type at $4/hour.
+**Machine type:** the [TimeSeries reference](https://docs.cloud.google.com/monitoring/api/ref_v3/rest/v3/TimeSeries) says the `metadata` field "will include metadata labels that are explicitly named in the reduction", and the [filters page](https://docs.cloud.google.com/monitoring/api/v3/filters) shows `metadata.system_labels."machine_type"`. Not yet seen in a real answer: if Monitoring refuses the grouping, that query fails and is logged (a failed query never switches anything off), and VM spend is then counted by nothing but the budgets. Check the first dry-run log for `Compute Engine` before arming. The check before this change grouped uptime by `metric.label.machine_type`, a label that metric doesn't have, so every VM-hour was priced as an unknown type at $4/hour.
 
 No double counting: GKE and Dataproc nodes are VMs, counted through uptime and disks only. The check reads no GKE or Dataproc metric. Cloud SQL instances aren't VMs.
 

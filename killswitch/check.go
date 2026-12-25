@@ -175,19 +175,19 @@ var metrics = []metric{
 		p, ok := priced("gce."+st, regionMargin)
 		return v / gib * hours * p, ok
 	}},
-	// GAUGE DOUBLE 1, no labels; cloudsql_database. Priced as highly available.
+	// GAUGE DOUBLE 1, no labels; cloudsql_database. Priced as highly available, × the region margin.
 	{"cloudsql.googleapis.com/database/cpu/reserved_cores", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
-		p, ok := priced("sql.enterprise.core.ha", 1)
+		p, ok := priced("sql.enterprise.core.ha", regionMargin)
 		return v * hours * p, ok
 	}},
 	// GAUGE INT64 By, no labels; cloudsql_database.
 	{"cloudsql.googleapis.com/database/memory/quota", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
-		p, ok := priced("sql.enterprise.ram.ha", 1)
+		p, ok := priced("sql.enterprise.ram.ha", regionMargin)
 		return v / gib * hours * p, ok
 	}},
 	// GAUGE INT64 By, no labels; cloudsql_database. Priced as SSD, highly available.
 	{"cloudsql.googleapis.com/database/disk/quota", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
-		p, ok := priced("sql.ssd.ha", 1)
+		p, ok := priced("sql.ssd.ha", regionMargin)
 		return v / gib * hours * p, ok
 	}},
 }
