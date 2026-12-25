@@ -6,69 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
-// fakeMonitoring answers timeSeries.list with per-project, per-metric values (per alignment
-// period, as one point), and records each query.
-type fakeMonitoring struct {
-	mu      sync.Mutex
-	values  map[string]map[string][]series // project -> metric -> series
-	fail    bool
-	queries []string
-}
-
-type series struct {
-	label string
-	value float64
-}
-
-func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer fake-token" {
-		http.Error(w, "no token", 401)
-		return
-	}
-	p := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v3/projects/"), "/timeSeries")
-	q := r.URL.Query()
-	mt := strings.TrimSuffix(strings.TrimPrefix(q.Get("filter"), `metric.type="`), `"`)
-	m.queries = append(m.queries, p+" "+mt+" "+q.Get("aggregation.alignmentPeriod"))
-	if m.fail {
-		http.Error(w, `{"error":{"code":500}}`, 500)
-		return
-	}
-	if q.Get("aggregation.crossSeriesReducer") != "REDUCE_SUM" {
-		http.Error(w, "the check must reduce across resources", 400)
-		return
-	}
-	start, _ := time.Parse(time.RFC3339, q.Get("interval.startTime"))
-	end, _ := time.Parse(time.RFC3339, q.Get("interval.endTime"))
-	if q.Get("aggregation.alignmentPeriod") != "3600s" {
-		http.Error(w, "the check reads hourly points", 400)
-		return
-	}
-	label := strings.TrimPrefix(q.Get("aggregation.groupByFields"), "metric.label.")
-	var out []string
-	for _, s := range m.values[p][mt] {
-		// One point per whole hour, ending at the interval's end (newest first), each the
-		// series' hourly value.
-		var pts []string
-		for z := end; !z.Add(-time.Hour).Before(start); z = z.Add(-time.Hour) {
-			pts = append(pts, fmt.Sprintf(`{"interval":{"startTime":%q,"endTime":%q},"value":{"doubleValue":%g}}`,
-				z.Add(-time.Hour).Format(time.RFC3339), z.Format(time.RFC3339), s.value))
-		}
-		out = append(out, fmt.Sprintf(`{"metric":{"labels":{%q:%q}},"points":[%s]}`, label, s.label, strings.Join(pts, ",")))
-	}
-	fmt.Fprintf(w, `{"timeSeries":[%s]}`, strings.Join(out, ","))
-}
-
 func setupCheck(t *testing.T, mode string, at time.Time) (*Handler, *fakeGoogle, *fakeMonitoring, *strings.Builder) {
 	t.Helper()
 	h, g, _ := setup(t, mode)
-	mon := &fakeMonitoring{values: map[string]map[string][]series{}}
+	mon := &fakeMonitoring{values: map[string]map[string][]series{}, buckets: map[string][]fakeBucket{}}
 	srv := httptest.NewServer(mon)
 	t.Cleanup(srv.Close)
 	var logs strings.Builder
@@ -89,16 +34,17 @@ func perHour(dollars float64) map[string][]series {
 
 func TestQuietUsageDoesNothing(t *testing.T) {
 	h, g, mon, logs := setupCheck(t, "armed", checkAt)
-	mon.values["p1"] = map[string][]series{"storage.googleapis.com/api/request_count": {{"ReadObject", 20}, {"WriteObject", 1}},
-		"run.googleapis.com/request_count": {{"", 50}}}
+	mon.values["p1"] = map[string][]series{"run.googleapis.com/request_count": {{"", 50}}}
+	mon.buckets["p1"] = []fakeBucket{{name: "b1", location: "us-central1", classes: []string{"STANDARD"}, perHour: map[string]float64{"ReadObject": 20, "WriteObject": 1}}}
 	if err := h.Check(); err != nil {
 		t.Fatal(err)
 	}
 	if len(g.calls) != 0 || strings.Count(logs.String(), "under budget") != 4 || len(alerts(t, logs.String())) != 0 {
 		t.Fatalf("calls %v\n%s", g.calls, logs)
 	}
-	// 3 projects (not the guard) × 8 metrics, one month-to-now query each.
-	if len(mon.queries) != 3*len(metrics) {
+	// 3 projects (not the guard) × 7 metrics, one month-to-now query each, plus 3 storage request
+	// queries each (Class A, Class B, other) and, for p1 with requests, its buckets' classes.
+	if len(mon.queries) != 3*(len(metrics)+3)+1 {
 		t.Errorf("%d Monitoring queries", len(mon.queries))
 	}
 	for _, q := range mon.queries {
@@ -186,6 +132,17 @@ func TestCheckFromEnv(t *testing.T) {
 		}
 	}
 	t.Setenv("ALERT_PERCENTS", "50")
+	t.Setenv("MAX_BUCKETS", "10")
+	if c, err = checkFromEnv(nil); err != nil || c.MaxBuckets != 10 || c.maxBuckets() != 10 {
+		t.Fatalf("MAX_BUCKETS: %+v %v", c, err)
+	}
+	for _, bad := range []string{"0", "-3", "x"} {
+		t.Setenv("MAX_BUCKETS", bad)
+		if _, err := checkFromEnv(nil); err == nil {
+			t.Errorf("MAX_BUCKETS=%s accepted", bad)
+		}
+	}
+	t.Setenv("MAX_BUCKETS", "")
 	t.Setenv("TOTAL_BUDGET", "-1")
 	if _, err := checkFromEnv(nil); err == nil {
 		t.Fatal("negative total accepted")
@@ -211,16 +168,16 @@ func TestPagingAndBilledSeries(t *testing.T) {
 	}
 	pages := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.URL.Query().Get("filter"), "storage.googleapis.com/api/request_count") {
+		if !strings.Contains(r.URL.Query().Get("filter"), "compute.googleapis.com/instance/uptime") {
 			fmt.Fprint(w, `{}`)
 			return
 		}
 		pages++
 		switch r.URL.Query().Get("pageToken") {
 		case "":
-			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"method":"WriteObject"}},"points":[%s,%s]}],"nextPageToken":"two"}`, pt(0, 1000), pt(1, 30000))
+			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"machine_type":"e2-micro"}},"points":[%s,%s]}],"nextPageToken":"two"}`, pt(0, 3600), pt(1, 3600))
 		case "two":
-			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"method":"WriteObject"}},"points":[%s]},{"metric":{"labels":{"method":"ReadObject"}},"points":[%s]}]}`, pt(2, 1000), pt(0, 1000))
+			fmt.Fprintf(w, `{"timeSeries":[{"metric":{"labels":{"machine_type":"e2-micro"}},"points":[%s]},{"metric":{"labels":{"machine_type":"n1-standard-2"}},"points":[%s]}]}`, pt(2, 3600), pt(0, 3600))
 		default:
 			http.Error(w, "bad token", 400)
 		}
@@ -232,14 +189,18 @@ func TestPagingAndBilledSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := c.month("p1", end.Add(-72*time.Hour), end)
-	if pages != 2 || c.queries != len(metrics)+1 {
+	// 7 metrics + 3 storage request queries (no buckets: no classes query) + 1 more page.
+	if pages != 2 || c.queries != len(metrics)+3+1 {
 		t.Fatalf("pages %d, requests %d", pages, c.queries)
 	}
-	// storage: 2 series (WriteObject, ReadObject); every other metric: none returned, billed as 1.
-	if c.series != 2+len(metrics)-1 {
+	// compute: 2 series (e2-micro across both pages counts once); every other call: none
+	// returned, billed as 1.
+	if c.series != 2+(len(metrics)-1)+3 {
 		t.Fatalf("series %d", c.series)
 	}
-	if math.Abs(u.Total-(32000*c.classA+1000*c.classB)) > 1e-9 {
+	micro, _ := machineHour("e2-micro")
+	n1, _ := machineHour("n1-standard-2")
+	if math.Abs(u.Total-(3*micro+n1)) > 1e-9 {
 		t.Fatalf("month %v", u.Total)
 	}
 }

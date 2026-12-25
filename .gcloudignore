@@ -1,5 +1,5 @@
 # `gcloud builds submit .` (killswitch/setup.sh --build) uploads only what the kill switch is built
-# from: its own code, gcost's price file and the two packages that read it. Nothing else leaves
+# from: its own code, gcost's price file and operation rules, and the three packages that read them. Nothing else leaves
 # the machine.
 *
 !go.mod
@@ -12,8 +12,11 @@
 !internal/catalog/catalog.go
 !internal/pricing/
 !internal/pricing/pricing.go
+!internal/rules/
+!internal/rules/rules.go
 !killswitch/
 !killswitch/main.go
 !killswitch/alert.go
 !killswitch/check.go
 !killswitch/rates.go
+!killswitch/storage.go

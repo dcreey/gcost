@@ -30,14 +30,23 @@ type CheckConfig struct {
 	Budget     map[string]float64 // each project's monthly budget
 	Total      float64            // the total budget, against the listed projects' sum
 	Percents   []float64          // alert when month to date first crosses these percentages (below 100)
+	MaxBuckets int                // storage buckets priced by their own class, per project (the rest: the dearest)
 	Interval   time.Duration      // how often Scheduler calls /check
 	RunVCPU    float64            // Cloud Run vCPUs per instance (the metrics don't say)
 	RunGiB     float64            // Cloud Run memory per instance, GiB
 }
 
 // checkFromEnv reads PROJECT_BUDGET (default 10, or "p1=10,p2=20"), TOTAL_BUDGET (default 25),
-// ALERT_PERCENTS (default "50"; empty for none), CHECK_INTERVAL (default 15m), RUN_VCPU (1),
-// RUN_GIB (1).
+// ALERT_PERCENTS (default "50"; empty for none), MAX_BUCKETS (default 25), CHECK_INTERVAL
+// (default 15m), RUN_VCPU (1), RUN_GIB (1).
+// maxBuckets is MaxBuckets, 25 when unset.
+func (c *CheckConfig) maxBuckets() int {
+	if c.MaxBuckets <= 0 {
+		return 25
+	}
+	return c.MaxBuckets
+}
+
 func checkFromEnv(projects []string) (*CheckConfig, error) {
 	c := &CheckConfig{Monitoring: "https://monitoring.googleapis.com", Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute,
 		RunVCPU: 1, RunGiB: 1, Budget: map[string]float64{}}
@@ -70,6 +79,13 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 			c.Percents = append(c.Percents, f)
 		}
 		sort.Float64s(c.Percents)
+	}
+	if v := os.Getenv("MAX_BUCKETS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("MAX_BUCKETS: %q", v)
+		}
+		c.MaxBuckets = n
 	}
 	if v := os.Getenv("CHECK_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -116,9 +132,6 @@ type metric struct {
 }
 
 var metrics = []metric{
-	{"storage.googleapis.com/api/request_count", "ALIGN_SUM", "metric.label.method", func(c *checker, v, _ float64, method string) float64 {
-		return v * c.storageOp(method)
-	}},
 	{"storage.googleapis.com/network/sent_bytes_count", "ALIGN_SUM", "", func(c *checker, v, _ float64, _ string) float64 {
 		return v / (1 << 30) * c.egress
 	}},
@@ -143,17 +156,12 @@ var metrics = []metric{
 	}},
 }
 
-// classB are Cloud Storage API methods billed as Class B; deletes are free; everything else is
-// counted as Class A (the dearer class), so an unknown method is never under-priced.
-var classB = map[string]bool{"ReadObject": true, "GetObjectMetadata": true, "GetBucketMetadata": true,
-	"GetBucketIamPolicy": true, "GetObjectIamPolicy": true, "GetNotification": true, "GetObjectAcl": true, "GetBucketAcl": true,
-	"TestBucketIamPermissions": true, "TestObjectIamPermissions": true, "GetDefaultObjectAcl": true}
-var freeOps = map[string]bool{"DeleteObject": true, "DeleteBucket": true, "DeleteNotification": true}
-
 type checker struct {
 	h       *Handler
 	cfg     *CheckConfig
-	classA  float64 // per operation, dearest location type, Archive (the dearest class)
+	p       *pricing.Prices
+	methods map[string][]string // Monitoring's storage method names by class: A, B, free
+	classA  float64             // per operation, dearest location type, Archive (the dearest class)
 	classB  float64
 	egress  float64 // per GiB to the internet, worldwide
 	queries int     // Monitoring requests this check
@@ -166,7 +174,11 @@ func newChecker(h *Handler, cfg *CheckConfig) (*checker, error) {
 		return nil, err
 	}
 	p := pricing.New(f)
-	c := &checker{h: h, cfg: cfg}
+	methods, err := methodClasses()
+	if err != nil {
+		return nil, err
+	}
+	c := &checker{h: h, cfg: cfg, p: p, methods: methods}
 	for _, lt := range []string{"region", "dual-region", "multi-region"} {
 		loc := pricing.Location{Name: "us", Type: lt}
 		for _, class := range []string{"STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"} {
@@ -187,21 +199,12 @@ func newChecker(h *Handler, cfg *CheckConfig) (*checker, error) {
 	return c, nil
 }
 
-func (c *checker) storageOp(method string) float64 {
-	switch {
-	case freeOps[method]:
-		return 0
-	case classB[method]:
-		return c.classB
-	}
-	return c.classA
-}
-
 // spend is what one project cost over a window, by metric, and whether every query succeeded.
 type spend struct {
 	Total    float64            `json:"total"`
 	ByMetric map[string]float64 `json:"byMetric"`
 	Failed   []string           `json:"failed,omitempty"`
+	Buckets  []bucketCost       `json:"buckets,omitempty"` // storage requests by bucket, dearest first
 }
 
 func (s *spend) add(metric string, v float64) {
@@ -212,10 +215,12 @@ func (s *spend) add(metric string, v float64) {
 }
 
 // month reads every metric for a project from the start of the month to now, in hourly points,
-// and sums them: the month-to-date estimate. One query per metric. Monitoring bills by time series
+// and sums them: the month-to-date estimate. One query per metric (storage requests: four, see
+// storage.go). Monitoring bills by time series
 // returned, not by points, so the month costs the same as an hour: nothing is cached or stored.
 func (c *checker) month(project string, start, end time.Time) spend {
 	s := spend{ByMetric: map[string]float64{}}
+	c.storageRequests(project, start, end, &s)
 	for _, m := range metrics {
 		pts, err := c.query(project, m, start, end, time.Hour)
 		if err != nil {
@@ -234,6 +239,9 @@ type tsList struct {
 		Metric struct {
 			Labels map[string]string `json:"labels"`
 		} `json:"metric"`
+		Resource struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"resource"`
 		Points []struct {
 			Interval struct {
 				Start string `json:"startTime"`
@@ -252,27 +260,36 @@ type tsList struct {
 // most 744 hourly points a series, so one page is the norm.
 const maxPages = 10
 
-// query reads one metric for one project, summed across resources (kept apart only by GroupBy),
-// and prices each aligned point: dollars by the point's end time. One request (more only if
-// Monitoring pages the answer); never a list of resources.
-func (c *checker) query(project string, m metric, start, end time.Time, period time.Duration) (map[time.Time]float64, error) {
+type rawPoint struct {
+	End   time.Time
+	Hours float64
+	Value float64
+}
+
+type rawSeries struct {
+	Labels map[string]string // metric and resource labels, by short name
+	Points []rawPoint
+}
+
+// raw runs one timeSeries.list: filter, aligned in periods, summed across series but kept apart
+// by groupBy. One request (more only if Monitoring pages the answer); never a list of resources.
+func (c *checker) raw(project, filter, aligner string, groupBy []string, start, end time.Time, period time.Duration) ([]rawSeries, error) {
 	tok, err := c.h.accessToken()
 	if err != nil {
 		return nil, err
 	}
 	q := url.Values{
-		"filter":                         {`metric.type="` + m.Type + `"`},
+		"filter":                         {filter},
 		"interval.startTime":             {start.UTC().Format(time.RFC3339)},
 		"interval.endTime":               {end.UTC().Format(time.RFC3339)},
 		"aggregation.alignmentPeriod":    {fmt.Sprintf("%ds", int(period.Seconds()))},
-		"aggregation.perSeriesAligner":   {m.Aligner},
+		"aggregation.perSeriesAligner":   {aligner},
 		"aggregation.crossSeriesReducer": {"REDUCE_SUM"},
 	}
-	if m.GroupBy != "" {
-		q.Set("aggregation.groupByFields", m.GroupBy)
+	for _, g := range groupBy {
+		q.Add("aggregation.groupByFields", g)
 	}
-	label := strings.TrimPrefix(m.GroupBy, "metric.label.")
-	out := map[time.Time]float64{}
+	var out []rawSeries
 	seen := map[string]bool{} // distinct series, as Monitoring bills them
 	for page := 0; ; page++ {
 		if page == maxPages {
@@ -295,7 +312,15 @@ func (c *checker) query(project string, m metric, start, end time.Time, period t
 			return nil, err
 		}
 		for _, ts := range r.TimeSeries {
-			seen[ts.Metric.Labels[label]] = true
+			rs := rawSeries{Labels: map[string]string{}}
+			for k, v := range ts.Resource.Labels {
+				rs.Labels[k] = v
+			}
+			for k, v := range ts.Metric.Labels {
+				rs.Labels[k] = v
+			}
+			key, _ := json.Marshal(rs.Labels)
+			seen[string(key)] = true
 			for _, p := range ts.Points {
 				v := 0.0
 				if p.Value.Double != nil {
@@ -311,8 +336,9 @@ func (c *checker) query(project string, m metric, start, end time.Time, period t
 				if a, err := time.Parse(time.RFC3339, p.Interval.Start); err == nil && z.After(a) {
 					hours = z.Sub(a).Hours()
 				}
-				out[z] += m.price(c, v, hours, ts.Metric.Labels[label])
+				rs.Points = append(rs.Points, rawPoint{End: z, Hours: hours, Value: v})
 			}
+			out = append(out, rs)
 		}
 		if r.NextPageToken == "" {
 			break
@@ -320,6 +346,27 @@ func (c *checker) query(project string, m metric, start, end time.Time, period t
 		q.Set("pageToken", r.NextPageToken)
 	}
 	c.series += max(len(seen), 1) // billed: series returned, at least one a call
+	return out, nil
+}
+
+// query reads one metric for one project and prices each aligned point: dollars by the point's
+// end time.
+func (c *checker) query(project string, m metric, start, end time.Time, period time.Duration) (map[time.Time]float64, error) {
+	var groupBy []string
+	if m.GroupBy != "" {
+		groupBy = []string{m.GroupBy}
+	}
+	series, err := c.raw(project, `metric.type = "`+m.Type+`"`, m.Aligner, groupBy, start, end, period)
+	if err != nil {
+		return nil, err
+	}
+	label := strings.TrimPrefix(m.GroupBy, "metric.label.")
+	out := map[time.Time]float64{}
+	for _, ts := range series {
+		for _, p := range ts.Points {
+			out[p.End] += m.price(c, p.Value, p.Hours, ts.Labels[label])
+		}
+	}
 	return out, nil
 }
 
@@ -360,6 +407,7 @@ func (h *Handler) Check() error {
 		mtd := c.month(p, monthStart, now)
 		total.add(p, mtd.Total)
 		total.Failed = append(total.Failed, mtd.Failed...)
+		total.Buckets = append(total.Buckets, mtd.Buckets...)
 		if len(mtd.Failed) > 0 {
 			h.log("WARNING", "check: Monitoring queries failed; the estimate leaves them out", map[string]any{"project": p, "failed": mtd.Failed})
 		}
@@ -367,7 +415,7 @@ func (h *Handler) Check() error {
 		f := map[string]any{"project": p, "mode": h.Mode, "monthToDate": mtd, "budget": b, "ratesChecked": RatesChecked}
 		// Messages start with three constant words: Error Reporting groups by the first three
 		// tokens and the function name, so the changing percentage must come later.
-		desc := fmt.Sprintf("budget alert for %s: %.0f%% of its $%.2f budget ($%.2f this month: %s)", p, mtd.Total/b*100, b, mtd.Total, breakdown(mtd.ByMetric))
+		desc := fmt.Sprintf("budget alert for %s: %.0f%% of its $%.2f budget ($%.2f this month: %s)", p, mtd.Total/b*100, b, mtd.Total, details(mtd))
 		if h.overBudget(p, mtd.Total, b, desc, ReasonUsage, []string{p}, f) {
 			transient = true
 		}
@@ -375,7 +423,8 @@ func (h *Handler) Check() error {
 	if h.Checks.Total > 0 && len(targets) > 0 {
 		b := h.Checks.Total
 		f := map[string]any{"project": "total", "mode": h.Mode, "monthToDate": total, "budget": b, "ratesChecked": RatesChecked}
-		desc := fmt.Sprintf("budget alert for the total: %.0f%% of the $%.2f total budget ($%.2f this month: %s)", total.Total/b*100, b, total.Total, projectList(total.ByMetric))
+		sort.SliceStable(total.Buckets, func(i, j int) bool { return total.Buckets[i].Cost > total.Buckets[j].Cost })
+		desc := fmt.Sprintf("budget alert for the total: %.0f%% of the $%.2f total budget ($%.2f this month: %s%s)", total.Total/b*100, b, total.Total, projectList(total.ByMetric), bucketTail(total.Buckets))
 		if h.overBudget("total", total.Total, b, desc, ReasonUsageTotal, targets, f) {
 			transient = true
 		}
@@ -414,6 +463,18 @@ func (h *Handler) overBudget(name string, mtd, budget float64, desc, reason stri
 		}
 	}
 	return transient
+}
+
+// details is the breakdown by service, then the dearest buckets.
+func details(s spend) string {
+	return breakdown(s.ByMetric) + bucketTail(s.Buckets)
+}
+
+func bucketTail(bs []bucketCost) string {
+	if len(bs) == 0 {
+		return ""
+	}
+	return "; " + topBuckets(bs, 3)
 }
 
 // projectList is "p1 $10.20, p2 $3.00", dearest first.

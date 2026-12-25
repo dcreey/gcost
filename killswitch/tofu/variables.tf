@@ -75,6 +75,16 @@ variable "alert_percents" {
   }
 }
 
+variable "max_buckets" {
+  description = "Storage buckets per project priced at their own class and location (the busiest by requests); the rest at the dearest class. It bounds the work and the log detail, not the Monitoring series read."
+  type        = number
+  default     = 25
+  validation {
+    condition     = var.max_buckets >= 1 && floor(var.max_buckets) == var.max_buckets
+    error_message = "max_buckets is a whole number, at least 1."
+  }
+}
+
 variable "mode" {
   description = "dry-run (only logs and alerts) or armed (unlinks billing). setup.sh --arm / --disarm."
   type        = string

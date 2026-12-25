@@ -48,6 +48,10 @@ run "fresh_setup" {
     error_message = "alert at 50% by default; the total budget"
   }
   assert {
+    condition     = one([for e in google_cloud_run_v2_service.killswitch.template[0].containers[0].env : e.value if e.name == "MAX_BUCKETS"]) == "25"
+    error_message = "25 buckets priced by their own class by default"
+  }
+  assert {
     condition     = [for r in google_billing_budget.project["p1"].threshold_rules : r.threshold_percent] == [0.5, 1.0] && [for r in google_billing_budget.total.threshold_rules : r.threshold_percent] == [0.5, 1.0]
     error_message = "budgets: email at 50%, act at 100% (no 90%)"
   }

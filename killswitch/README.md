@@ -19,8 +19,19 @@ Two triggers, one action:
    - **Alerts:** the first time an estimate crosses one of `alert_percents` (default `[50]`; `ALERT_PERCENTS` on the service), it sends an Error Reporting alert, e.g. `budget alert for project-a: 52% of its $10.00 budget ($5.20 this month: storage requests $5.10, …)`. This happens once a month per project and percentage, and likewise for the total budget.
    - **At 100%:** it switches billing off, the same as the budget handler. For a project's budget it switches off that project; for the total, every listed project. In dry-run it alerts `would switch off …` instead.
 
-   **One query per metric per project.** Each check asks for the month so far, from the start of the month (Pacific time) to now, in hourly points. The points are summed across resources and kept apart only where prices differ: storage method and machine type.
-   - Month to date is the sum of those points.
+   **One query per metric per project.** Each check asks for the month so far, from the start of the month (Pacific time) to now, in hourly points. The points are summed across resources and kept apart only where prices differ, such as machine type. Month to date is the sum of those points.
+
+   **Storage requests are priced by bucket**, at each bucket's own storage class and location type, the way the bill prices them. That's four queries per project:
+   - **Class A methods**, grouped by bucket and location. The method lists come from gcost's rules (`data/ops.yaml`), through a map from Monitoring's names (`WriteObject`, `ReadObject`, …) to JSON API methods ([`storage.go`](storage.go)).
+   - **Class B methods**, likewise.
+   - **Every other method**, not grouped, priced as Class A at the dearest class. A method name missing from the map is over-priced, never under-priced. Deletes are free and aren't read.
+   - **Each bucket's classes**, from `storage/v2/total_bytes`, grouped by bucket and class, over the last 2 hours. It's measured daily and repeated every 5 minutes.
+
+   **How a bucket is priced:**
+   - **Class and location:** at the dearest class it holds bytes in, at its location type (region, dual-region or multi-region, from the location).
+   - **Unknown class:** a bucket with no bytes in the metric yet, such as a new one, is priced at the dearest class and location type.
+   - **The cap:** the busiest `max_buckets` buckets in a project (default 25, `MAX_BUCKETS`) are priced this way, and the rest at the dearest class. The cap sorts what the queries returned, so it needs no extra query. It bounds the work and the log detail; it doesn't reduce the series Monitoring bills (Running cost below).
+   - **In messages:** the dearest buckets are named, e.g. `wine-labels (ARCHIVE, us-central1): 685,682 Class A = $34.28`.
    - Monitoring bills by time series returned, not by points: "charged by the number of time series that are returned or for one time series, which ever is larger" ([pricing](https://cloud.google.com/monitoring/pricing)). So the whole month costs the same as an hour.
    - Nothing is cached or stored between checks. A stored running total would add writes and state that can go wrong, and would save nothing.
    - A page holds up to 100,000 points and a month is at most 744 hourly points a series, so one page is the norm. The check follows `nextPageToken` anyway, up to 10 pages.
@@ -30,12 +41,11 @@ Two triggers, one action:
    **Why the check exists: billing data lags, usage metrics don't.** In December 2026 a project wrote about 85,000 objects an hour to an Archive bucket: 685,682 writes on 23 Dec, $34 on the bill.
    - A day later Monitoring showed every write, but no budget message had arrived.
    - Budgets alone would have let it run for many hours.
-   - `incident_test.go` replays it into a project with a $10 budget, on the 15-minute checks (add Monitoring's few minutes of lag):
-     - the 50% alert at 43 minutes ($6.09);
-     - `would switch off` at 1 hour 13 minutes ($10.34);
-     - the total budget's 50% at 1 hour 43 minutes.
-     - Each fires once, on the first check after the estimate crosses it.
-   - The check prices every write at the dearest Class A price ($0.10 per 1,000, multi-region Archive). At the bucket's real price (about $0.05 per 1,000) the real cost was half the estimate, so the check fires early rather than late.
+   - **The replay.** `incident_test.go` replays it into a project with a $10 budget, on the 15-minute checks (add Monitoring's few minutes of lag). Each alert fires once, on the first check after the estimate crosses it:
+     - the 50% alert at 1 hour 13 minutes ($5.17);
+     - `would switch off` at 2 hours 28 minutes ($10.48);
+     - the total budget's 50% at 2 hours 58 minutes ($12.61).
+   - **The estimate now matches the bill.** The bucket is priced at its own class, Regional Archive Class A at $0.05 per 1,000, so 685,682 writes are $34.28, as billed. Before bucket pricing, the check used the dearest Class A price ($0.10 per 1,000, multi-region Archive) for every write and estimated $68.57.
 
 **The action: unlink billing.** The service calls `PUT https://cloudbilling.googleapis.com/v1/projects/{id}/billingInfo` with `{"billingAccountName": ""}`, using its service account's token from the metadata server.
 - It skips a project that is already unlinked, so duplicate Pub/Sub deliveries are harmless.
@@ -128,6 +138,7 @@ currency        = "USD"
 region          = "us-central1"
 check_interval  = "15m"
 alert_percents  = [50]
+max_buckets     = 25                      # buckets per project priced at their own class
 alert_email     = "you@example.com"       # optional: Error Reporting emails
 ```
 
@@ -167,7 +178,7 @@ You'll need: permission to create a project, Billing Account Administrator to li
 The budgets use `credit_types_treatment = "EXCLUDE_ALL_CREDITS"`: they count the cost **before** credits (free trial, promotions, sustained-use discounts). That figure is always at least what you pay, so the switch fires no later than your real spend reaches the budget. With credits it may fire early. If you'd rather count net cost, change it to `INCLUDE_ALL_CREDITS` in `tofu/main.tf` (and in setup_test.go's check). That fires later, never earlier.
 
 The usage check leaves every discount and free tier out, and prices on the high side:
-- Cloud Storage operations at the dearest class and location type.
+- Cloud Storage requests at the dearest class present in each bucket, at its location type. New buckets, buckets past `max_buckets` and unmapped methods are priced at the dearest class and location type.
 - Cloud SQL as highly available.
 - Compute Engine 40% above us-central1 prices.
 - Unknown machine types at $4/hour.
@@ -202,13 +213,13 @@ The guard project's own cost counts toward the total budget. Prices are from Goo
 | Pub/Sub | 9 budgets × several notifications a day ≈ 15,000 small messages a month | 10 GiB a month | $0 |
 | Cloud Run | ≈ 2,900 checks + ≈ 15,000 pushes a month; at 0.08 vCPU and 128 MiB, ≈ 5,000 vCPU-seconds | 2 million requests, 180,000 vCPU-s, 360,000 GiB-s a month | $0 |
 | Cloud Scheduler | 1 job | 3 jobs per billing account | $0 |
-| Cloud Monitoring reads | billed per time series returned (at least 1 per call), not per point. For 8 projects, each check makes 64 queries (8 metrics × 8 projects, each the month so far), and a live check returned 64 series. That's ≈ 64 series a check × 2,920 checks a month ≈ 187,000 series. Each extra storage method or machine type a project uses adds 1 series a check (≈ 2,900 a month), so the free million allows about 280 more. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
+| Cloud Monitoring reads | Billed per time series returned (at least 1 per call), not per point. Each check makes 11 queries per project: 7 metrics, plus 4 for storage (Class A, Class B, other methods, bucket classes). **Per check, series** = 8 per project (7 metrics + other methods) + 3 per bucket with traffic (Class A, Class B, its class), + 1 for each extra class in a bucket and each extra machine type. **Example**, 8 projects with 20 buckets: 64 + 60 = 124 series a check × 2,920 checks a month ≈ 362,000 a month. **Headroom:** about 92 buckets fit under the free million, or 58 with 30% to spare. The series grow with the number of buckets with requests this month, and `max_buckets` doesn't change that, because Monitoring returns every bucket. Past about 50 buckets, use `check_interval = "30m"`, which halves the reads. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
 | Cloud Build | about 3 minutes per `--build` | 2,500 build-minutes a month | $0 |
 | Artifact Registry | 2 images of about 20 MB (cleanup policy keeps 2) | 0.5 GB | $0 |
 | Cloud Storage | uploaded source (`.gcloudignore` keeps it to a few hundred KB per build), in Cloud Build's regional bucket in the service's region (`--default-buckets-behavior=regional-user-owned-bucket`) | 5 GB-months in US regions | $0 |
 | Cloud Logging | about 10 lines per check, ≈ 30 MB a month | 50 GiB a month | $0 |
 
-**Total: $0** at a 15-minute interval for 8 projects. With more projects or a busier mix, Monitoring reads come close to the free million first. At 30 minutes they halve: `check_interval = "30m"`.
+**Total: $0** at a 15-minute interval for 8 projects and up to about 60 buckets with traffic. With more buckets, Monitoring reads come close to the free million first. At 30 minutes they halve: `check_interval = "30m"`.
 
 ## Prior art
 

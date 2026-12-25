@@ -51,6 +51,7 @@ locals {
     ], local.live_shape ? [] : [
     { name = "TOTAL_BUDGET", value = tostring(var.total_amount) },
     { name = "ALERT_PERCENTS", value = join(",", [for p in var.alert_percents : tostring(p)]) },
+    { name = "MAX_BUCKETS", value = tostring(var.max_buckets) },
   ])
   # Budgets email billing admins at the lowest alert percentage; the service acts at 100%.
   thresholds = local.live_shape ? [0.5, 0.9, 1.0] : concat(length(var.alert_percents) == 0 ? [] : [min(var.alert_percents...) / 100], [1.0])
