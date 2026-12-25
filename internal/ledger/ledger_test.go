@@ -3,6 +3,7 @@ package ledger
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -506,5 +507,72 @@ func TestAtTheLimitIsWithin(t *testing.T) {
 	}
 	if !overLimit(0.03, 0.02) || overLimit(0.02, 0.02) || overLimit(0.020049, 0.02) {
 		t.Error("overLimit")
+	}
+}
+
+// A ledger years long: Read looks back LookBack from the end and gives the same totals as reading
+// it all, quickly.
+func TestLongLedgerReadsOnlyTheRecentWindow(t *testing.T) {
+	l, c := newLedger(t)
+	f, err := os.Create(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := bufio.NewWriter(f)
+	const n = 100_000
+	start := t0.Add(-2 * 365 * 24 * time.Hour)
+	step := (2 * 365 * 24 * time.Hour) / n
+	for i := 0; i < n; i++ {
+		e := Entry{ID: fmt.Sprintf("%06x", i), Time: start.Add(time.Duration(i) * step), Source: Wrapper, State: Ran,
+			Command: "gcloud storage cp a gs://b/", Expected: 0.001, Worst: 0.002, Session: "s"}
+		js, _ := json.Marshal(e)
+		w.Write(js)
+		w.WriteByte('\n')
+	}
+	w.Flush()
+	f.Close()
+	all, err := l.ReadAll()
+	if err != nil || len(all) != n {
+		t.Fatalf("ReadAll: %d %v", len(all), err)
+	}
+	t1 := time.Now()
+	recent, err := l.Read()
+	took := time.Since(t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent) >= n/10 {
+		t.Errorf("Read returned %d of %d entries; it should stop past %v", len(recent), n, LookBack)
+	}
+	limits, _ := ParseBudget("1/hour,5/day,20/week,50/month,10/session")
+	for _, lim := range limits {
+		if lim.Window == "session" {
+			continue // a session limit looks back LookBack at most
+		}
+		a, r := Spend(all, lim, c.now(), "s"), Spend(recent, lim, c.now(), "s")
+		if a != r {
+			t.Errorf("%s: whole ledger %+v, recent window %+v", lim, a, r)
+		}
+	}
+	if took > 200*time.Millisecond {
+		t.Errorf("reading the recent window of a %d-entry ledger took %v", n, took)
+	}
+	t.Logf("%d entries, %d KB: Read returned %d in %v", n, func() int64 { st, _ := os.Stat(l.Path); return st.Size() >> 10 }(), len(recent), took)
+}
+
+// An id reused long after its first entry (new ids are checked only against the recent window)
+// is a new entry, not dropped as a duplicate.
+func TestReusedIDLongAfterIsANewEntry(t *testing.T) {
+	l, c := newLedger(t)
+	old := Entry{ID: "abc123", Time: c.now().Add(-90 * 24 * time.Hour), Source: Wrapper, State: Ran, Expected: 1}
+	if _, err := l.Add(old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(Entry{ID: "abc123", Source: Wrapper, State: Ran, Expected: 2}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := l.ReadAll()
+	if len(all) != 2 || all[1].Expected != 2 {
+		t.Fatalf("%+v", all)
 	}
 }

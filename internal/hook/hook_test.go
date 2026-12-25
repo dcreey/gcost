@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -364,5 +365,46 @@ func TestLoops(t *testing.T) {
 	es := ledgerEntries(t)
 	if last := es[len(es)-1]; last.Runs != 30 || last.Expected < 30*4 {
 		t.Fatalf("%+v", last)
+	}
+}
+
+// countingSource fails the test on any lookup.
+type countingSource struct {
+	facts.Fake
+	t *testing.T
+}
+
+func (c *countingSource) Bucket(n string) (*facts.Bucket, error) {
+	c.t.Errorf("a lookup of gs://%s on a command with no storage command", n)
+	return nil, nil
+}
+
+// An ordinary Bash command makes no lookups, opens no ledger and returns at once.
+func TestNonStorageCommandIsFree(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("GCOST_HOME", home)
+	t.Setenv("GCOST_GCLOUD", "/nonexistent/gcloud")
+	Source = &countingSource{t: t}
+	t.Cleanup(func() { Source = nil })
+	for _, cmd := range []string{"ls -la", "go test ./... && git status", "echo gs://not-a-command", "cat storage.txt | grep cp"} {
+		start := time.Now()
+		if out := runHook(t, cmd); out != "" {
+			t.Errorf("%q: %s", cmd, out)
+		}
+		if d := time.Since(start); d > 20*time.Millisecond {
+			t.Errorf("%q took %v; an ordinary command must take a few milliseconds", cmd, d)
+		}
+	}
+	if es, _ := os.ReadDir(home); len(es) > 0 {
+		t.Errorf("the hook wrote %v for commands with no storage command", es)
+	}
+}
+
+func BenchmarkNonStorageCommand(b *testing.B) {
+	in := `{"tool_name":"Bash","session_id":"s1","tool_input":{"command":"go test ./... && git status && make build"}}`
+	b.Setenv("GCOST_HOME", b.TempDir())
+	for i := 0; i < b.N; i++ {
+		var out, errb bytes.Buffer
+		Run(strings.NewReader(in), &out, &errb)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -161,15 +162,80 @@ func newID(taken map[string]bool) string {
 	}
 }
 
-// Read returns every entry with its latest state, oldest first. A missing file is an empty ledger;
-// a line that doesn't parse (a crash mid-write) is skipped.
-func (l *Ledger) Read() ([]Entry, error) {
+// ReadAll returns every entry with its latest state, oldest first. A missing file is an empty
+// ledger; a line that doesn't parse (a crash mid-write) is skipped. It reads the whole file: use
+// it for summaries (gcost spend), not on every command.
+func (l *Ledger) ReadAll() ([]Entry, error) {
 	data, err := os.ReadFile(l.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	return fold(data), nil
+}
+
+// LookBack is how far back Read looks: longer than the longest budget window (a month, 30 days),
+// so every limit, burst and loop check sees all it needs. A session limit sees at most this far
+// back too. GCOST_HOLD_TTL longer than this widens it.
+const LookBack = 32 * 24 * time.Hour
+
+// readChunk is how much Read reads at a time, from the end of the file backwards.
+const readChunk = 256 << 10
+
+// Read returns the entries of the last LookBack (and a little more), with their latest state,
+// oldest first. It reads the file from the end backwards and stops once it passes LookBack, so a
+// ledger years long costs no more per command than one a month long.
+func (l *Ledger) Read() ([]Entry, error) {
+	f, err := os.Open(l.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	back := LookBack
+	if t := HoldTTL(); t > back {
+		back = t
+	}
+	// Records are appended in time order (each write is stamped when it's made); a day's slack
+	// covers clocks that stepped back.
+	cutoff := l.now().Add(-back - 24*time.Hour)
+	var data []byte
+	off := st.Size()
+	for off > 0 {
+		n := int64(readChunk)
+		if off < n {
+			n = off
+		}
+		off -= n
+		buf := make([]byte, n, n+int64(len(data)))
+		if _, err := f.ReadAt(buf, off); err != nil && err != io.EOF {
+			return nil, err
+		}
+		data = append(buf, data...)
+		if off == 0 {
+			break
+		}
+		// The first line in data may be cut; look at the first whole one.
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			continue
+		}
+		var r struct {
+			Time time.Time `json:"time"`
+		}
+		rest := data[i+1:]
+		if j := bytes.IndexByte(rest, '\n'); j >= 0 && json.Unmarshal(rest[:j], &r) == nil && !r.Time.IsZero() && r.Time.Before(cutoff) {
+			data = rest
+			break
+		}
 	}
 	return fold(data), nil
 }
@@ -202,7 +268,22 @@ func fold(data []byte) []Entry {
 			continue
 		}
 		if r.Source != "" {
-			continue // a duplicate id: keep the first
+			if r.Time.Sub(e.Time) <= LookBack {
+				continue // a duplicate id: keep the first
+			}
+			// An id reused long after (ids are checked only against the recent window): a new entry.
+			old := *e
+			oldKey := fmt.Sprintf("%s@%d", r.ID, len(order))
+			byID[oldKey] = &old
+			for k, id := range order {
+				if id == r.ID {
+					order[k] = oldKey
+				}
+			}
+			r.Updated = r.Time
+			byID[r.ID] = &r
+			order = append(order, r.ID)
+			continue
 		}
 		e.State, e.Updated = r.State, r.Time
 		if r.Exit != nil {

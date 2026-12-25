@@ -116,7 +116,7 @@ func SpendStatus(cost *float64) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := led.Read()
+	entries, err := led.ReadAll() // the summary has all-time totals
 	if err != nil {
 		return nil, err
 	}

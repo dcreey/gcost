@@ -431,7 +431,7 @@ func spend(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "gcost spend:", err)
 		return 1
 	}
-	entries, err := led.Read()
+	entries, err := led.ReadAll()
 	if err != nil {
 		fmt.Fprintln(stderr, "gcost spend:", err)
 		return 1
