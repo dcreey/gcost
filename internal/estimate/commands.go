@@ -98,7 +98,7 @@ func (e *Estimator) upload(c *parse.Command, paths []string, dst string) {
 	bk := e.bucket(bucketOf(dst))
 	class := destClass(c, bk)
 	e.countsMaybe(bk, true)
-	l := e.local(paths, c.Recursive())
+	l, unseen := e.local(paths, c.Recursive(), true)
 	g := e.O.Gcloud
 	resumable := e.gcloudInt("resumable_threshold", g.ResumableThreshold)
 	pcuThreshold := e.gcloudInt("parallel_composite_upload_threshold", g.ParallelCompositeThreshold)
@@ -134,14 +134,23 @@ func (e *Estimator) upload(c *parse.Command, paths []string, dst string) {
 	files, bytes := float64(l.Files), float64(l.Bytes)
 	if c.Has("read-paths-from-stdin") && files == 0 {
 		e.b.unknown("Which files stdin will name.")
+		e.b.unresolved("the file list on stdin (--read-paths-from-stdin)")
+		unseen = true
 		files, bytes = 0, 0
 	}
-	if files == 0 && !c.Has("read-paths-from-stdin") {
+	if files == 0 && !unseen {
 		e.b.warn("No local files found to upload.")
+	}
+	// What gcost couldn't see may be anything: the worst case adds the most it assumes.
+	worstFiles, worstBytes := files, bytes
+	if unseen {
+		worstFiles += float64(e.Ov.AssumeMaxObjects)
+		worstBytes += float64(e.Ov.AssumeMaxBytes)
+		e.b.assume(fmt.Sprintf("gcost can't see some of the files to upload; the worst case adds up to %s files and %s.", commas(e.Ov.AssumeMaxObjects), HumanBytes(e.Ov.AssumeMaxBytes)))
 	}
 
 	// no-clobber: one get per file; a 404 for a new name isn't billed.
-	existing, existingWorst := 0.0, files
+	existing, existingWorst := 0.0, worstFiles
 	if bk.Objects > 0 {
 		existing = math.Min(files, float64(bk.Objects))
 	} else if bk.Objects < 0 {
@@ -152,12 +161,12 @@ func (e *Estimator) upload(c *parse.Command, paths []string, dst string) {
 			Note: "billed only for names that already exist (a 404 isn't billed); those files are skipped"},
 			"storage.objects.get", bk, class, existing, existingWorst, false)
 	}
-	if simple+resum > 0 {
+	if simple+resum > 0 || unseen {
 		what := fmt.Sprintf("Uploads, 1 per file (objects.insert): %s one-shot", commas(int64(simple)))
 		if resum > 0 {
 			what += fmt.Sprintf(", %s resumable", commas(int64(resum)))
 		}
-		e.opLine(Line{What: what, Rule: "resumable"}, "storage.objects.insert", bk, class, simple+resum, simple+resum, true)
+		e.opLine(Line{What: what, Rule: "resumable"}, "storage.objects.insert", bk, class, simple+resum, simple+resum+worstFiles-files, true)
 	}
 	if composite > 0 {
 		e.opLine(Line{What: fmt.Sprintf("Parallel composite upload parts (%s files)", commas(int64(composite))), Rule: "composite"},
@@ -169,8 +178,8 @@ func (e *Estimator) upload(c *parse.Command, paths []string, dst string) {
 	}
 	e.b.add(Line{What: "Upload bandwidth (ingress)", Unit: "GiB", Count: gib(bytes), Rule: "egress-internet"})
 	rep, err := e.P.Replication(bk.Location, bk.Turbo)
-	e.dataLine(Line{What: "Replication into " + bk.Location.Type + " " + bk.Location.Name, Rule: "replication"}, rep, err, gib(bytes), gib(bytes)*(1+e.O.WorstCase.RetryFraction))
-	e.committed(bk, class, bytes, bytes)
+	e.dataLine(Line{What: "Replication into " + bk.Location.Type + " " + bk.Location.Name, Rule: "replication"}, rep, err, gib(bytes), gib(worstBytes)*(1+e.O.WorstCase.RetryFraction))
+	e.committed(bk, class, bytes, worstBytes)
 	e.monthly(bk, class, bytes)
 
 	// Replacing existing objects: early delete for young cold objects, and soft delete.
@@ -354,7 +363,7 @@ func (e *Estimator) rsync(c *parse.Command) {
 	case !parse.IsCloud(src) && parse.IsCloud(dst):
 		dbk := e.bucket(bucketOf(dst))
 		known := e.counts(dbk)
-		l := e.local([]string{src}, true)
+		l, unseen := e.local([]string{src}, true, true)
 		dn := float64(dbk.Objects)
 		if !known {
 			dn = 0
@@ -366,6 +375,13 @@ func (e *Estimator) rsync(c *parse.Command) {
 		e.listing(dbk, "List the destination "+dst, dn, worstList)
 		class := destClass(c, dbk)
 		files, bytes := float64(l.Files), float64(l.Bytes)
+		if unseen {
+			e.b.assume(fmt.Sprintf("gcost can't see the local source; the worst case is up to %s files and %s.", commas(e.Ov.AssumeMaxObjects), HumanBytes(e.Ov.AssumeMaxBytes)))
+		}
+		worstFiles, worstBytes := files, bytes
+		if unseen {
+			worstFiles, worstBytes = files+float64(e.Ov.AssumeMaxObjects), bytes+float64(e.Ov.AssumeMaxBytes)
+		}
 		changed := files
 		if known {
 			changed = math.Max(0, files-dn)
@@ -375,10 +391,10 @@ func (e *Estimator) rsync(c *parse.Command) {
 		if files > 0 {
 			avg = bytes / files
 		}
-		e.opLine(Line{What: "Uploads of new or changed files (objects.insert)", Rule: "resumable"}, "storage.objects.insert", dbk, class, changed, files, true)
+		e.opLine(Line{What: "Uploads of new or changed files (objects.insert)", Rule: "resumable"}, "storage.objects.insert", dbk, class, changed, worstFiles, true)
 		rep, err := e.P.Replication(dbk.Location, dbk.Turbo)
-		e.dataLine(Line{What: "Replication into " + dbk.Location.Type + " " + dbk.Location.Name, Rule: "replication"}, rep, err, gib(changed*avg), gib(bytes))
-		e.committed(dbk, class, changed*avg, bytes)
+		e.dataLine(Line{What: "Replication into " + dbk.Location.Type + " " + dbk.Location.Name, Rule: "replication"}, rep, err, gib(changed*avg), gib(worstBytes))
+		e.committed(dbk, class, changed*avg, worstBytes)
 		e.monthly(dbk, class, changed*avg)
 		if e.O.MinDays(dbk.Class) > 0 {
 			e.earlyDelete(dbk, dbk.Class, 0, bytes, 0, math.Max(0, float64(e.O.MinDays(dbk.Class))-dbk.SoftDeleteDays), "replaced objects younger than the minimum")
@@ -402,7 +418,7 @@ func (e *Estimator) rsync(c *parse.Command) {
 	case parse.IsCloud(src) && !parse.IsCloud(dst):
 		sbk := e.bucket(bucketOf(src))
 		known := e.counts(sbk)
-		l := e.local([]string{dst}, true)
+		l, _ := e.local([]string{dst}, true, false)
 		n, b := float64(sbk.Objects), float64(sbk.Bytes)
 		wn, wb := n, b
 		if !known {

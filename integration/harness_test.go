@@ -61,6 +61,7 @@ type env struct {
 	count map[string][2]int64 // bucket -> objects, bytes
 	deny  bool                // Monitoring answers 403
 	hits  atomic.Int64        // Monitoring requests (the fake server counts them on its own goroutines)
+	cwd   string              // the hook input's cwd, if not work
 }
 
 func newEnv(t *testing.T) *env {
@@ -318,7 +319,11 @@ func (e *env) entries() []ledger.Entry {
 // hook runs `gcost hook` (or --post) with Claude Code's hook JSON.
 func (e *env) hook(post bool, session, toolUse, command string, response any) (decision, reason string) {
 	e.t.Helper()
-	in := map[string]any{"session_id": session, "transcript_path": "/tmp/t.jsonl", "cwd": e.work, "tool_name": "Bash",
+	cwd := e.work
+	if e.cwd != "" {
+		cwd = e.cwd
+	}
+	in := map[string]any{"session_id": session, "transcript_path": "/tmp/t.jsonl", "cwd": cwd, "tool_name": "Bash",
 		"tool_input": map[string]any{"command": command, "description": "run it"}}
 	if toolUse != "" {
 		in["tool_use_id"] = toolUse

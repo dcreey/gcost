@@ -242,8 +242,12 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 
 // Charge is what a command counts as in the ledger: its expected and worst cost. A command gcost
 // can't price counts at its worst case if it has one, otherwise GCOST_UNKNOWN_COST (default
-// $0.10), and the note says so.
+// $0.10), and the note says so. So does one with inputs gcost can't see (Unresolved): its
+// expected cost is unknown.
 func Charge(b *estimate.Bill) (expected, worst float64, note string) {
+	if b.Kind == "estimated" && len(b.Unresolved) > 0 {
+		return b.Worst, b.Worst, b.UnresolvedText() + "; counts at its worst case, " + estimate.Money(b.Worst)
+	}
 	if b.Kind != "not-estimated" {
 		return b.Expected, b.Worst, ""
 	}

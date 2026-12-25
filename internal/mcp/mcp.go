@@ -278,10 +278,12 @@ type Hold struct {
 	Message       string     `json:"message,omitempty"`
 }
 
-// hold checks the budget and places a hold for the command. Over the budget, or after
-// UnconfirmedLimit holds expired unconfirmed, it first asks the person (elicitation), naming the
-// hold; their yes is tied to that hold, not to an amount.
-func (s *session) hold(command, bucket string, expected, worst float64, note string) (*Hold, error) {
+// hold checks the budget and places a hold for the command. Over the budget, after
+// UnconfirmedLimit holds expired unconfirmed, or when unknown is set (inputs gcost can't see, so the
+// cost is unknown), it first asks the person (elicitation), naming the hold; their yes is tied to that
+// hold, not to an amount. gate is what the budget is checked against: expected, or worst when the
+// expected total can't be trusted.
+func (s *session) hold(command, bucket string, expected, worst, gate float64, note, unknown string) (*Hold, error) {
 	limits, err := ledger.LimitsFromEnv()
 	if err != nil {
 		return nil, err
@@ -296,7 +298,7 @@ func (s *session) hold(command, bucket string, expected, worst float64, note str
 	}
 	now := led.Now()
 	h := &Hold{Over: []string{}}
-	for _, o := range ledger.Check(entries, limits, now, "", expected) {
+	for _, o := range ledger.Check(entries, limits, now, "", gate) {
 		h.Over = append(h.Over, o.String())
 	}
 	h.Unconfirmed = ledger.UnconfirmedCount(entries, now, "", ledger.MCP)
@@ -306,6 +308,9 @@ func (s *session) hold(command, bucket string, expected, worst float64, note str
 		return h, nil
 	}
 	var why []string
+	if unknown != "" {
+		why = append(why, unknown)
+	}
 	if len(h.Over) > 0 {
 		why = append(why, "That goes over your Cloud Storage budget:\n- "+strings.Join(h.Over, "\n- "))
 	}
@@ -503,8 +508,15 @@ func (s *session) handle(req request) (any, *rpcError) {
 		text := b.Text()
 		if b.Kind != "not-storage" && !p.Arguments.NoHold {
 			e, w, note := app.Charge(b)
+			gate, unknown := e, ""
+			if b.Kind == "estimated" {
+				gate = max(b.Limit(), e)
+				if len(b.Unresolved) > 0 {
+					unknown = b.UnresolvedText() + ", so the cost is unknown: worst case " + estimate.Money(b.Worst) + "."
+				}
+			}
 			cmd := append([]string{"gcloud"}, app.GcloudArgs(words[0], true)...)
-			h, err := s.hold(app.Canonical(words[0]), app.BucketsIn(cmd), e, w, note)
+			h, err := s.hold(app.Canonical(words[0]), app.BucketsIn(cmd), e, w, gate, note, unknown)
 			if err != nil {
 				text += "\ngcost can't place a hold or check the budget: " + err.Error() + "\n"
 			} else {

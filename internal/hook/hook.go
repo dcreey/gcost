@@ -4,8 +4,12 @@
 //   - asks the person first when it would go over their budget (GCOST_BUDGET), showing the spend,
 //     the limit and the new total; with GCOST_OVER_BUDGET=deny it refuses instead;
 //   - asks the person first when it's above GCOST_MAX (default $1, lab rule 27), can't be estimated,
-//     has low confidence with a big gap, runs in a loop gcost can't count, or comes after too many
-//     cloud commands in a short time (GCOST_BURST, default 20 in 10 minutes);
+//     has inputs gcost can't see ($VAR, $(...), stdin, a missing local source: the cost is unknown,
+//     so it shows the worst case), has low confidence with a big gap, runs in a loop gcost can't
+//     count, or comes after too many cloud commands in a short time (GCOST_BURST, default 20 in
+//     10 minutes);
+//   - checks the budget against the worst case when the expected total can't be trusted;
+//   - reads relative local paths from the hook input's cwd, after any cd earlier in the line;
 //   - otherwise stays silent, and the command runs as usual. It never allows a command on its own.
 //
 // Whatever it doesn't deny gets a hold in the ledger, keyed to the tool call (tool_use_id): it
@@ -28,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -52,6 +57,7 @@ type input struct {
 	ToolName     string          `json:"tool_name"`
 	ToolResponse json.RawMessage `json:"tool_response"`
 	Error        string          `json:"error"` // PostToolUseFailure, e.g. "Exit code 1 ..."
+	Cwd          string          `json:"cwd"`   // where the Bash command starts
 	ToolInput    struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
@@ -86,7 +92,9 @@ type item struct {
 	words    []string
 	expected float64 // all runs
 	worst    float64
-	runs     int // 0 when unknown (counted as 1)
+	gate     float64 // what the budget is checked against: expected, or worst when it can't be trusted
+	unknown  bool    // inputs gcost can't see: the expected cost is unknown
+	runs     int     // 0 when unknown (counted as 1)
 	note     string
 	costAsk  string // why it's above GCOST_MAX ("" if not); an approval clears it
 	bill     string // the bill shown with costAsk
@@ -106,15 +114,18 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	var asks, bills []string
 	var items []item
-	var total, totalWorst float64
+	var total, totalWorst, totalGate float64
+	unknown := false
 	runs := 0
 	for _, f := range found {
-		it, a, b := price(f, limit)
+		it, a, b := price(f, limit, in.Cwd)
 		asks = append(asks, a...)
 		bills = append(bills, b...)
 		items = append(items, it)
 		total += it.expected
 		totalWorst += it.worst
+		totalGate += it.gate
+		unknown = unknown || it.unknown
 		runs += max(f.Runs, 1)
 	}
 
@@ -132,7 +143,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 			// Holds gcost mcp or gcost estimate placed for these commands: adopted, not placed again.
 			adopted := map[int]ledger.Entry{}
 			taken := map[string]bool{}
-			heldCost, heldRuns := 0.0, 0
+			heldGate, heldRuns := 0.0, 0
 			for i := range items {
 				it := &items[i]
 				var rest []ledger.Entry
@@ -147,7 +158,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 				}
 				taken[h.ID] = true
 				adopted[i] = h
-				heldCost += it.expected
+				heldGate += it.gate
 				heldRuns += max(it.runs, 1)
 				if h.OverOK {
 					it.costAsk, it.bill = "", "" // the person already approved it (gcost mcp or at the terminal)
@@ -155,7 +166,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			// What the adopted holds cover is already counted; anything else is checked now.
 			var over []ledger.Over
-			if rest := total - heldCost; len(adopted) == 0 || rest > 1e-12 {
+			if rest := totalGate - heldGate; len(adopted) == 0 || rest > 1e-12 {
 				over = ledger.Check(entries, limits, now, in.SessionID, rest)
 			}
 			if len(over) > 0 {
@@ -163,8 +174,13 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 				for _, o := range over {
 					lines = append(lines, "- "+o.String())
 				}
-				msg := fmt.Sprintf("over budget. This command is expected to cost %s (worst %s).\n%s\n%s",
-					estimate.Money(total), estimate.Money(totalWorst), strings.Join(lines, "\n"), ledger.RaiseHint)
+				cost := fmt.Sprintf("is expected to cost %s (worst %s)", estimate.Money(total), estimate.Money(totalWorst))
+				if unknown {
+					cost = fmt.Sprintf("has a cost gcost can't know, so it is checked at its worst case, %s", estimate.Money(totalWorst))
+				} else if totalGate > total+1e-12 {
+					cost = fmt.Sprintf("is checked at its worst case, %s, because gcost can't trust the expected %s", estimate.Money(totalWorst), estimate.Money(total))
+				}
+				msg := fmt.Sprintf("over budget. This command %s.\n%s\n%s", cost, strings.Join(lines, "\n"), ledger.RaiseHint)
 				if ledger.OverBudgetMode() == "deny" {
 					denyReason, decision = "gcost: "+msg, "deny"
 					return nil // a denied command doesn't run: no hold
@@ -236,14 +252,15 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 // price estimates one found command over all its runs, and says why the person should be asked.
-func price(f parse.Found, limit float64) (it item, asks, bills []string) {
+// cwd is where the Bash command starts (from the hook input); a cd earlier in the line moves it.
+func price(f parse.Found, limit float64, cwd string) (it item, asks, bills []string) {
 	it = item{words: f.Words, runs: f.Runs}
 	n := max(f.Runs, 1)
 	cmd := strings.Join(f.Words, " ")
 	switch {
 	case f.Tool == "gsutil":
 		u := ledger.UnknownCost()
-		it.expected, it.worst = u*float64(n), u*float64(n)
+		it.expected, it.worst, it.gate = u*float64(n), u*float64(n), u*float64(n)
 		it.note = "gsutil isn't estimated; counts as " + estimate.Money(u) + " a run (GCOST_UNKNOWN_COST)"
 		asks = append(asks, fmt.Sprintf("`%s` runs gsutil in a %s loop, which gcost doesn't estimate.", cmd, f.Loop))
 	default:
@@ -251,20 +268,35 @@ func price(f parse.Found, limit float64) (it item, asks, bills []string) {
 		if f.Runs > 0 && f.Var != "" && f.Item != "" {
 			words = substitute(words, f.Var, f.Item) // estimate one run with the list's first item
 		}
-		b, _, err := app.Estimate(words, app.DefaultFlags(), Source)
+		flags := app.DefaultFlags()
+		flags.Ov.Dir, flags.Ov.DirUnknown = dir(cwd, f.Dir), f.DirUnknown
+		b, _, err := app.Estimate(words, flags, Source)
 		if err != nil {
 			u := ledger.UnknownCost()
-			it.expected, it.worst = u*float64(n), u*float64(n)
+			it.expected, it.worst, it.gate = u*float64(n), u*float64(n), u*float64(n)
 			it.note = "gcost couldn't read it; counts as " + estimate.Money(u)
 			asks = append(asks, fmt.Sprintf("%s: gcost couldn't read it (%v)", cmd, err))
 			break
 		}
 		e, w, note := app.Charge(b)
 		it.expected, it.worst, it.note = e*float64(n), w*float64(n), note
+		it.gate = it.expected
+		if b.Kind == "estimated" {
+			it.gate = max(b.Limit()*float64(n), it.expected)
+		}
 		switch {
 		case b.Kind == "not-estimated":
 			asks = append(asks, "gcost can't estimate `"+cmd+"`.")
 			bills = append(bills, b.Text())
+		case b.Kind == "estimated" && len(b.Unresolved) > 0:
+			it.unknown = true
+			// The expected cost is unknown: always ask, with the worst case. In costAsk, so a
+			// person's approval through gcost mcp clears it.
+			it.costAsk = fmt.Sprintf("%s, so the cost is unknown: worst case %s.", b.UnresolvedText(), estimate.Money(it.worst))
+			if n > 1 {
+				it.costAsk = fmt.Sprintf("%s, so the cost is unknown: worst case %s for %d runs in a %s loop.", b.UnresolvedText(), estimate.Money(it.worst), n, f.Loop)
+			}
+			it.bill = b.Text()
 		case b.Kind == "estimated" && (b.Limit()*float64(n) > limit || b.Confidence == estimate.Low && b.BigGap):
 			if n > 1 {
 				it.costAsk = fmt.Sprintf("`%s` runs %d times in a %s loop: about %s in all (worst %s), above %s.",
@@ -286,12 +318,32 @@ func price(f parse.Found, limit float64) (it item, asks, bills []string) {
 		if it.worst < u {
 			it.worst = u
 		}
+		it.gate = max(it.gate, it.expected)
 		if it.note != "" {
 			it.note += "; "
 		}
 		it.note += "runs in a " + f.Loop + " loop gcost can't count; counted once, at least " + estimate.Money(u) + " (GCOST_UNKNOWN_COST)"
 	}
 	return it, asks, bills
+}
+
+// dir is the directory relative local paths are read from: the hook's cwd, moved by any cd
+// earlier in the line ("" when neither is known: then gcost's own working directory).
+func dir(cwd, cd string) string {
+	if cd == "~" || strings.HasPrefix(cd, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			cd = filepath.Join(home, cd[1:])
+		}
+	}
+	switch {
+	case filepath.IsAbs(cd):
+		return cd
+	case cwd == "":
+		if wd, err := os.Getwd(); err == nil {
+			cwd = wd
+		}
+	}
+	return filepath.Join(cwd, cd)
 }
 
 // substitute puts a loop item in place of $var and ${var}.

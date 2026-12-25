@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +31,12 @@ type Overrides struct {
 	NoLookup         bool    // --offline: don't call gcloud or Cloud Monitoring
 	AssumeMaxObjects int64   // ceiling for the worst case when a bucket's object count is unknown
 	AssumeMaxBytes   int64   // ceiling for the worst case when a bucket's size is unknown
+	// Dir is the directory relative local paths are read from ("": the current one). The hook
+	// sets it to where the shell will be: Claude Code's cwd, after any cd earlier in the line.
+	Dir string
+	// DirUnknown is a cd gcost couldn't follow (cd $D), as written: relative local sources can't
+	// be found, so they're unresolved.
+	DirUnknown string
 }
 
 // DefaultOverrides has nothing given.
@@ -192,6 +201,7 @@ func (e *Estimator) run(c *parse.Command) *Bill {
 	b := e.newBill(c)
 	b.Kind = "estimated"
 	e.b = b
+	e.shellInputs(c)
 	for _, u := range c.Unknown {
 		b.NotEstimated = append(b.NotEstimated, "flag "+u+": gcost doesn't know it, and estimated the command without it")
 		b.lower(Medium)
@@ -266,7 +276,12 @@ func (e *Estimator) resolve(name string) *resolved {
 	r := &resolved{}
 	note := func(f func(*Bill)) { r.notes = append(r.notes, f) }
 	var bk *facts.Bucket
-	if e.Ov.NoLookup {
+	if shellWord(name) {
+		// No bucket has this name: describing it would only fail.
+		note(func(b *Bill) {
+			b.assume("gs://" + name + " is a shell variable or command gcost can't see; its settings are assumed.")
+		})
+	} else if e.Ov.NoLookup {
 		note(func(b *Bill) { b.assume("--offline: gcost made no lookups.") })
 	} else if e.bucketsLooked >= MaxBucketLookups {
 		note(func(b *Bill) {
@@ -381,6 +396,7 @@ func (e *Estimator) countsMaybe(bk *facts.Bucket, quiet bool) bool {
 		}
 		e.b.assume(fmt.Sprintf("gs://%s holds %s objects (--objects).", bk.Name, commas(e.Ov.Objects)))
 		if bk.Bytes < 0 {
+			e.b.CountUnknown = true
 			e.b.unknown("The total size of gs://" + bk.Name + " (pass --bytes).")
 		}
 		return true
@@ -481,6 +497,7 @@ func (e *Estimator) objects(c *parse.Command, url string) (*facts.Bucket, object
 			e.b.missing("storage.objects.get", "the size, class and age of "+url)
 		}
 		e.b.lower(Medium)
+		e.b.CountUnknown = true
 		e.b.unknown("The size of " + url + ".")
 		return bk, objectSet{n: 1, worstN: 1, bytes: 0, worstB: float64(5 << 40), class: bk.Class}
 	}
@@ -498,6 +515,7 @@ func (e *Estimator) objects(c *parse.Command, url string) (*facts.Bucket, object
 			s.n, s.bytes = 0, 0
 			e.b.lower(Medium)
 			e.b.assume("gcost can't count objects under a prefix or pattern without listing; the worst case is the whole bucket (" + commas(bk.Objects) + " objects).")
+			e.b.CountUnknown = true
 			e.b.unknown("How many objects match " + url + ".")
 		}
 	} else {
@@ -506,15 +524,57 @@ func (e *Estimator) objects(c *parse.Command, url string) (*facts.Bucket, object
 	return bk, s
 }
 
-// local sizes the local sources.
-func (e *Estimator) local(paths []string, recursive bool) *facts.Local {
+// local sizes local paths: the files a command uploads (source), or the ones already at a
+// download's destination. unseen reports sources gcost couldn't look at: `-` (stdin), a shell
+// variable or command, a path that doesn't exist (yet), a glob that matches nothing, or a
+// relative path after a cd gcost couldn't follow. Each is listed in the bill's Unresolved.
+func (e *Estimator) local(paths []string, recursive, source bool) (l *facts.Local, unseen bool) {
 	if e.Ov.LocalFiles >= 0 {
 		l := &facts.Local{Files: e.Ov.LocalFiles, Bytes: max64(e.Ov.LocalBytes, 0), Assumed: true}
 		e.b.Local = l
 		e.b.assume(fmt.Sprintf("%s local files totalling %s, all the same size (--local-files/--local-bytes).", commas(l.Files), HumanBytes(l.Bytes)))
-		return l
+		return l, false
 	}
-	l, err := e.walk(paths, recursive)
+	var look []string
+	written := map[string]string{} // path looked at -> as written
+	for _, p := range paths {
+		q := strings.TrimPrefix(p, "file://")
+		switch {
+		case q == "-":
+			if source {
+				e.b.unresolved("`-` (stdin)")
+				unseen = true
+			}
+			continue
+		case shellWord(q):
+			unseen = unseen || source // already listed from the command line
+			continue
+		}
+		if q == "~" || strings.HasPrefix(q, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				q = filepath.Join(home, q[1:])
+			}
+		}
+		if !filepath.IsAbs(q) {
+			if e.Ov.DirUnknown != "" {
+				if source {
+					e.b.unresolved("`" + p + "` (after `" + e.Ov.DirUnknown + "`)")
+					unseen = true
+				}
+				continue
+			}
+			if e.Ov.Dir != "" {
+				q = filepath.Join(e.Ov.Dir, q)
+			}
+		}
+		written[q] = p
+		look = append(look, q)
+	}
+	l = &facts.Local{}
+	var err error
+	if len(look) > 0 {
+		l, err = e.walk(look, recursive)
+	}
 	if err != nil {
 		e.b.warn("Couldn't read local files: " + err.Error())
 		e.b.lower(Low)
@@ -527,11 +587,53 @@ func (e *Estimator) local(paths []string, recursive bool) *facts.Local {
 		e.b.lower(Low)
 	}
 	for _, m := range l.Missing {
-		e.b.warn("Local path not found: " + m)
+		name := m
+		if w, ok := written[m]; ok {
+			name = w
+		}
+		where := ""
+		if e.Ov.Dir != "" && !filepath.IsAbs(name) {
+			where = " in " + e.Ov.Dir
+		}
+		e.b.warn("Local path not found: " + name + where)
 		e.b.lower(Medium)
+		if source {
+			e.b.unresolved("`" + name + "` (not found" + where + ")")
+			unseen = true
+		}
 	}
 	e.b.Local = l
-	return l
+	return l, unseen
+}
+
+// shellWord reports a word the shell would expand: a variable, a command substitution or
+// backticks. gcost sees it as written, never its value.
+func shellWord(w string) bool { return strings.ContainsAny(w, "$`") }
+
+// shellInputs lists the command's words that are shell variables or commands. A local
+// destination is left out (where files land doesn't change the price), unless it may be a
+// bucket: one that starts with the variable.
+func (e *Estimator) shellInputs(c *parse.Command) {
+	hasDst := c.Name == "cp" || c.Name == "mv" || c.Name == "rsync"
+	for i, a := range c.Args {
+		if !shellWord(a) {
+			continue
+		}
+		if hasDst && i == len(c.Args)-1 && !parse.IsCloud(a) && !strings.HasPrefix(a, "$") && !strings.HasPrefix(a, "`") {
+			continue
+		}
+		e.b.unresolved("`" + a + "`")
+	}
+	var names []string
+	for k, v := range c.Flags {
+		if shellWord(v) {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		e.b.unresolved("`--" + k + "=" + c.Flags[k] + "`")
+	}
 }
 
 func max64(a, b int64) int64 {

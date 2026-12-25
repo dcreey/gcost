@@ -435,6 +435,7 @@ func TestEstimateRunConfirmUnderTheHook(t *testing.T) {
 // MCP: estimate places a hold, gcost_confirm records it, gcost_cancel releases one.
 func TestMCPEstimateConfirmCancel(t *testing.T) {
 	e, each := dimeEnv(t)
+	e.files("photos", 2000, 1000) // a missing source would make the cost unknown and need the person
 	cmd := "gcloud storage cp -r ./photos gs://arch"
 	id1, _ := mcpEstimate(t, e, cmd, "")["hold_id"].(string)
 	id2, _ := mcpEstimate(t, e, cmd, "")["hold_id"].(string)

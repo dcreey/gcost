@@ -181,6 +181,14 @@ gcost never stops you because it couldn't look something up, and it never lists 
 
 Every bill says **high**, **medium** or **low** confidence. When the worst case is far above the expected total (more than 5×, or more than $1 above it and more than 1.5×), gcost warns loudly. With low confidence, `--max-cost` checks the worst case.
 
+**Inputs gcost can't see** make the cost unknown, so gcost never prices them at $0. Examples are a shell variable or command (`gs://$B/`, `$(ls)`, backticks), stdin (`-`, `--read-paths-from-stdin`), a local source that doesn't exist (yet), and a glob that matches nothing. For these, the bill lists the inputs, and an upload's worst case adds up to 1 million files and 1 TiB. The command then counts at its worst case in the ledger, and the Claude Code hook, the wrapper and the MCP server all ask first with that worst case: "gcost can't see what `gs://$B/` is, so the cost is unknown: worst case $0.0550." The same worst-case check applies when gcost couldn't count part of what a command touches (objects under a prefix, an object's size) and the gap is big. The budget and `GCOST_MAX` are checked against the worst case, but the ledger keeps the expected figure.
+
+The hook reads a Bash line the way the shell will run it, in these ways:
+- It follows a `cd` earlier in the line, from Claude Code's working directory, so `cd job && gcloud storage cp -r files gs://b/` finds `job/files`.
+- A `cd` it can't follow (`cd $D`, `cd -`, or one inside a loop, an `if` or after `||`) makes relative sources unknown.
+- A `cd` inside `( ... )` doesn't carry past the closing parenthesis.
+- Redirections (`2>&1`, `> log`) aren't arguments.
+
 ## How accurate is it?
 
 - **Prices** are every Cloud Storage SKU from Google's own Cloud Billing Catalog API, in US dollars. They're refreshed weekly and cross-checked with [google-cloud-pricing-cost-calculator](https://github.com/Cyclenerd/google-cloud-pricing-cost-calculator).

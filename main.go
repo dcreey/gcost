@@ -202,8 +202,14 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if f.MaxCost >= 0 {
 		limit := b.Limit()
 		which := "expected total"
-		if b.Confidence == estimate.Low {
+		switch {
+		case len(b.Unresolved) > 0:
+			which = "worst case (" + b.UnresolvedText() + ")"
+		case b.GateOnWorst():
 			which = "worst case (confidence is low)"
+			if b.Confidence != estimate.Low {
+				which = "worst case (gcost couldn't count part of it)"
+			}
 		}
 		if limit > f.MaxCost {
 			fmt.Fprintf(stderr, "gcost: not run: the %s %s is above the limit of %s.\n", which, estimate.Money(limit), estimate.Money(f.MaxCost))
@@ -215,6 +221,9 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return g.run(stdin, stdout)
 	}
 	q := fmt.Sprintf("Run it? Expected %s, worst case %s.", estimate.Money(b.Expected), estimate.Money(b.Worst))
+	if len(b.Unresolved) > 0 {
+		q = fmt.Sprintf("%s, so the cost is unknown. Run it? Worst case %s.", b.UnresolvedText(), estimate.Money(b.Worst))
+	}
 	return g.confirm(q, stdin, stdout)
 }
 
@@ -230,6 +239,7 @@ type guard struct {
 	session  string
 	expected float64
 	worst    float64
+	gate     float64 // what the budget is checked against: expected, or worst when it can't be trusted
 	note     string
 	overOK   bool   // the person approved going over the budget at the terminal
 	src      string // ledger.Wrapper, or ledger.CLI for gcost estimate
@@ -238,6 +248,10 @@ type guard struct {
 func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *guard {
 	g := &guard{b: b, rest: rest, stderr: stderr, session: os.Getenv("GCOST_SESSION"), src: ledger.Wrapper}
 	g.expected, g.worst, g.note = app.Charge(b)
+	g.gate = g.expected
+	if b.Kind == "estimated" {
+		g.gate = max(b.Limit(), g.expected)
+	}
 	limits, err := ledger.LimitsFromEnv()
 	if err != nil {
 		g.ledErr = err
@@ -268,7 +282,7 @@ func (g *guard) broken(err error) int {
 }
 
 func (g *guard) over(entries []ledger.Entry) []ledger.Over {
-	return ledger.Check(entries, g.limits, g.led.Now(), g.session, g.expected)
+	return ledger.Check(entries, g.limits, g.led.Now(), g.session, g.gate)
 }
 
 // check runs before anyone is asked about the command. Within budget it passes. Over budget it

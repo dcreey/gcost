@@ -44,19 +44,25 @@ const (
 
 // Bill is gcost's answer.
 type Bill struct {
-	Command            string          `json:"command"`
-	Kind               string          `json:"kind"` // estimated, trivial, not-estimated, not-storage
-	Reason             string          `json:"reason,omitempty"`
-	Currency           string          `json:"currency"`
-	Confidence         string          `json:"confidence"`
-	Lines              []Line          `json:"lines"`
-	Now                float64         `json:"now"`            // charged as the command runs (operations, retrieval, network)
-	Committed          float64         `json:"committed"`      // minimum-duration storage the command commits to
-	Min                float64         `json:"min"`            // the cheapest case consistent with what gcost knows
-	Expected           float64         `json:"expected"`       // Now + Committed
-	Worst              float64         `json:"max"`            // the worst case gcost can see
-	MonthlyStorage     float64         `json:"monthlyStorage"` // what the written data costs per month while kept
-	BigGap             bool            `json:"bigGap"`         // see bigGap
+	Command        string  `json:"command"`
+	Kind           string  `json:"kind"` // estimated, trivial, not-estimated, not-storage
+	Reason         string  `json:"reason,omitempty"`
+	Currency       string  `json:"currency"`
+	Confidence     string  `json:"confidence"`
+	Lines          []Line  `json:"lines"`
+	Now            float64 `json:"now"`            // charged as the command runs (operations, retrieval, network)
+	Committed      float64 `json:"committed"`      // minimum-duration storage the command commits to
+	Min            float64 `json:"min"`            // the cheapest case consistent with what gcost knows
+	Expected       float64 `json:"expected"`       // Now + Committed
+	Worst          float64 `json:"max"`            // the worst case gcost can see
+	MonthlyStorage float64 `json:"monthlyStorage"` // what the written data costs per month while kept
+	BigGap         bool    `json:"bigGap"`         // see bigGap
+	// Unresolved lists inputs gcost can't see: shell variables or commands, stdin, local sources
+	// that don't exist (yet). The expected total can't be known, so gcost gates on the worst case.
+	Unresolved []string `json:"unresolved,omitempty"`
+	// CountUnknown: the expected total leaves out a volume gcost couldn't count (objects under a
+	// prefix, an object's size), and the worst case assumes the most it can be.
+	CountUnknown       bool            `json:"countUnknown,omitempty"`
 	Unknowns           []string        `json:"unknowns"`
 	Assumptions        []string        `json:"assumptions"`
 	Warnings           []string        `json:"warnings,omitempty"`
@@ -73,12 +79,42 @@ type Bill struct {
 // Estimated reports whether gcost priced the command.
 func (b *Bill) Estimated() bool { return b.Kind == "estimated" }
 
-// Limit is the figure --max-cost compares: the worst case when confidence is low, else the expected total.
+// GateOnWorst reports when the expected total can't be trusted, so budget checks and limits use
+// the worst case: confidence is low, an input is unresolved, or an uncounted volume leaves a big
+// gap between expected and worst.
+func (b *Bill) GateOnWorst() bool {
+	return b.Confidence == Low || len(b.Unresolved) > 0 || b.CountUnknown && b.BigGap
+}
+
+// Limit is the figure --max-cost, GCOST_MAX and the budget compare: the worst case when
+// GateOnWorst, else the expected total.
 func (b *Bill) Limit() float64 {
-	if b.Confidence == Low {
+	if b.GateOnWorst() {
 		return b.Worst
 	}
 	return b.Expected
+}
+
+// UnresolvedText says what gcost can't see, for a prompt: "gcost can't see what `gs://$B/` and
+// `files` (not found) are". Empty when everything was resolved.
+func (b *Bill) UnresolvedText() string {
+	n := len(b.Unresolved)
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "gcost can't see what " + b.Unresolved[0] + " is"
+	}
+	return "gcost can't see what " + strings.Join(b.Unresolved[:n-1], ", ") + " and " + b.Unresolved[n-1] + " are"
+}
+
+func (b *Bill) unresolved(s string) {
+	for _, u := range b.Unresolved {
+		if u == s {
+			return
+		}
+	}
+	b.Unresolved = append(b.Unresolved, s)
 }
 
 func (b *Bill) add(l Line) {
@@ -133,6 +169,11 @@ func (b *Bill) finish() {
 	b.BigGap = bigGap(b.Expected, b.Worst)
 	if b.BigGap {
 		b.warn(fmt.Sprintf("BIG GAP: the worst case (%s) is far above the expected total (%s). Read the assumptions below before running this.", Money(b.Worst), Money(b.Expected)))
+	}
+	if len(b.Unresolved) > 0 {
+		b.lower(Low)
+		b.Confidence = Low
+		b.Warnings = append([]string{b.UnresolvedText() + ", so the expected total is unknown: gcost counts this command at its worst case."}, b.Warnings...)
 	}
 	if b.Unknowns == nil {
 		b.Unknowns = []string{}
