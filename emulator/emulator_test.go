@@ -649,14 +649,14 @@ func TestRemoveAndMove(t *testing.T) {
 		t.Logf("gcloud's managed-folder listing isn't in fake-gcs-server: %s", lastLine(r.stderr))
 	} else {
 		e.mustRun("rm -r", r)
+		e.compare("rm every object (25)", r, none())
 	}
-	e.compare("rm every object (25)", r, none())
 
 	e.object("rm", "photos/a.jpg", []byte("1"))
 	e.object("rm", "photos/b.jpg", []byte("2"))
 	r = e.run([]string{"--objects", "3", "--bytes", "4"}, "rm", "-r", "gs://rm/photos")
-	if deleteUnsupported(t, "rm", r) {
-		// covered in integration/
+	if deleteUnsupported(t, "rm -r prefix", r) {
+		return // covered in integration/
 	} else if r.code != 0 && strings.Contains(r.stderr, "managedFolders") {
 		t.Skipf("gcloud's managed-folder listing isn't in this emulator: %s", lastLine(r.stderr))
 	}
