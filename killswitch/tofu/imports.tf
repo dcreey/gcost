@@ -17,8 +17,8 @@ import {
 }
 
 import {
-  for_each = local.adopt_one
-  to       = google_billing_project_info.guard
+  for_each = var.adopt && !var.create_guard ? toset(["live"]) : toset([])
+  to       = google_billing_project_info.guard[0]
   id       = "projects/${var.guard}"
 }
 

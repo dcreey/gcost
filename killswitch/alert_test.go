@@ -72,13 +72,13 @@ func TestOneGroupPerReasonProjectAndMonth(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"killswitch.usage.p1":       "would switch off p1: p1 at 120% of its $10.00 budget ($12.00 this month: Cloud Run requests $12.00)",
-		"killswitch.at-50pct.p2":    "p2 at 95% of its $10.00 budget ($9.50 this month: Cloud Run requests $9.50)",
-		"killswitch.at-90pct.p2":    "p2 at 95% of its $10.00 budget ($9.50 this month: Cloud Run requests $9.50)",
-		"killswitch.at-50pct.p3":    "p3 at 60% of its $10.00 budget ($6.00 this month: Cloud Run requests $6.00)",
-		"killswitch.usage-total.p1": "would switch off p1: the listed projects at 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
-		"killswitch.usage-total.p2": "would switch off p2: the listed projects at 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
-		"killswitch.usage-total.p3": "would switch off p3: the listed projects at 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
+		"killswitch.usage.p1":       "would switch off p1: budget alert for p1: 120% of its $10.00 budget ($12.00 this month: Cloud Run requests $12.00)",
+		"killswitch.at-50pct.p2":    "budget alert for p2: 95% of its $10.00 budget ($9.50 this month: Cloud Run requests $9.50)",
+		"killswitch.at-90pct.p2":    "budget alert for p2: 95% of its $10.00 budget ($9.50 this month: Cloud Run requests $9.50)",
+		"killswitch.at-50pct.p3":    "budget alert for p3: 60% of its $10.00 budget ($6.00 this month: Cloud Run requests $6.00)",
+		"killswitch.usage-total.p1": "would switch off p1: budget alert for the total: 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
+		"killswitch.usage-total.p2": "would switch off p2: budget alert for the total: 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
+		"killswitch.usage-total.p3": "would switch off p3: budget alert for the total: 110% of the $25.00 total budget ($27.50 this month: p1 $12.00, p2 $9.50, p3 $6.00)",
 		"killswitch.budget.p3":      `would switch off p3: budget "gcost-killswitch: p3" at $10.50 of 10.00`,
 	}
 	for g, m := range want {
@@ -88,6 +88,30 @@ func TestOneGroupPerReasonProjectAndMonth(t *testing.T) {
 	}
 	if len(seen) != len(want) {
 		t.Errorf("groups: %v", seen)
+	}
+}
+
+// Error Reporting groups by the function name and the message's first three tokens, so the
+// first three words of every alert must not change with the figures.
+func TestAlertMessagesStartConstant(t *testing.T) {
+	first3 := func(m string) string { return strings.Join(strings.Fields(m)[:3], " ") }
+	var heads []string
+	for _, dollars := range []float64{5.2, 5.3, 12, 13} {
+		h, _, mon, logs := setupCheck(t, "dry-run", checkAt)
+		mon.values["p1"] = perHour(dollars)
+		h.Check()
+		for _, a := range alerts(t, logs.String()) {
+			if strings.HasPrefix(group(a), "killswitch.at-50pct.p1") || strings.HasPrefix(group(a), "killswitch.usage.p1") {
+				heads = append(heads, group(a)+" | "+first3(a["message"].(string)))
+			}
+		}
+	}
+	want := []string{
+		"killswitch.at-50pct.p1.2026-12 | budget alert for", "killswitch.at-50pct.p1.2026-12 | budget alert for",
+		"killswitch.usage.p1.2026-12 | would switch off", "killswitch.usage.p1.2026-12 | would switch off",
+	}
+	if strings.Join(heads, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s", strings.Join(heads, "\n"))
 	}
 }
 

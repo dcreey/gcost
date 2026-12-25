@@ -80,6 +80,26 @@ if [ -n "$rm_test" ]; then
 fi
 tests_hcl=$(printf '%s' "$tests" | sed 's/[^,][^,]*/"&"/g')
 
+mkdir -p "$dir"
+export TF_DATA_DIR="$dir/.terraform"
+tf() { tofu -chdir="$repo/killswitch/tofu" "$@"; }
+tf init -input=false -backend-config="path=$state" >/dev/null
+
+if [ "$action" != plan ] && [ ! -s "$state" ] && [ "$adopt" = false ] && [ "$fresh" = 0 ]; then
+	echo "No state at $state. If the kill switch is already set up (by gcloud), adopt it: killswitch/IMPORT.md (--adopt)." >&2
+	echo "If nothing is set up yet, add --fresh. Without either, apply could create a second set of budgets." >&2
+	exit 2
+fi
+[ "$adopt" = false ] || [ "$build" = 0 ] || { echo "--adopt imports the live image (--image); build after the import" >&2; exit 2; }
+
+set -- -input=true -var-file="$tfvars" -var="mode=$mode" -var="image=$image" -var="test_projects=[$tests_hcl]" -var="adopt=$adopt"
+
+if [ "$build" = 1 ] && [ "$action" = apply ] && [ ! -s "$state" ]; then
+	# A first setup: the build needs the guard project, its APIs and the image repository.
+	echo "First, what the build needs: the guard project, its billing link, the APIs and the image repository"
+	tf apply "$@" -target=google_project.guard -target=google_billing_project_info.guard \
+		-target=google_project_service.api -target=google_artifact_registry_repository.images
+fi
 if [ "$build" = 1 ]; then
 	guard=$(setting guard)
 	region=$(setting region)
@@ -94,20 +114,9 @@ if [ "$build" = 1 ]; then
 	(cd "$repo" && gcloud builds submit --project="$guard" --region="$region" \
 		--default-buckets-behavior=regional-user-owned-bucket \
 		--pack="image=$image,env=GOOGLE_BUILDABLE=./killswitch" --quiet .)
+	set -- "$@" -var="image=$image" # replaces the earlier image (the last -var wins)
 fi
 
-mkdir -p "$dir"
-export TF_DATA_DIR="$dir/.terraform"
-tf() { tofu -chdir="$repo/killswitch/tofu" "$@"; }
-tf init -input=false -backend-config="path=$state" >/dev/null
-
-if [ "$action" != plan ] && [ ! -s "$state" ] && [ "$adopt" = false ] && [ "$fresh" = 0 ]; then
-	echo "No state at $state. If the kill switch is already set up (by gcloud), adopt it: killswitch/IMPORT.md (--adopt)." >&2
-	echo "If nothing is set up yet, add --fresh. Without either, apply could create a second set of budgets." >&2
-	exit 2
-fi
-
-set -- -input=true -var-file="$tfvars" -var="mode=$mode" -var="image=$image" -var="test_projects=[$tests_hcl]" -var="adopt=$adopt"
 case $action in
 plan) tf plan "$@" ;;
 destroy) tf destroy "$@" ;;

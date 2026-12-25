@@ -108,6 +108,17 @@ run "armed_with_test_project_and_alerts" {
   }
 }
 
+run "created_guard_keeps_its_billing" {
+  command = plan
+  variables {
+    create_guard = true
+  }
+  assert {
+    condition     = google_project.guard[0].billing_account == "000000-000000-000000" && length(google_billing_project_info.guard) == 0 && google_project.guard[0].deletion_policy == "ABANDON"
+    error_message = "a created guard is linked by google_project itself and abandoned on destroy"
+  }
+}
+
 run "percent_of_100_refused" {
   command = plan
   variables {

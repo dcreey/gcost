@@ -218,8 +218,42 @@ func TestWrapperBuild(t *testing.T) {
 	if m == nil {
 		t.Fatalf("build: %s", c[0])
 	}
-	if !strings.Contains(c[1], " plan ") || !strings.Contains(c[1], "-var=image="+m[1]+" ") {
-		t.Fatalf("the plan doesn't use the built image: %s", c[1])
+	if !strings.Contains(c[1], " plan ") || !strings.HasSuffix(c[1], "-var=image="+m[1]+" |TF_DATA_DIR="+filepath.Join(s.dir, "cfg/gcost/killswitch/.terraform")) {
+		t.Fatalf("the plan doesn't use the built image (the last -var wins): %s", c[1])
+	}
+}
+
+// A first setup with --build: what the build needs first (targeted), then the build, then the
+// rest with the new image.
+func TestWrapperFreshBuild(t *testing.T) {
+	s := newSandbox(t)
+	out, err := s.run("apply", "--fresh", "--build")
+	if err != nil {
+		t.Fatal(err, out)
+	}
+	c := s.calls()
+	if len(c) != 3 || !strings.Contains(c[0], " apply ") ||
+		!strings.Contains(c[0], "-target=google_project.guard -target=google_billing_project_info.guard -target=google_project_service.api -target=google_artifact_registry_repository.images") ||
+		!strings.HasPrefix(c[1], "gcloud builds submit ") || !strings.Contains(c[2], " apply ") || strings.Contains(c[2], "-target") ||
+		!strings.Contains(c[2], "-var=image=us-central1-docker.pkg.dev/guard-p/") {
+		t.Fatalf("%q", c)
+	}
+	// With state, --build is just build then apply.
+	os.Remove(filepath.Join(s.dir, "log"))
+	s.run("apply", "--build")
+	if c := s.calls(); len(c) != 2 || !strings.HasPrefix(c[0], "gcloud builds submit ") {
+		t.Fatalf("%q", c)
+	}
+}
+
+// Refusals come before anything is built or uploaded.
+func TestWrapperRefusesBeforeBuilding(t *testing.T) {
+	s := newSandbox(t)
+	if out, err := s.run("apply", "--build"); err == nil || !strings.Contains(out, "No state") || len(s.calls()) != 0 {
+		t.Fatalf("%v %s %q", err, out, s.calls())
+	}
+	if out, err := s.run("apply", "--adopt", "--build"); err == nil || !strings.Contains(out, "build after the import") || len(s.calls()) != 0 {
+		t.Fatalf("%v %s %q", err, out, s.calls())
 	}
 }
 
@@ -346,6 +380,14 @@ func TestTofuSafetyRules(t *testing.T) {
 	}
 	if !strings.Contains(src, `roles      = ["roles/billing.projectManager", "roles/browser", "roles/monitoring.viewer"]`) {
 		t.Error("project roles changed: update README, Permissions, and this test")
+	}
+	// The guard project keeps its billing link: google_project.billing_account isn't computed,
+	// so leaving it out would plan an unlink.
+	if g := rs["google_project.guard"]; !strings.Contains(g, "billing_account = var.billing_account") || !strings.Contains(g, `deletion_policy = "ABANDON"`) {
+		t.Errorf("google_project.guard must set billing_account and be abandoned on destroy: %s", g)
+	}
+	if g := rs["google_billing_project_info.guard"]; !strings.Contains(g, `deletion_policy = "ABANDON"`) || !strings.Contains(g, "count           = var.create_guard ? 0 : 1") {
+		t.Errorf("google_billing_project_info.guard: %s", g)
 	}
 	// Disabling an API on destroy could break other things in the guard project.
 	for name, body := range rs {

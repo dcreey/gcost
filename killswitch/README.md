@@ -16,7 +16,7 @@ Two triggers, one action:
      - for a project's own budget, that project;
      - for the total budget, every listed project.
 2. **The usage check.** Cloud Scheduler calls the service at `/check` every 15 minutes (`check_interval`). It reads Cloud Monitoring usage metrics for each listed project. These lag minutes, not hours. It prices them with gcost's own price data into one number per project, the **month-to-date estimate**, and also adds them up for the total budget. That number is the only thing it acts on:
-   - **Alerts:** the first time an estimate crosses one of `alert_percents` (default `[50]`; `ALERT_PERCENTS` on the service), it sends an Error Reporting alert, e.g. `project-a at 52% of its $10.00 budget ($5.20 this month: storage requests $5.10, …)`. This happens once a month per project and percentage, and likewise for the total budget.
+   - **Alerts:** the first time an estimate crosses one of `alert_percents` (default `[50]`; `ALERT_PERCENTS` on the service), it sends an Error Reporting alert, e.g. `budget alert for project-a: 52% of its $10.00 budget ($5.20 this month: storage requests $5.10, …)`. This happens once a month per project and percentage, and likewise for the total budget.
    - **At 100%:** it switches billing off, the same as the budget handler. For a project's budget it switches off that project; for the total, every listed project. In dry-run it alerts `would switch off …` instead.
 
    **One query per metric per project.** Each check asks for the month so far, from the start of the month (Pacific time) to now, in hourly points. The points are summed across resources and kept apart only where prices differ: storage method and machine type.
@@ -44,6 +44,12 @@ Two triggers, one action:
 
 **`KILL_MODE`.** `dry-run` (the default, and the first deploy) only logs and alerts `would switch off`. Run `setup.sh apply --arm` to make it act, and `apply --disarm` to go back.
 
+**Before arming, check the month so far.** Month to date never falls within a month, and the check acts on it.
+- **Already over a budget:** a project's estimate at or past 100% when you arm is unlinked at the next check. A total at or past 100% unlinks every listed project.
+- **Re-linking mid-month:** a project you re-link is unlinked again within 15 minutes, unless you disarm or raise its budget first.
+- **The estimate runs high:** it leaves out free tiers and uses the dearest prices. Compare a few days of dry-run estimates with the actual bill before arming.
+- **December 2026:** the 23 Dec writes alone estimate at about $69 (685,682 × $0.0001). That's over the project's $10 and the $25 total. So in December, the first check after rollout alerts `would switch off` for that project and, through the total, for all 8 (about 9 emails). Arming in December would unlink all 8.
+
 **Errors.**
 - A malformed message, a budget that isn't the kill switch's, a notification for another month, or a 403 is logged and acknowledged, because retrying can't fix any of them.
 - A 429 or 5xx from the Billing API returns 503, so Pub/Sub retries. After 5 tries the message goes to a dead-letter topic, kept 7 days.
@@ -53,16 +59,19 @@ Two triggers, one action:
 
 When a month-to-date estimate first crosses one of `alert_percents`, or the service **would** switch a project off (dry-run), **does** switch one off (armed), or **fails** to switch one off while armed, it writes an alert to stderr that Error Reporting picks up. The alert is a structured log entry at severity `ERROR`, typed as a [`ReportedErrorEvent`](https://docs.cloud.google.com/error-reporting/docs/formatting-error-messages) with `serviceContext.service: killswitch`. Messages look like:
 
-- `P at 52% of its $10.00 budget ($5.20 this month: storage requests $5.10, Cloud Run requests $0.10)`
-- `would switch off P: P at 103% of its $10.00 budget ($10.34 this month: storage requests $10.34)`
-- `would switch off P: the listed projects at 101% of the $25.00 total budget ($25.20 this month: P $14.00, Q $11.20)`
+- `budget alert for P: 52% of its $10.00 budget ($5.20 this month: storage requests $5.10, Cloud Run requests $0.10)`
+- `would switch off P: budget alert for P: 103% of its $10.00 budget ($10.34 this month: storage requests $10.34)`
+- `would switch off P: budget alert for the total: 101% of the $25.00 total budget ($25.20 this month: P $14.00, Q $11.20)`
+
+Every message starts with three words that don't change ("budget alert for", "would switch off", "switched off P:"), because Error Reporting groups by the first three tokens as well as the function name.
 - `switched off P: budget "gcost-killswitch: P" at $10.20 of 10.00`
 - `couldn't switch off P: HTTP 403 …`
 
 **Groups.** Error Reporting groups an event without a stack trace by the first three words of its message and its function name ([grouping](https://docs.cloud.google.com/error-reporting/docs/grouping-errors)). Each reason, project and month gets its own function name in `context.reportLocation`, e.g. `killswitch.at-50pct.P.2026-12`, `killswitch.usage.P.2026-12`, `killswitch.usage-total.P.2026-12`, `killswitch.budget.P.2026-12` or `killswitch.unlink-failed.P.2026-12`. So each one alerts on its own, and a new month is a new group that emails again. Switching from dry-run to armed starts new groups, because "switched off" isn't "would switch off".
 
 **When you're told.** Error Reporting [notifies](https://docs.cloud.google.com/error-reporting/docs/notifications) only when a group is **new**, or when a group you marked **Resolved** gets another event. Another event in an open group adds to its count, but nobody is told.
-- **Re-arming an alert:** once you've dealt with a project, mark its group Resolved. The next trigger then alerts again.
+- **Don't resolve the check's alerts:** leave the group open, or mute it. A month-to-date estimate stays over its threshold for the rest of the month, so a resolved group reopens at the next instance's first check and emails again. The month in the group's name re-arms it next month.
+- **Do resolve** a budget-handler or unlink-failed group once you've dealt with it, if you want the next one in that month to email.
 - **Muted groups** never notify.
 - **Rate limit:** at most 20 notifications per project an hour; after that they're silenced for 6 hours.
 
@@ -96,6 +105,8 @@ When a month-to-date estimate first crosses one of `alert_percents`, or the serv
 gcloud billing projects link PROJECT_ID --billing-account=BILLING_ACCOUNT
 ```
 
+If the service is armed and the month's estimate is still over the budget, disarm it (or raise the budget) first, or the next check unlinks the project again.
+
 Services don't always come back by themselves. Google says recovery "requires manual configuration". Check each one: redeploy Cloud Run, start VMs, re-enable scheduled jobs.
 
 ## Set it up
@@ -123,8 +134,9 @@ alert_email     = "you@example.com"       # optional: Error Reporting emails
 **State** stays on your machine in `~/.config/gcost/killswitch/`: `terraform.tfstate`, OpenTofu's working files, and `wrapper.tfvars.json`. The wrapper remembers mode, image and test projects there after each successful apply.
 
 ```sh
-sh killswitch/setup.sh --build                      # build the image; prints the plan
-sh killswitch/setup.sh apply --fresh --build        # first setup, in dry-run (OpenTofu asks before changing anything)
+sh killswitch/setup.sh apply --fresh --build        # first setup, in dry-run: the guard project, APIs and image
+                                                    # repository first, then the build, then the rest (OpenTofu asks each time)
+sh killswitch/setup.sh                              # later: read the plan (the default action)
 gcloud run services logs read killswitch --region=us-central1 --project=gcost-killswitch-guard
 sh killswitch/setup.sh apply --arm                  # when the logs look right
 sh killswitch/setup.sh apply --test THROWAWAY       # a $0.01 budget on a throwaway project, to watch it fire

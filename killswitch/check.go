@@ -365,7 +365,9 @@ func (h *Handler) Check() error {
 		}
 		b := h.Checks.Budget[p]
 		f := map[string]any{"project": p, "mode": h.Mode, "monthToDate": mtd, "budget": b, "ratesChecked": RatesChecked}
-		desc := fmt.Sprintf("%s at %.0f%% of its $%.2f budget ($%.2f this month: %s)", p, mtd.Total/b*100, b, mtd.Total, breakdown(mtd.ByMetric))
+		// Messages start with three constant words: Error Reporting groups by the first three
+		// tokens and the function name, so the changing percentage must come later.
+		desc := fmt.Sprintf("budget alert for %s: %.0f%% of its $%.2f budget ($%.2f this month: %s)", p, mtd.Total/b*100, b, mtd.Total, breakdown(mtd.ByMetric))
 		if h.overBudget(p, mtd.Total, b, desc, ReasonUsage, []string{p}, f) {
 			transient = true
 		}
@@ -373,7 +375,7 @@ func (h *Handler) Check() error {
 	if h.Checks.Total > 0 && len(targets) > 0 {
 		b := h.Checks.Total
 		f := map[string]any{"project": "total", "mode": h.Mode, "monthToDate": total, "budget": b, "ratesChecked": RatesChecked}
-		desc := fmt.Sprintf("the listed projects at %.0f%% of the $%.2f total budget ($%.2f this month: %s)", total.Total/b*100, b, total.Total, projectList(total.ByMetric))
+		desc := fmt.Sprintf("budget alert for the total: %.0f%% of the $%.2f total budget ($%.2f this month: %s)", total.Total/b*100, b, total.Total, projectList(total.ByMetric))
 		if h.overBudget("total", total.Total, b, desc, ReasonUsageTotal, targets, f) {
 			transient = true
 		}

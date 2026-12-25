@@ -62,8 +62,14 @@ resource "google_project" "guard" {
   count      = var.create_guard ? 1 : 0
   project_id = var.guard
   name       = "gcost kill switch"
-  # destroy leaves the project; delete it yourself (recoverable for 30 days).
+  # The billing link is set here (not optional-and-computed: leaving it out would unlink it).
+  billing_account = var.billing_account
+  # destroy leaves the project and its billing link; delete it yourself (recoverable for 30 days).
   deletion_policy = "ABANDON"
+  lifecycle {
+    # Where gcloud put it (an organization or folder, if any) isn't this configuration's to move.
+    ignore_changes = [org_id, folder_id]
+  }
 }
 
 data "google_project" "guard" {
@@ -71,12 +77,13 @@ data "google_project" "guard" {
   project_id = var.guard
 }
 
+# A guard that existed before: link it (google_project links one this configuration creates).
 resource "google_billing_project_info" "guard" {
+  count           = var.create_guard ? 0 : 1
   project         = var.guard
   billing_account = var.billing_account
-  # A guard that existed before stays linked after destroy.
-  deletion_policy = var.create_guard ? "DELETE" : "ABANDON"
-  depends_on      = [google_project.guard]
+  # It stays linked after destroy.
+  deletion_policy = "ABANDON"
 }
 
 resource "google_project_service" "api" {
@@ -84,7 +91,7 @@ resource "google_project_service" "api" {
   project            = var.guard
   service            = each.key
   disable_on_destroy = false
-  depends_on         = [google_billing_project_info.guard]
+  depends_on         = [google_project.guard, google_billing_project_info.guard]
 }
 
 # --- Identities and grants ---
@@ -226,7 +233,9 @@ resource "google_cloud_run_v2_service" "killswitch" {
       error_message = "No image: run setup.sh --build (or, when adopting, --image with the live image)."
     }
     # Set by gcloud's source deploys and the console, not by this configuration.
-    ignore_changes = [client, client_version, build_config, annotations, labels, template[0].annotations, template[0].labels]
+    # The container's name and startup CPU boost are what gcloud's source deploy chose.
+    ignore_changes = [client, client_version, build_config, annotations, labels, template[0].annotations, template[0].labels,
+    template[0].containers[0].name, template[0].containers[0].resources[0].startup_cpu_boost]
   }
   depends_on = [google_artifact_registry_repository.images]
 }
