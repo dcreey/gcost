@@ -13,6 +13,43 @@ type Found struct {
 	Runs  int      // how many times it runs: 1 outside loops, the length of a literal list, 0 when unknown
 	Item  string   // the first item of a literal for-list, and the loop variable, to estimate one run
 	Var   string
+	// Dir is where an earlier `cd` in the same line left the shell, as written ("" if none):
+	// absolute, relative to the line's starting directory, or starting with ~. DirUnknown is set
+	// instead, to the cd as written, when gcost can't tell (cd $D, cd -, a cd in a loop,
+	// condition or pipeline): then relative local paths can't be found.
+	Dir        string
+	DirUnknown string
+}
+
+// where is the scan's idea of the shell's directory.
+type where struct{ dir, unknown string }
+
+// cd follows one cd (or pushd/popd) command.
+func (w where) cd(args []string, uncertain bool) where {
+	cmd := args[0]
+	args = args[1:]
+	for len(args) > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "-e" || args[0] == "-@" || args[0] == "--") {
+		args = args[1:]
+	}
+	written := strings.Join(append([]string{cmd}, args...), " ")
+	if uncertain || cmd == "popd" {
+		return where{unknown: written}
+	}
+	target := "~"
+	if len(args) > 0 {
+		target = args[0]
+	}
+	switch {
+	case target == "-" || strings.ContainsAny(target, "$`*?["):
+		return where{unknown: written}
+	case strings.HasPrefix(target, "/") || target == "~" || strings.HasPrefix(target, "~/"):
+		return where{dir: target}
+	case w.unknown != "":
+		return w // relative to a directory gcost doesn't know
+	case w.dir == "":
+		return where{dir: target}
+	}
+	return where{dir: strings.TrimSuffix(w.dir, "/") + "/" + target}
 }
 
 // Scan finds gcloud storage commands in a shell line, including those inside for/while/until
@@ -22,7 +59,16 @@ func Scan(line string) []Found {
 	var out []Found
 	var stack []frame
 	var next *frame // a loop header seen, waiting for its `do`
-	for _, w := range SplitShell(line) {
+	var at where
+	var saved []where // directories to return to when a subshell or command substitution ends
+	ifs := 0          // open if blocks
+	prevEnd := ""
+	segs := Segments(line)
+	for _, seg := range segs {
+		w, end := seg.Words, seg.End
+		at, saved = subshell(prevEnd, at, saved) // entering or leaving ( ... ) after the last segment
+		prev := prevEnd
+		prevEnd = end
 		for len(w) > 0 {
 			switch w[0] {
 			case "do":
@@ -40,7 +86,15 @@ func Scan(line string) []Found {
 				}
 				w = nil
 				continue
-			case "then", "else", "elif", "{", "}", "!", "if":
+			case "if":
+				ifs++
+				w = w[1:]
+				continue
+			case "fi":
+				ifs = max(ifs-1, 0)
+				w = w[1:]
+				continue
+			case "then", "else", "elif", "{", "}", "!":
 				w = w[1:]
 				continue
 			}
@@ -48,6 +102,12 @@ func Scan(line string) []Found {
 		}
 		w = stripPrefixes(w)
 		if len(w) == 0 {
+			continue
+		}
+		if w[0] == "cd" || w[0] == "pushd" || w[0] == "popd" {
+			// A cd in a loop, an if, after || or in a pipeline may or may not happen.
+			uncertain := len(stack) > 0 || next != nil || ifs > 0 || prev == "||" || prev == "|" || end == "|" || end == "|&" || end == "&"
+			at = at.cd(w, uncertain)
 			continue
 		}
 		switch w[0] {
@@ -75,9 +135,23 @@ func Scan(line string) []Found {
 		if tool == "gsutil" && loop == "" {
 			continue // gsutil isn't estimated; only its loops are flagged
 		}
-		out = append(out, Found{Words: cmd, Tool: tool, Loop: loop, Runs: runs, Item: item, Var: v})
+		out = append(out, Found{Words: cmd, Tool: tool, Loop: loop, Runs: runs, Item: item, Var: v, Dir: at.dir, DirUnknown: at.unknown})
 	}
 	return out
+}
+
+// subshell keeps a cd inside ( ... ) or $( ... ) from leaking out: a segment ending in "("
+// saves the directory for after the matching ")", which restores it.
+func subshell(end string, at where, saved []where) (where, []where) {
+	switch end {
+	case "(":
+		saved = append(saved, at)
+	case ")":
+		if n := len(saved); n > 0 {
+			at, saved = saved[n-1], saved[:n-1]
+		}
+	}
+	return at, saved
 }
 
 // frame is a loop the scan is inside.
@@ -98,7 +172,7 @@ func stripPrefixes(w []string) []string {
 }
 
 // forHeader reads `for VAR in a b c`. The count is known only for a literal list: no $, backtick,
-// glob or command substitution (SplitShell cuts `$(...)` apart, leaving a bare `$`). {1..20} counts.
+// glob or command substitution. {1..20} counts.
 func forHeader(w []string) frame {
 	f := frame{kind: "for"}
 	if len(w) < 3 || w[2] != "in" {

@@ -263,25 +263,109 @@ func HasWildcard(s string) bool { return strings.ContainsAny(s, "*?[") }
 
 // SplitShell splits a shell command line into commands separated by ;, &&, || and |,
 // each a list of words with quotes removed. It is enough to find gcloud storage commands
-// in what an agent runs; it doesn't expand variables or globs.
+// in what an agent runs; it doesn't expand variables or globs. Redirections (> log, 2>&1, < in)
+// are dropped with their targets. A command substitution, $(...) or `...`, stays inside its word
+// as written (so the word still shows gcost can't know it), and the commands inside it are
+// returned too, before the command that holds them.
 func SplitShell(line string) [][]string {
-	var cmds [][]string
-	var words []string
+	var out [][]string
+	for _, s := range Segments(line) {
+		if len(s.Words) > 0 {
+			out = append(out, s.Words)
+		}
+	}
+	return out
+}
+
+// Segment is one simple command of a shell line and the operator that ends it: ";", "\n",
+// "&&", "||", "|", "&", "(" or ")". A command substitution's commands come as their own
+// segments between an empty "(" segment and an empty ")" segment, like a subshell.
+type Segment struct {
+	Words []string
+	End   string
+}
+
+// Segments splits a shell line into simple commands, keeping the operators between them.
+func Segments(line string) []Segment {
+	var segs []Segment
+	var words, inner []string
 	var cur strings.Builder
-	inWord := false
+	inWord, skip := false, false
 	flushWord := func() {
 		if inWord {
-			words = append(words, cur.String())
+			if skip {
+				skip = false // a redirection's target
+			} else {
+				words = append(words, cur.String())
+			}
 			cur.Reset()
 			inWord = false
 		}
 	}
-	flushCmd := func() {
+	flushCmd := func(end string) {
 		flushWord()
-		if len(words) > 0 {
-			cmds = append(cmds, words)
+		skip = false
+		for _, in := range inner {
+			segs = append(segs, Segment{End: "("})
+			segs = append(segs, Segments(in)...)
+			segs = append(segs, Segment{End: ")"})
 		}
+		inner = nil
+		segs = append(segs, Segment{Words: words, End: end})
 		words = nil
+	}
+	// subst copies a $(...), ${...} or `...` starting at i into the word as written, notes the
+	// commands inside, and returns the index of its last byte.
+	subst := func(i int) int {
+		start := i
+		switch {
+		case line[i] == '`':
+			j := i + 1
+			for ; j < len(line) && line[j] != '`'; j++ {
+				if line[j] == '\\' {
+					j++
+				}
+			}
+			end := min(j, len(line)-1)
+			inner = append(inner, line[i+1:min(j, len(line))])
+			cur.WriteString(line[start : end+1])
+			return end
+		case strings.HasPrefix(line[i:], "${"):
+			j := strings.IndexByte(line[i:], '}')
+			if j < 0 {
+				j = len(line) - i - 1
+			}
+			cur.WriteString(line[i : i+j+1])
+			return i + j
+		}
+		// $( ... ): find the matching parenthesis, skipping quotes.
+		depth := 0
+		j := i + 1
+		for ; j < len(line); j++ {
+			switch line[j] {
+			case '\\':
+				j++
+			case '\'':
+				if k := strings.IndexByte(line[j+1:], '\''); k >= 0 {
+					j += k + 1
+				}
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+		end := min(j, len(line)-1)
+		body := line[i+2 : max(min(j, len(line)), i+2)]
+		inner = append(inner, strings.TrimSuffix(strings.TrimPrefix(body, "("), ")")) // $((...)) is arithmetic; scanning it is harmless
+		cur.WriteString(line[start : end+1])
+		return end
+	}
+	isSubst := func(i int) bool {
+		return line[i] == '`' || line[i] == '$' && i+1 < len(line) && (line[i+1] == '(' || line[i+1] == '{')
 	}
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
@@ -297,10 +381,15 @@ func SplitShell(line string) [][]string {
 		case ch == '"':
 			inWord = true
 			for i++; i < len(line) && line[i] != '"'; i++ {
-				if line[i] == '\\' && i+1 < len(line) {
+				switch {
+				case line[i] == '\\' && i+1 < len(line):
 					i++
+					cur.WriteByte(line[i])
+				case isSubst(i):
+					i = subst(i)
+				default:
+					cur.WriteByte(line[i])
 				}
-				cur.WriteByte(line[i])
 			}
 		case ch == '\\' && i+1 < len(line):
 			i++
@@ -308,8 +397,33 @@ func SplitShell(line string) [][]string {
 				cur.WriteByte(line[i])
 				inWord = true
 			}
-		case ch == ';' || ch == '\n' || ch == '|' || ch == '&' || ch == '(' || ch == ')':
-			flushCmd()
+		case isSubst(i):
+			i = subst(i)
+			inWord = true
+		case ch == '>' || ch == '<' || ch == '&' && i+1 < len(line) && line[i+1] == '>':
+			// A redirection: drop a file-descriptor number written just before it, the operator
+			// (>, >>, >|, >&, <, <<, <<<, <&, <>, &>, &>>) and its target.
+			if inWord && isDigits(cur.String()) {
+				cur.Reset()
+				inWord = false
+			}
+			flushWord()
+			for i+1 < len(line) && strings.IndexByte("<>|&", line[i+1]) >= 0 {
+				if line[i+1] == '&' && line[i] == '&' || line[i+1] == '|' && line[i] != '>' {
+					break
+				}
+				i++
+			}
+			skip = true
+		case ch == ';' || ch == '\n' || ch == '(' || ch == ')':
+			flushCmd(string(ch))
+		case ch == '|' || ch == '&':
+			end := string(ch)
+			if i+1 < len(line) && (line[i+1] == ch || ch == '|' && line[i+1] == '&') {
+				end += string(line[i+1])
+				i++
+			}
+			flushCmd(end)
 		case ch == ' ' || ch == '\t':
 			flushWord()
 		default:
@@ -317,8 +431,26 @@ func SplitShell(line string) [][]string {
 			inWord = true
 		}
 	}
-	flushCmd()
-	return cmds
+	flushCmd(";")
+	var out []Segment
+	for _, s := range segs {
+		if len(s.Words) > 0 || s.End != ";" && s.End != "\n" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // FindStorageCommands returns the gcloud storage commands in a shell line (after any leading
