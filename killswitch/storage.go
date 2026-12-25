@@ -31,6 +31,7 @@ var monitoringMethods = map[string]string{
 	"UpdateObjectMetadata": "storage.objects.patch",
 	"CopyObject":           "storage.objects.copy",
 	"RewriteObject":        "storage.objects.rewrite",
+	"RewriteObject.To":     "storage.objects.rewrite", // seen live; .From is the same request's source, left to "other" (over-priced, never under)
 	"ComposeObject":        "storage.objects.compose",
 	"MoveObject":           "storage.objects.move",
 	"RestoreObject":        "storage.objects.restore",
@@ -39,10 +40,12 @@ var monitoringMethods = map[string]string{
 	"UpdateBucketMetadata": "storage.buckets.patch",
 	"CreateBucket":         "storage.buckets.insert",
 	"SetBucketIamPolicy":   "storage.buckets.setIamPolicy",
+	"SetIamPolicy":         "storage.buckets.setIamPolicy", // the name seen live (Dec 2026)
 	"ReadObject":           "storage.objects.get",
 	"GetObjectMetadata":    "storage.objects.get",
 	"GetBucketMetadata":    "storage.buckets.get",
 	"GetBucketIamPolicy":   "storage.buckets.getIamPolicy",
+	"GetIamPolicy":         "storage.buckets.getIamPolicy", // the name seen live (Dec 2026)
 	"DeleteObject":         "storage.objects.delete",
 	"DeleteBucket":         "storage.buckets.delete",
 }
