@@ -118,6 +118,31 @@ func TestLookupsAreConstant(t *testing.T) {
 		t.Errorf("20 buckets: %d bucket describes, want at most %d", buckets, estimate.MaxBucketLookups)
 	}
 	t.Logf("rm across 20 buckets: %d gcloud calls %v, %d Monitoring requests", len(c.gcloud), c.gcloud, c.monitoring)
+
+	// BigQuery: one dry run per query, however big the table or long the query; none for the
+	// rest. Never a list, never another subcommand.
+	e = newEnv(t)
+	e.dryRun("5000000000000000") // 5 PB
+	for _, line := range []string{"bq query 'SELECT * FROM a JOIN b JOIN c'", "bq ls -n 100000", "bq head -n 1000000 d.t", "bq load d.t gs://x/*.csv"} {
+		before := len(e.log())
+		e.estimate(strings.Fields(strings.ReplaceAll(line, "'", ""))...)
+		calls := e.log()[before:]
+		want := 0
+		if strings.HasPrefix(line, "bq query") {
+			want = 1
+		}
+		if len(calls) != want || want == 1 && !strings.Contains(calls[0], " query --dry_run ") {
+			t.Errorf("%s: %q", line, calls)
+		}
+	}
+	// Cached: the same query again makes no call.
+	e.vars["GCOST_CACHE_TTL"] = "24h"
+	e.estimate("bq", "query", "SELECT 9")
+	n := len(e.log())
+	e.estimate("bq", "query", "SELECT 9")
+	if len(e.log()) != n {
+		t.Errorf("a cached dry run ran again: %q", e.log()[n:])
+	}
 }
 
 // With the cache on, a second identical estimate within the TTL makes no gcloud call and no

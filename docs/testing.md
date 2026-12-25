@@ -20,14 +20,16 @@ There's a test for every fallback path in `internal/estimate/estimate_test.go`:
 
 `integration/` runs the built `gcost` binary through its own entry points: the wrapper, `gcost hook` and `gcost hook --post` with Claude Code's hook JSON, `gcost mcp` over stdio, `gcost spend` and `--json`. They use:
 
-- `integration/fakegcloud`, a fake `gcloud` built when the tests start and put alone on `PATH` (also linked as `gsutil`). It answers bucket and object describes and `config list` from per-test files, logs every call, and exits with a scripted code for the person's own commands. For the wrapper tests it can also save stdin, sleep and record the signal that stops it.
+- `integration/fakegcloud`, a fake `gcloud` built when the tests start and put alone on `PATH` (also linked as `gsutil` and `bq`). It answers bucket and object describes, `config list` and `bq query --dry_run` from per-test files, logs every call, and exits with a scripted code for the person's own commands. For the wrapper tests it can also save stdin, sleep and record the signal that stops it.
 - A fake Cloud Monitoring server on 127.0.0.1 (`GCOST_MONITORING_URL`).
 - A temporary `GCOST_HOME` and a fixed clock (`GCOST_NOW`).
+- A tripwire, so nothing can reach Google: `HTTPS_PROXY`/`HTTP_PROXY` point at a closed local port, `CLOUDSDK_CONFIG` is an empty folder, and `GCOST_GCLOUD`/`GCOST_BQ` name the fakes. No BigQuery emulator answers dry runs, so the fake is the only stand-in.
 
 They cover:
 
 - every op gcost prices, with totals worked out by hand from `data/prices.json`: uploads in every storage class and location type; downloads, bucket-to-bucket copies, rsync with and without `-d`, mv, rm with early delete in Nearline, Coldline and Archive, ls, du, cat with egress to the internet and APAC, class changes, compose, and a trivial `buckets create`
 - many 10¢ commands adding up past a $1 budget, in the wrapper and the hook
+- BigQuery (`integration/bq_test.go`) through the wrapper, the hook (with the wrapper and without) and MCP: free commands pass with no lookup, a query makes exactly one dry run and counts, a 2 TB query asks and an approval runs it once, stdin, `load`, `shell` and reservations ask, a failed dry run and an answer that wasn't a dry run ask, and every call gcost made was its allowed dry run
 - holds: a hold counts at once; `gcost estimate`, `gcost confirmed` and `gcost cancel`; a denied command's hold (pre hook, no post) expiring after 15 minutes; 3 unconfirmed holds making the hook ask; failed runs counting; pure estimates (`--no-hold`) never counting; old `pending` records migrating
 - parallel `gcost estimate` processes near the limit: only as many holds as fit
 - windows rolling over and session limits

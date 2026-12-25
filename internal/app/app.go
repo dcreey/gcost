@@ -16,6 +16,7 @@ import (
 	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/parse"
 	"github.com/dcreey/gcost/internal/pricing"
+	"github.com/dcreey/gcost/internal/rates"
 	"github.com/dcreey/gcost/internal/rules"
 )
 
@@ -199,6 +200,9 @@ func parseCount(s string) (int64, error) {
 
 // Estimate parses a gcloud storage command line and prices it.
 func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.Command, error) {
+	if IsBQ(argv) {
+		return estimateBQ(argv, f, src)
+	}
 	cmd, err := parse.Parse(argv)
 	if err != nil {
 		return nil, nil, err
@@ -211,16 +215,7 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 	if err != nil {
 		return nil, nil, err
 	}
-	var cache *facts.Cached
-	if src == nil {
-		src = facts.NewLive()
-		if f.CacheTTL > 0 && !f.Ov.NoLookup {
-			if dir, err := CacheDir(); err == nil {
-				cache = &facts.Cached{Inner: src, Dir: dir, TTL: f.CacheTTL, Refresh: f.Refresh, Now: ledger.Clock}
-				src = cache
-			}
-		}
-	}
+	src, cache := source(f, src)
 	e := estimate.New(p, o, src, f.Ov)
 	e.Now = ledger.Clock() // GCOST_NOW in the integration tests, else the time now
 	b := e.Estimate(cmd)
@@ -238,6 +233,40 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 		b.PricesSource += " (built into gcost " + Version + ")"
 	}
 	return b, cmd, nil
+}
+
+// source is the live lookups, cached, unless the caller gave one.
+func source(f Flags, src facts.Source) (facts.Source, *facts.Cached) {
+	if src != nil {
+		return src, nil
+	}
+	src = facts.NewLive()
+	if f.CacheTTL > 0 && !f.Ov.NoLookup {
+		if dir, err := CacheDir(); err == nil {
+			c := &facts.Cached{Inner: src, Dir: dir, TTL: f.CacheTTL, Refresh: f.Refresh, Now: ledger.Clock}
+			return c, c
+		}
+	}
+	return src, nil
+}
+
+// IsBQ reports a bq command.
+func IsBQ(argv []string) bool {
+	return len(argv) > 0 && (argv[0] == "bq" || strings.HasSuffix(argv[0], "/bq"))
+}
+
+// estimateBQ prices a bq command. Free and unpriced ones return at once, without reading prices.
+func estimateBQ(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.Command, error) {
+	if k := estimate.BQKind(argv); k == "free" || k == "unpriced" || f.Ov.NoLookup && k == "query" {
+		return (&estimate.Estimator{}).BigQuery(argv, &rates.Table{}), nil, nil
+	}
+	rt, err := rates.Load()
+	if err != nil {
+		return nil, nil, err
+	}
+	src, _ = source(f, src)
+	e := &estimate.Estimator{F: src, Now: ledger.Clock()}
+	return e.BigQuery(argv, rt), nil, nil
 }
 
 // Charge is what a command counts as in the ledger: its expected and worst cost. A command gcost
@@ -295,5 +324,17 @@ func GcloudArgs(rest []string, storage bool) []string {
 // same whether it came through the wrapper, the hook or the MCP server, so an approval given for
 // it in one place is found in another.
 func Canonical(words []string) string {
+	if IsBQ(words) {
+		return ledger.Redact(strings.Join(append([]string{"bq"}, words[1:]...), " "))
+	}
 	return ledger.Redact(strings.Join(append([]string{"gcloud"}, GcloudArgs(words, true)...), " "))
+}
+
+// Key is Canonical plus what the bill says an approval must also match (a query's project,
+// location and text): a hold or approval for one doesn't cover the other.
+func Key(words []string, b *estimate.Bill) string {
+	if b != nil && b.Key != "" {
+		return Canonical(words) + " [" + b.Key + "]"
+	}
+	return Canonical(words)
 }

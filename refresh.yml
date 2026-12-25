@@ -45,3 +45,14 @@
   est_time: 1h
   est_cost: "$0.01 or less (a $0.01 budget on a throwaway project)"
   confirm: "Which throwaway project to use, and whether the service is armed"
+
+- id: rates-update
+  what: "Update BigQuery and resource prices (data/rates.json) from the Cloud Billing Catalog API"
+  why_manual: "No workflow fetches them yet; the generator needs the owner's gcloud login"
+  schedule: { monthly: 5 }
+  lead_days: 7
+  who: owner+agent
+  agent_prompt: "In ~/dev/gcost, ask the owner first, then run go run ./tools/fetchprices -rates (the Cloud Billing Catalog API is free to call). Check the keys it says no SKU matched, compare a few rates with cloud.google.com/bigquery/pricing, run go test ./..., and commit data/rates.json. Don't push."
+  done_when: { path: data/rates.json, match: 'Built by' }
+  est_time: 20m
+  est_cost: "$0 (the Catalog API is free)"

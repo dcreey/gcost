@@ -72,6 +72,20 @@ When gcost can't read something, tell it: `--class ARCHIVE`, `--location us-cent
 
 **What it doesn't estimate.** Anything else, such as `buckets relocate`. It says "not estimated" and asks.
 
+### BigQuery (`bq`)
+
+gcost prices `bq` commands too: through the wrapper (a `bq` script beside the others), the Claude Code hook, `gcost estimate bq ...` and the MCP tool.
+
+- **`bq query`:** gcost runs `bq query --dry_run` on the same query, project and location (free: "you are not charged for performing a dry run", [Google](https://docs.cloud.google.com/bigquery/docs/running-queries)) and prices the bytes it would read at the on-demand rate, $6.25 per TiB in the `us` multi-region, with BigQuery's 10 MB minimum per table. The dry run is cached like gcost's other lookups (`GCOST_CACHE_TTL`). An approval covers that exact query text, project and location, once.
+  - It doesn't subtract the 1 TiB a month free tier (gcost can't see how much of it is used). On reservations or editions you pay for slots instead, so the price is an upper bound. `LIMIT` doesn't lower it.
+  - **Unknown, so it asks:** a query on stdin (gcost won't take stdin from bq), a shell variable in the query, a failed dry run, a dry run that says 0 bytes over tables (row-level security, some external tables), a location gcost has no price for (only `us` so far), and a `--schedule`d query. With `--maximum_bytes_billed`, that's the worst case; add it to cap any query.
+  - gcost adds `--dry_run` to its own command; it never edits yours. If bq's answer doesn't say it was a dry run, gcost doesn't trust it.
+- **Free, passed silently:** `ls`, `show`, `head`, `rm`, `wait`, `cancel`, IAM commands, a plain `mk` (dataset, table or view), and your own `query --dry_run`.
+- **Asks (it can't price them):** `load`, `cp`, `partition` (new data is stored monthly), `extract` (writes to Cloud Storage), `insert` (streaming), `update`, `shell`, `truncate`, and `mk` of a reservation, commitment, transfer, connection or materialized view.
+- **Anything else** runs with a one-line note that its cost is unknown, and isn't counted.
+
+Prices come from `data/rates.json`, which cites its source and date for every price. A price gcost doesn't have isn't guessed: the command asks.
+
 ### For AI agents
 
 - **MCP:** add `gcost mcp` as a stdio server. Its tool `estimate_gcloud_storage_cost` never runs anything. It places a hold for the command's cost and returns its `hold_id`; the agent runs the command, then calls `gcost_confirm` with the hold id and exit code, or `gcost_cancel` if it doesn't run it (see [Spending limits](#spending-limits)). `no_hold: true` gives a pure estimate.
@@ -84,9 +98,9 @@ For price questions about other services or clouds, try [OpenCloudCosts](https:/
 
 ## The PATH wrapper: gcost before and after each gcloud call
 
-The Claude Code hook sees a whole Bash line before any of it runs. So it can't price a line that makes files and then uploads them (`make-10M-files && gcloud storage cp -r files gs://b/`). And if `files` already holds 3 files, the hook prices 3. The wrapper closes that gap. It puts gcost in front of every `gcloud` and `gsutil` call, at the moment the call runs.
+The Claude Code hook sees a whole Bash line before any of it runs. So it can't price a line that makes files and then uploads them (`make-10M-files && gcloud storage cp -r files gs://b/`). And if `files` already holds 3 files, the hook prices 3. The wrapper closes that gap. It puts gcost in front of every `gcloud`, `gsutil` and `bq` call, at the moment the call runs.
 
-The wrapper is two small sh scripts, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder (`~/Library/Application Support/gcost` on macOS, `~/.config/gcost` on Linux, or `$GCOST_HOME`). Each runs gcost before the real tool and after it, and runs the tool itself. Here is the `gcloud` one, as made on a Mac with Homebrew:
+The wrapper is small sh scripts, `gcloud`, `gsutil` and (where it's installed) `bq`, in `wrapper/bin` inside gcost's folder (`~/Library/Application Support/gcost` on macOS, `~/.config/gcost` on Linux, or `$GCOST_HOME`). Each runs gcost before the real tool and after it, and runs the tool itself. Here is the `gcloud` one, as made on a Mac with Homebrew:
 
 ```sh
 #!/bin/sh
@@ -99,12 +113,12 @@ gcost after "$id" "$code"
 exit "$code"
 ```
 
-To make both, with the real tools' paths found now (macOS; on Linux, set `D="$HOME/.config/gcost/wrapper/bin"`). Run it before the folder is on `PATH`; it refuses a path that is itself a wrapper script:
+To make them, with the real tools' paths found now (macOS; on Linux, set `D="$HOME/.config/gcost/wrapper/bin"`). Run it before the folder is on `PATH`; it refuses a path that is itself a wrapper script:
 
 ```sh
 D="$HOME/Library/Application Support/gcost/wrapper/bin"
 mkdir -p "$D"
-for t in gcloud gsutil; do
+for t in gcloud gsutil bq; do
   real=$(command -v "$t") || { echo "no $t on PATH" >&2; continue; }
   if grep -qs 'gcost before' "$real"; then echo "$real is a gcost wrapper: take $D off PATH first" >&2; continue; fi
   { printf '#!/bin/sh\nreal=%s\n' "'$real'"; cat <<'EOF'; } > "$D/$t"
@@ -162,7 +176,9 @@ An approval given through the MCP server's elicitation question also counts, as 
 
 **If gcost can't price a storage command, or can't record its hold,** the command doesn't run.
 
-**No loops back into itself.** When gcost runs gcloud itself (its bucket lookups, its access token, and the command under `gcost cp`), it uses `GCOST_GCLOUD` if set, or else the first `gcloud` on `PATH` that isn't one of the wrapper's scripts (they're recognised by `gcost before` in their first lines). A `GCOST_GCLOUD` that names a script is refused.
+**No loops back into itself.** When gcost runs gcloud or bq itself (its bucket lookups, its access token, its dry runs, and the command under `gcost cp`), it uses `GCOST_GCLOUD` or `GCOST_BQ` if set, or else the first one on `PATH` that isn't one of the wrapper's scripts (they're recognised by `gcost before` in their first lines). One that names a script is refused.
+
+**What gcost itself runs.** Only these, all free reads, from one allow-list (`internal/realbin/allow.go`) that refuses anything else: `gcloud storage buckets describe`, `gcloud storage objects describe`, `gcloud auth print-access-token`, and `bq query --dry_run` with only the flags that say how to read a query and where it runs. Never a listing, never a command that creates or changes anything.
 
 ### Turn it on for Claude Code only
 

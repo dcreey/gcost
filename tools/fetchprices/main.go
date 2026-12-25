@@ -3,9 +3,11 @@
 // (`gcloud auth print-access-token`, also free) or GCOST_TOKEN (set by the weekly workflow).
 //
 //	go run ./tools/fetchprices [-o data/prices.json]
+//	go run ./tools/fetchprices -rates [-o data/rates.json]   (BigQuery and resource prices: internal/rates)
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
@@ -13,10 +15,12 @@ import (
 	"time"
 
 	"github.com/dcreey/gcost/internal/catalog"
+	"github.com/dcreey/gcost/internal/rates"
 )
 
 func main() {
-	out := flag.String("o", "data/prices.json", "output file")
+	out := flag.String("o", "", "output file (default data/prices.json, or data/rates.json with -rates)")
+	rt := flag.Bool("rates", false, "rebuild data/rates.json instead")
 	flag.Parse()
 	tok := os.Getenv("GCOST_TOKEN")
 	if tok == "" {
@@ -25,6 +29,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "fetchprices:", err)
 			os.Exit(1)
 		}
+	}
+	if *rt {
+		if *out == "" {
+			*out = "data/rates.json"
+		}
+		os.Exit(fetchRates(*out, tok))
+	}
+	if *out == "" {
+		*out = "data/prices.json"
 	}
 	f, err := catalog.FetchAPI(&http.Client{Timeout: 60 * time.Second}, "", tok)
 	if err != nil {
@@ -46,4 +59,26 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("wrote %s: %d SKUs, fetched %s\n", *out, len(f.SKUs), f.Fetched)
+}
+
+// fetchRates rebuilds data/rates.json from every service internal/rates needs. A key no SKU
+// matches is left out (gcost then asks about commands that need it) and listed.
+func fetchRates(out, tok string) int {
+	files := map[string]*catalog.File{}
+	for name, id := range rates.Services {
+		f, err := catalog.FetchService(&http.Client{Timeout: 60 * time.Second}, "", tok, id, 1)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fetchprices:", name, err)
+			return 1
+		}
+		files[name] = f
+	}
+	t, missing := rates.FromCatalog(files)
+	b, _ := json.MarshalIndent(t, "", " ")
+	if err := os.WriteFile(out, append(b, '\n'), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "fetchprices:", err)
+		return 1
+	}
+	fmt.Printf("%s: %d rates; no SKU matched (left out, gcost asks): %v\n", out, len(t.Rates), missing)
+	return 0
 }

@@ -27,7 +27,11 @@ func (g *guard) request(reason string) int {
 	if g.asRun != g.canonical() {
 		fmt.Fprintf(g.stderr, "  priced as: %s\n", g.canonical())
 	}
-	fmt.Fprintf(g.stderr, "  expected:  %s   worst case: %s\n", estimate.Money(g.b.Expected), estimate.Money(g.b.Worst))
+	if g.b.Kind == "not-estimated" {
+		fmt.Fprintf(g.stderr, "  cost:      unknown (%s); counted as %s\n", g.b.Reason, estimate.Money(g.worst))
+	} else {
+		fmt.Fprintf(g.stderr, "  expected:  %s   worst case: %s\n", estimate.Money(g.b.Expected), estimate.Money(g.b.Worst))
+	}
 	fmt.Fprintf(g.stderr, "  why:       %s\n", reason)
 	if g.ledErr != nil {
 		fmt.Fprintln(g.stderr, "gcost can't record a request (", g.ledErr, "): run the command yourself in a terminal.")
@@ -59,6 +63,9 @@ func (g *guard) request(reason string) int {
 // shimArgs turns the call into the words gcost prices, and reports whether it's a storage
 // command at all. gsutil's common commands are priced as their gcloud storage equivalents.
 func shimArgs(name string, args []string) ([]string, bool) {
+	if name == "bq" {
+		return append([]string{"bq"}, args...), true
+	}
 	if name == "gcloud" {
 		return append([]string{"gcloud"}, args...), parse.HasStorageWord(args)
 	}

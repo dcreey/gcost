@@ -8,7 +8,7 @@ import (
 // Found is a cloud storage command found in a shell line.
 type Found struct {
 	Words []string // the command, from gcloud or gsutil on
-	Tool  string   // "gcloud" or "gsutil"
+	Tool  string   // "gcloud", "gsutil" or "bq"
 	Loop  string   // "" outside a loop, else for, while, until, xargs, parallel or "find -exec"
 	Runs  int      // how many times it runs: 1 outside loops, the length of a literal list, 0 when unknown
 	Item  string   // the first item of a literal for-list, and the loop variable, to estimate one run
@@ -233,6 +233,8 @@ func command(w []string) ([]string, string, string, int) {
 			return "gcloud"
 		case x == "gsutil" || strings.HasSuffix(x, "/gsutil"):
 			return "gsutil"
+		case x == "bq" || strings.HasSuffix(x, "/bq"):
+			return "bq"
 		}
 		return ""
 	}

@@ -98,6 +98,8 @@ type item struct {
 	runs     int     // 0 when unknown (counted as 1)
 	note     string
 	costAsk  string // why it's above GCOST_MAX ("" if not); an approval clears it
+	key      string // how the ledger names it (canonical command, plus the bill's key)
+	skip     bool   // free or unpriced: nothing to hold
 	bill     string // the bill shown with costAsk
 }
 
@@ -141,6 +143,9 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	runs := 0
 	for _, f := range found {
 		it, a, b := price(f, limit, in.Cwd)
+		if it.skip {
+			continue // free or unpriced: nothing to ask about or hold
+		}
 		asks = append(asks, a...)
 		bills = append(bills, b...)
 		items = append(items, it)
@@ -149,6 +154,12 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		totalGate += it.gate
 		unknown = unknown || it.unknown
 		runs += max(f.Runs, 1)
+	}
+	if len(items) == 0 {
+		if len(asks) > 0 {
+			emit(stdout, "ask", reasonText(asks, nil))
+		}
+		return 0
 	}
 
 	decision, denyReason := "", ""
@@ -175,7 +186,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 					}
 				}
 				n := float64(max(it.runs, 1))
-				h, ok := ledger.FindAdoptable(rest, canonical(it.words), it.expected/n, it.worst/n, now)
+				h, ok := ledger.FindAdoptable(rest, it.key, it.expected/n, it.worst/n, now)
 				if !ok {
 					continue
 				}
@@ -227,7 +238,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 					tx.Adopt(h.ID, in.ToolUseID, in.SessionID, key)
 					continue
 				}
-				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Held, Command: canonical(it.words),
+				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Held, Command: it.key,
 					Bucket: app.BucketsIn(it.words), Expected: it.expected, Worst: it.worst, Runs: it.runs,
 					Session: in.SessionID, Call: key, ToolUse: in.ToolUseID, Note: it.note})
 			}
@@ -286,7 +297,7 @@ func emit(stdout io.Writer, decision, reason string) {
 // price estimates one found command over all its runs, and says why the person should be asked.
 // cwd is where the Bash command starts (from the hook input); a cd earlier in the line moves it.
 func price(f parse.Found, limit float64, cwd string) (it item, asks, bills []string) {
-	it = item{words: f.Words, runs: f.Runs}
+	it = item{words: f.Words, runs: f.Runs, key: canonical(f.Words)}
 	n := max(f.Runs, 1)
 	cmd := strings.Join(f.Words, " ")
 	switch {
@@ -310,6 +321,11 @@ func price(f parse.Found, limit float64, cwd string) (it item, asks, bills []str
 			asks = append(asks, fmt.Sprintf("%s: gcost couldn't read it (%v)", cmd, err))
 			break
 		}
+		if b.Kind == "free" || b.Kind == "unpriced" {
+			it.skip = true
+			return it, nil, nil
+		}
+		it.key = app.Key(words, b)
 		e, w, note := app.Charge(b)
 		it.expected, it.worst, it.note = e*float64(n), w*float64(n), note
 		it.gate = it.expected

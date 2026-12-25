@@ -1,0 +1,8 @@
+{
+ "note": "Typed in from public Google pricing pages, read 2026-12-25, until the owner runs go run ./tools/fetchprices -rates (the free Cloud Billing Catalog API). Only prices read on a page are here; anything else has no row, and gcost asks.",
+ "rates": [
+  {"key": "bq.analysis", "region": "us", "unit": "TiBy", "price": 6.25, "free": 1, "source": "cloud.google.com/bigquery/pricing (on-demand compute; read 2026-12-25)", "effective": "2026-12-25"},
+  {"key": "bq.storage.active-logical", "region": "us", "unit": "GiBy.h", "price": 0.000031507, "free": 10, "source": "cloud.google.com/bigquery/pricing (storage; read 2026-12-25)", "effective": "2026-12-25"},
+  {"key": "bq.storage.long-term-logical", "region": "us", "unit": "GiBy.h", "price": 0.000021918, "free": 10, "source": "cloud.google.com/bigquery/pricing (storage; read 2026-12-25)", "effective": "2026-12-25"}
+ ]
+}

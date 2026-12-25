@@ -72,6 +72,9 @@ type Bill struct {
 	Local              *facts.Local    `json:"local,omitempty"`
 	PricesFetched      string          `json:"pricesFetched"`
 	PricesSource       string          `json:"pricesSource"`
+	// Key is what an approval or hold must also match beyond the command's words: for a query, the
+	// project, location and (from a file) the query text's hash.
+	Key string `json:"key,omitempty"`
 
 	conf string // worst confidence seen while building
 }
@@ -294,8 +297,18 @@ func (b *Bill) Text() string {
 	case "trivial":
 		fmt.Fprintf(&s, "  Trivial: %s. Well under $0.01.\n", b.Reason)
 		return s.String()
+	case "free":
+		fmt.Fprintf(&s, "  Free: %s.\n", b.Reason)
+		return s.String()
+	case "unpriced":
+		fmt.Fprintf(&s, "  Cost unknown: %s. It runs with this note, and isn't counted.\n", b.Reason)
+		return s.String()
 	case "not-estimated":
-		fmt.Fprintf(&s, "  NOT ESTIMATED: %s.\n  gcost can't tell you what this costs. Check the pricing page before running it:\n  https://cloud.google.com/storage/pricing\n", b.Reason)
+		page := "https://cloud.google.com/storage/pricing"
+		if strings.HasPrefix(b.Command, "bq ") {
+			page = "https://cloud.google.com/bigquery/pricing"
+		}
+		fmt.Fprintf(&s, "  NOT ESTIMATED: %s.\n  gcost can't tell you what this costs. Check the pricing page before running it:\n  %s\n", b.Reason, page)
 		for _, w := range b.Warnings {
 			fmt.Fprintf(&s, "  ! %s\n", w)
 		}
@@ -414,11 +427,17 @@ func (b *Bill) Text() string {
 			fmt.Fprintf(&s, "  - %s\n", x)
 		}
 	}
-	s.WriteString("\n  Can't know:\n")
+	if len(b.Unknowns) > 0 {
+		s.WriteString("\n  Can't know:\n")
+	}
 	for _, x := range b.Unknowns {
 		fmt.Fprintf(&s, "  - %s\n", x)
 	}
-	fmt.Fprintf(&s, "\n  Prices: %s, fetched %s. Rules: data/ops.yaml.\n", b.PricesSource, b.PricesFetched)
+	if strings.HasPrefix(b.Command, "bq ") {
+		fmt.Fprintf(&s, "\n  Prices: %s.\n", b.PricesSource)
+	} else {
+		fmt.Fprintf(&s, "\n  Prices: %s, fetched %s. Rules: data/ops.yaml.\n", b.PricesSource, b.PricesFetched)
+	}
 	return s.String()
 }
 

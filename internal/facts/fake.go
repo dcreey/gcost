@@ -15,6 +15,9 @@ type Fake struct {
 	Props     map[string]string
 	TF        map[string]*Bucket
 	Calls     []string
+	DryRuns   map[string]*DryRun // by query text
+	BQArgs    [][]string         // every bq argument list gcost asked for
+	DryRunErr error
 }
 
 // ErrDenied is a permission-denied lookup.

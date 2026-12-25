@@ -38,8 +38,11 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 // earlier folder in the way); otherwise the marker is removed and the hook prices as before.
 func PathLine(dir, marker string) string {
 	d, m := quote(dir), quote(marker)
-	want := quote(filepath.Join(dir, "gcloud") + ":" + filepath.Join(dir, "gsutil"))
-	return fmt.Sprintf(`case "$PATH" in %s:*) ;; *) export PATH=%s":$PATH" ;; esac; if [ "$(command -v gcloud):$(command -v gsutil)" = %s ]; then { : > %s; } 2>/dev/null; else rm -f %s 2>/dev/null; fi`, d, d, want, m, m)
+	have, want := `$(command -v gcloud):$(command -v gsutil)`, filepath.Join(dir, "gcloud")+":"+filepath.Join(dir, "gsutil")
+	if realbin.IsShim(filepath.Join(dir, "bq")) { // bq's script is made only where bq is installed
+		have, want = have+`:$(command -v bq)`, want+":"+filepath.Join(dir, "bq")
+	}
+	return fmt.Sprintf(`case "$PATH" in %s:*) ;; *) export PATH=%s":$PATH" ;; esac; if [ "%s" = %s ]; then { : > %s; } 2>/dev/null; else rm -f %s 2>/dev/null; fi`, d, d, have, quote(want), m, m)
 }
 
 var unsafe = regexp.MustCompile(`[^A-Za-z0-9._-]`)

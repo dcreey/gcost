@@ -7,11 +7,13 @@
 !data/embed.go
 !data/prices.json
 !data/ops.yaml
+!data/rates.json
 !internal/
 !internal/catalog/
 !internal/catalog/catalog.go
 !internal/realbin/
 !internal/realbin/realbin.go
+!internal/realbin/allow.go
 !internal/pricing/
 !internal/pricing/pricing.go
 !internal/rules/

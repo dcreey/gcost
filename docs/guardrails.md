@@ -143,9 +143,9 @@ Where gcost's hook can't run, the shell backstop below is the next line of defen
 
 ## 4. The PATH wrapper: gcost in front of gcloud
 
-The hook judges a Bash line before any of it runs. The wrapper judges each `gcloud` and `gsutil` call as it runs, so it also catches files made earlier in the same line, and scripts and tools that call gcloud. The README explains it in full ([the PATH wrapper](../README.md#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
+The hook judges a Bash line before any of it runs. The wrapper judges each `gcloud`, `gsutil` and `bq` call as it runs, so it also catches files made earlier in the same line, and scripts and tools that call gcloud. The README explains it in full ([the PATH wrapper](../README.md#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
 
-The wrapper is two small sh scripts, `gcloud` and `gsutil`, in `wrapper/bin` inside gcost's folder. Each runs `gcost before`, then the real tool, then `gcost after`. The README has a snippet that makes them with the real tools' paths.
+The wrapper is small sh scripts, `gcloud`, `gsutil` and (where installed) `bq`, in `wrapper/bin` inside gcost's folder. Each runs `gcost before`, then the real tool, then `gcost after`. The README has a snippet that makes them with the real tools' paths.
 
 - **For Claude Code only:** add the SessionStart hook from section 1 and start a new session. It puts the folder first on `PATH` for Claude's Bash commands through `CLAUDE_ENV_FILE`, and the PreToolUse hook then leaves `gcloud` calls to the wrapper.
 - **For every shell (optional):** put the folder first on `PATH` in `~/.zshrc` or `~/.profile`, after anything else that changes `PATH`.

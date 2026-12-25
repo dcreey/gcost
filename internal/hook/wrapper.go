@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dcreey/gcost/internal/parse"
+	"github.com/dcreey/gcost/internal/realbin"
 	"github.com/dcreey/gcost/internal/wrapper"
 )
 
@@ -50,7 +51,7 @@ func SessionStart(stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 // mentions is a cheap first look: a line with none of these can't touch gcloud, gcost or PATH.
-var mentions = []string{"gcloud", "gsutil", "gcost", "GCOST", "PATH", "googleapis", "google-cloud-sdk", "google.cloud", "approve"}
+var mentions = []string{"gcloud", "gsutil", "bq", "gcost", "GCOST", "PATH", "googleapis", "google-cloud-sdk", "google.cloud", "approve"}
 
 func mightMatter(line string) bool {
 	for _, m := range mentions {
@@ -110,7 +111,7 @@ func bypasses(line string, found []parse.Found, dir string) (asks []string, pric
 	all := false
 	isTool := func(w string) bool {
 		b := filepath.Base(w)
-		return b == "gcloud" || b == "gsutil"
+		return b == "gcloud" || b == "gsutil" || b == "bq"
 	}
 	full := map[string]bool{}
 	for _, s := range parse.Segments(line) {
@@ -152,9 +153,9 @@ func bypasses(line string, found []parse.Found, dir string) (asks []string, pric
 			case w[0] == "hash" && x == "-p":
 				all = true
 				add("this points the shell's command cache (hash -p) somewhere else.")
-			case w[0] == "alias" && i > 0 && (strings.HasPrefix(x, "gcloud=") || strings.HasPrefix(x, "gsutil=")):
+			case w[0] == "alias" && i > 0 && (strings.HasPrefix(x, "gcloud=") || strings.HasPrefix(x, "gsutil=") || strings.HasPrefix(x, "bq=")):
 				all = true
-				add("this redefines gcloud or gsutil with an alias.")
+				add("this redefines gcloud, gsutil or bq with an alias.")
 			case (w[0] == "function" && i == 1 && isTool(x)) || (i == 0 && isTool(x) && len(w) == 1 && s.End == "("):
 				all = true
 				add("this defines a shell function named " + x + ", in place of gcost's wrapper.")
@@ -171,14 +172,15 @@ func bypasses(line string, found []parse.Found, dir string) (asks []string, pric
 			break
 		}
 	}
-	if strings.Contains(line, "storage.googleapis.com") || strings.Contains(line, "storage.cloud.google.com") || strings.Contains(line, "google.cloud") {
-		add("this calls Cloud Storage without gcloud (the API or a client library), which gcost can't price or see.")
+	if strings.Contains(line, "storage.googleapis.com") || strings.Contains(line, "storage.cloud.google.com") || strings.Contains(line, "bigquery.googleapis.com") || strings.Contains(line, "google.cloud") {
+		add("this calls Google Cloud without gcloud or bq (the API or a client library), which gcost can't price or see.")
 	}
 	if all {
 		return asks, found
 	}
 	for _, f := range found {
-		if len(f.Words) > 0 && full[f.Words[0]] {
+		// By full path, or a tool the wrapper has no script for (bq when it wasn't installed).
+		if len(f.Words) > 0 && (full[f.Words[0]] || !realbin.IsShim(filepath.Join(dir, f.Tool))) {
 			priced = append(priced, f)
 		}
 	}

@@ -185,8 +185,8 @@ func wrap(args []string, shim bool, stdin io.Reader, stdout, stderr io.Writer) i
 	var rest []string
 	var err error
 	if shim {
-		if len(args) == 0 || args[0] != "gcloud" && args[0] != "gsutil" {
-			fmt.Fprintln(stderr, "usage: gcost before gcloud|gsutil ARGS (from the PATH wrapper's scripts)")
+		if len(args) == 0 || args[0] != "gcloud" && args[0] != "gsutil" && args[0] != "bq" {
+			fmt.Fprintln(stderr, "usage: gcost before gcloud|gsutil|bq ARGS (from the PATH wrapper's scripts)")
 			return exitUsage
 		}
 		var storage bool
@@ -211,11 +211,18 @@ func wrap(args []string, shim bool, stdin io.Reader, stdout, stderr io.Writer) i
 		print(b, f.JSON, stdout)
 		return 0
 	}
-	if b.Kind == "not-storage" {
-		if shim {
-			return 0
-		}
+	switch {
+	case shim && (b.Kind == "not-storage" || b.Kind == "free"):
+		return 0
+	case shim && b.Kind == "unpriced":
+		fmt.Fprintf(stderr, "gcost: %s; it runs, and isn't counted.\n", b.Reason)
+		return 0
+	case b.Kind == "not-storage":
 		return gcloud(rest, false, stdin, stdout, stderr) // passed through quietly, not counted
+	case !shim && app.IsBQ(rest):
+		print(b, f.JSON, stderr)
+		fmt.Fprintln(stderr, "gcost: gcost runs bq only through the PATH wrapper (gcost before); use gcost estimate to price it.")
+		return exitUsage
 	}
 	g := newGuard(b, rest, f, stderr)
 	if shim {
@@ -404,7 +411,7 @@ func (g *guard) check(stdin io.Reader) (int, bool) {
 	return 0, true
 }
 
-func (g *guard) canonical() string { return app.Canonical(g.rest) }
+func (g *guard) canonical() string { return app.Key(g.rest, g.b) }
 
 func (g *guard) refuse(o []ledger.Over) int {
 	fmt.Fprintln(g.stderr, "gcost: not run: over budget:")

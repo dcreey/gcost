@@ -9,6 +9,9 @@
 //	sleep                 seconds to sleep in a person's command, after writing "started"; a
 //	                      SIGTERM, SIGINT or SIGHUP is written to "signals" and ends it with 128+n
 //
+// Started as bq, it logs "bq <args>"; a `query --dry_run` answers bq-dryrun.json (bq-dryrun.err:
+// fail with that stderr).
+//
 // Started as gsutil (a link named gsutil), it logs "gsutil <args>". `version` prints a line;
 // `cat-stdin` copies stdin to stdout; a `cp -` (a source on stdin) saves stdin to "stdin".
 package main
@@ -34,8 +37,9 @@ func main() {
 	args := os.Args[1:]
 	raw := strings.Join(args, " ")
 	line := raw
-	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "gsutil" {
-		line = "gsutil " + line
+	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if name == "gsutil" || name == "bq" {
+		line = name + " " + line
 	}
 	if f, err := os.OpenFile(filepath.Join(dir, "log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		fmt.Fprintln(f, line)
@@ -58,6 +62,8 @@ func main() {
 		os.Exit(1)
 	}
 	switch {
+	case name == "bq" && strings.Contains(" "+raw+" ", " --dry_run "):
+		answer("bq-dryrun.json", "")
 	case strings.HasPrefix(line, "config list"):
 		answer("config.json", "{}")
 	case strings.HasPrefix(line, "auth print-access-token"):

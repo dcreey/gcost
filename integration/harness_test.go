@@ -42,8 +42,10 @@ func TestMain(m *testing.M) {
 		}
 	}
 	// The wrapper tests run gsutil too: the same fake, under that name.
-	if err := os.Symlink(filepath.Join(dir, "gcloud"), filepath.Join(dir, "gsutil")); err != nil {
-		panic(err)
+	for _, n := range []string{"gsutil", "bq"} {
+		if err := os.Symlink(filepath.Join(dir, "gcloud"), filepath.Join(dir, n)); err != nil {
+			panic(err)
+		}
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
@@ -170,6 +172,11 @@ func (e *env) environ() []string {
 		"FAKE_GCLOUD_DIR":      e.fake,
 		"GCOST_BURST":          "off",
 		"GCOST_CACHE_TTL":      "0", // every test sees gcost's real lookups; cache_test.go turns it on
+		// Tripwire: nothing may reach Google. Any request through a proxy goes to a closed port;
+		// gcloud and bq settings come from an empty folder.
+		"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "ALL_PROXY": "http://127.0.0.1:9",
+		"NO_PROXY": "127.0.0.1,localhost", "CLOUDSDK_CONFIG": filepath.Join(e.home, "cloudsdk-empty"),
+		"GCOST_GCLOUD": filepath.Join(bin, "gcloud"), "GCOST_BQ": filepath.Join(bin, "bq"),
 	}
 	for k, v := range e.vars {
 		vars[k] = v
@@ -293,7 +300,8 @@ func (e *env) ran() []string {
 	var out []string
 	for _, l := range e.log() {
 		if strings.HasPrefix(l, "config list") || strings.HasPrefix(l, "auth print-access-token") ||
-			strings.HasPrefix(l, "storage buckets describe") || strings.HasPrefix(l, "storage objects describe") {
+			strings.HasPrefix(l, "storage buckets describe") || strings.HasPrefix(l, "storage objects describe") ||
+			strings.HasPrefix(l, "bq ") && strings.Contains(l+" ", " --dry_run ") {
 			continue
 		}
 		out = append(out, l)

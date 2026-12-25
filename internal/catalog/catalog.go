@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -144,19 +143,20 @@ func Convert(pages []apiPage, fetched time.Time) *File {
 
 // Token returns a gcloud access token. `gcloud auth print-access-token` is free: it calls no billed API.
 func Token() (string, error) {
-	bin, err := realbin.Find("gcloud") // never gcost's own wrapper
+	out, err := realbin.Run("gcloud", "auth", "print-access-token") // never gcost's own wrapper
 	if err != nil {
-		return "", fmt.Errorf("gcloud: %w", err)
-	}
-	out, err := exec.Command(bin, "auth", "print-access-token").Output()
-	if err != nil {
-		return "", fmt.Errorf("gcloud auth print-access-token: %w", err)
+		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-// FetchAPI pages through the Catalog API. The Catalog API is free to call.
+// FetchAPI pages through the Catalog API for Cloud Storage. The Catalog API is free to call.
 func FetchAPI(client *http.Client, base, token string) (*File, error) {
+	return FetchService(client, base, token, StorageServiceID, 100)
+}
+
+// FetchService pages through one service's SKUs, refusing an answer with fewer than min.
+func FetchService(client *http.Client, base, token, service string, min int) (*File, error) {
 	if base == "" {
 		base = "https://cloudbilling.googleapis.com"
 	}
@@ -167,7 +167,7 @@ func FetchAPI(client *http.Client, base, token string) (*File, error) {
 		if pageToken != "" {
 			q.Set("pageToken", pageToken)
 		}
-		req, err := http.NewRequest("GET", base+"/v1/services/"+StorageServiceID+"/skus?"+q.Encode(), nil)
+		req, err := http.NewRequest("GET", base+"/v1/services/"+service+"/skus?"+q.Encode(), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +193,8 @@ func FetchAPI(client *http.Client, base, token string) (*File, error) {
 		pages = append(pages, p)
 		if p.NextPageToken == "" {
 			f := Convert(pages, time.Now())
-			if len(f.SKUs) < 100 {
+			f.Source = strings.Replace(f.Source, StorageServiceID, service, 1)
+			if len(f.SKUs) < min {
 				return nil, fmt.Errorf("catalog API returned only %d SKUs; refusing to use it", len(f.SKUs))
 			}
 			return f, nil

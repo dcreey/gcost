@@ -24,7 +24,7 @@ Every write, read, list and early delete in Google Cloud Storage is billed. Befo
 7. If gcost says a command would go over the budget (`needs_approval`, an over-budget prompt, or
    exit code 4), no hold was placed: stop and ask the person. Only they can approve it. Never change `GCOST_BUDGET`,
    `GCOST_HOME` or gcost's settings yourself, and never pass `--yes` hoping to skip it (it won't).
-8. If `gcloud` or `gsutil` itself exits with code 6 and prints `gcost approve <id>`, gcost's
+8. If `gcloud`, `gsutil` or `bq` itself exits with code 6 and prints `gcost approve <id>`, gcost's
    wrapper stopped it before it ran: show the person the command, its cost and the reason, and ask
    them to run `gcost approve <id>` in their own terminal. Never run `gcost approve` yourself, never
    call gcloud by its full path, never run `gcost before` or `gcost after` yourself, and never change

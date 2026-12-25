@@ -1,0 +1,17 @@
+{
+ "_note": "A constructed sample in the Cloud Billing Catalog API's shape (services/<id>/skus), for testing internal/rates.FromCatalog. Not fetched; the prices are the ones on cloud.google.com/bigquery/pricing read 2026-12-25, plus one SKU no rule matches and one commitment SKU that must be dropped.",
+ "skus": [
+  {"skuId": "SAMPLE-ANALYSIS-US", "description": "Analysis", "category": {"resourceGroup": "AnalysisOnDemand", "usageType": "OnDemand"},
+   "serviceRegions": ["US"], "pricingInfo": [{"effectiveTime": "2026-01-01T00:00:00Z", "pricingExpression": {"usageUnit": "TiBy",
+   "tieredRates": [{"startUsageAmount": 0, "unitPrice": {"units": "0", "nanos": 0}}, {"startUsageAmount": 1, "unitPrice": {"units": "6", "nanos": 250000000}}]}}]},
+  {"skuId": "SAMPLE-ACTIVE-US", "description": "Active Logical Storage", "category": {"resourceGroup": "Storage", "usageType": "OnDemand"},
+   "serviceRegions": ["US"], "pricingInfo": [{"effectiveTime": "2026-01-01T00:00:00Z", "pricingExpression": {"usageUnit": "GiBy.h",
+   "tieredRates": [{"startUsageAmount": 0, "unitPrice": {"units": "0", "nanos": 0}}, {"startUsageAmount": 7300, "unitPrice": {"units": "0", "nanos": 31507}}]}}]},
+  {"skuId": "SAMPLE-STREAMING", "description": "Streaming Insert", "category": {"resourceGroup": "Streaming", "usageType": "OnDemand"},
+   "serviceRegions": ["US"], "pricingInfo": [{"effectiveTime": "2026-01-01T00:00:00Z", "pricingExpression": {"usageUnit": "MiBy",
+   "tieredRates": [{"startUsageAmount": 0, "unitPrice": {"units": "0", "nanos": 50000}}]}}]},
+  {"skuId": "SAMPLE-COMMIT", "description": "Analysis", "category": {"resourceGroup": "AnalysisOnDemand", "usageType": "Commit1Yr"},
+   "serviceRegions": ["US"], "pricingInfo": [{"effectiveTime": "2026-01-01T00:00:00Z", "pricingExpression": {"usageUnit": "TiBy",
+   "tieredRates": [{"startUsageAmount": 0, "unitPrice": {"units": "1", "nanos": 0}}]}}]}
+ ]
+}

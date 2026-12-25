@@ -12,3 +12,8 @@ var Prices []byte
 //
 //go:embed ops.yaml
 var Ops []byte
+
+// Rates is rates.json: prices for BigQuery and billed resources (see internal/rates).
+//
+//go:embed rates.json
+var Rates []byte

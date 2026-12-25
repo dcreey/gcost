@@ -79,7 +79,8 @@ type Source interface {
 	Terraform(name string) *Bucket       // the bucket as declared in local Terraform files, or nil
 	Object(u string) (*Object, error)
 	Local(paths []string, recursive bool) (*Local, error)
-	Gcloud() map[string]string // gcloud storage/* properties the user set
+	Gcloud() map[string]string             // gcloud storage/* properties the user set
+	DryRun(args []string) (*DryRun, error) // bq query --dry_run
 }
 
 // Runner runs gcloud and returns stdout.
@@ -97,15 +98,7 @@ func GcloudBin() string {
 }
 
 // ExecRunner runs the real gcloud.
-func ExecRunner(args ...string) ([]byte, error) {
-	cmd := exec.Command(GcloudBin(), args...)
-	cmd.Stderr = nil
-	out, err := cmd.Output()
-	if ee, ok := err.(*exec.ExitError); ok {
-		return out, fmt.Errorf("gcloud %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(ee.Stderr)))
-	}
-	return out, err
-}
+func ExecRunner(args ...string) ([]byte, error) { return realbin.Run("gcloud", args...) }
 
 // Live is the real Source.
 type Live struct {

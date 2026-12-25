@@ -506,7 +506,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 		var structured map[string]any
 		_ = json.Unmarshal(js, &structured)
 		text := b.Text()
-		if b.Kind != "not-storage" && !p.Arguments.NoHold {
+		if b.Kind != "not-storage" && b.Kind != "free" && b.Kind != "unpriced" && !p.Arguments.NoHold {
 			e, w, note := app.Charge(b)
 			gate, unknown := e, ""
 			if b.Kind == "estimated" {
@@ -516,7 +516,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 				}
 			}
 			cmd := append([]string{"gcloud"}, app.GcloudArgs(words[0], true)...)
-			h, err := s.hold(app.Canonical(words[0]), app.BucketsIn(cmd), e, w, gate, note, unknown)
+			h, err := s.hold(app.Key(words[0], b), app.BucketsIn(cmd), e, w, gate, note, unknown)
 			if err != nil {
 				text += "\ngcost can't place a hold or check the budget: " + err.Error() + "\n"
 			} else {

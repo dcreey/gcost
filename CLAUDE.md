@@ -3,6 +3,8 @@
 Go, standard library only, one binary (`main.go`), needs `gcloud` only to run commands and read bucket settings.
 
 - `data/prices.json`: Cloud Storage SKUs from the Cloud Billing Catalog API (free to call), made by `go run ./tools/fetchprices`. Never edit by hand. Embedded with go:embed (`data/embed.go`).
+- `data/rates.json` (`internal/rates`): prices beyond Cloud Storage requests (BigQuery so far), each with its source and date; `go run ./tools/fetchprices -rates` rebuilds it. Never invent a price: a missing one makes the command ask.
+- `internal/realbin/allow.go`: the only cloud commands gcost itself may run (free describes, the access token, `bq query --dry_run`). Add to it only a call that's free and changes nothing, with the proof in its comment.
 - `data/ops.yaml`: how commands become billed operations, in JSON syntax (valid YAML, no parser needed). Every rule cites a URL and a checked date; change the date only after re-reading the page.
 - `internal/parse` (command line), `internal/facts` (lookups and their fallbacks), `internal/pricing` (SKU lookups), `internal/estimate` (the bill), `internal/mcp`, `internal/hook`, `internal/app` (wiring).
 - gcost must never list a bucket, read or write an object, or block a person because a lookup failed. Every gap becomes an assumption, a lower confidence, a wider range or a warning.

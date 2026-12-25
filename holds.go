@@ -37,7 +37,7 @@ func estimateCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "gcost:", err)
 		return exitUsage
 	}
-	if f.DryRun || b.Kind == "not-storage" {
+	if f.DryRun || b.Kind == "not-storage" || b.Kind == "free" || b.Kind == "unpriced" {
 		print(b, f.JSON, stdout)
 		return 0
 	}
