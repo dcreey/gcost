@@ -66,7 +66,7 @@ func setupCheck(t *testing.T, mode string, at time.Time) (*Handler, *fakeGoogle,
 	srv := httptest.NewServer(mon)
 	t.Cleanup(srv.Close)
 	var logs strings.Builder
-	h.Out = &logs
+	h.Out, h.Err = &logs, &logs
 	h.Now = func() time.Time { return at }
 	h.Checks = &CheckConfig{Monitoring: srv.URL, Burn: 5, Factor: 2, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
 		Budget: map[string]float64{"p1": 10, "p2": 10, "p3": 10, "guard": 10}}

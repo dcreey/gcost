@@ -59,11 +59,13 @@ type Handler struct {
 	HTTP     *http.Client
 	Now      func() time.Time
 	Out      io.Writer    // structured logs (stdout: Cloud Logging reads JSON lines)
+	Err      io.Writer    // alerts for Error Reporting (stderr)
 	Checks   *CheckConfig // the scheduled usage check (/check)
 
 	mu      sync.Mutex
 	token   string
 	expires time.Time
+	alerted map[string]time.Time // project|reason -> last alert
 }
 
 const (
@@ -82,6 +84,7 @@ func FromEnv() (*Handler, error) {
 		HTTP:     &http.Client{Timeout: 20 * time.Second},
 		Now:      time.Now,
 		Out:      os.Stdout,
+		Err:      os.Stderr,
 	}
 	if h.Mode == "" {
 		h.Mode = "dry-run"
@@ -163,7 +166,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		// A retry can't fix a malformed message: acknowledge it.
-		h.log("ERROR", "malformed message, ignored", map[string]any{"error": err.Error(), "messageId": push.Message.MessageID})
+		h.log("WARNING", "malformed message, ignored", map[string]any{"error": err.Error(), "messageId": push.Message.MessageID})
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -197,7 +200,7 @@ func (h *Handler) Handle(n Notification, attrs map[string]string) error {
 		for k, v := range f {
 			pf[k] = v
 		}
-		err := h.unlink(p, pf)
+		err := h.unlink(p, ReasonBudget, fmt.Sprintf("budget %q at %s%.2f of %.2f", n.BudgetDisplayName, money(n.CurrencyCode), n.CostAmount, n.BudgetAmount), pf)
 		if errors.Is(err, errTransient) {
 			transient = true
 		}
@@ -253,14 +256,20 @@ type billingInfo struct {
 }
 
 // unlink switches billing off for one project, unless it's off already or the mode is dry-run.
-func (h *Handler) unlink(project string, f map[string]any) error {
+// why says what crossed the line, for the alert. Alerts (Error Reporting) go out when it would
+// switch off (dry-run), switches off (armed), or fails to switch off when armed; failing to read
+// the project's billing in dry-run stays a warning.
+func (h *Handler) unlink(project, reason, why string, f map[string]any) error {
 	if project == h.Guard {
 		return nil // never: targets() already leaves it out
 	}
 	var info billingInfo
 	if err := h.call("GET", project, nil, &info); err != nil {
 		f["error"] = err.Error()
-		h.log("ERROR", "couldn't read the project's billing", f)
+		h.log("WARNING", "couldn't read the project's billing", f)
+		if h.Mode == "armed" {
+			h.alert(project, ReasonUnlinkFailed, fmt.Sprintf("couldn't switch off %s: %s (%s)", project, err, why), f)
+		}
 		return err
 	}
 	if !info.BillingEnabled {
@@ -270,15 +279,25 @@ func (h *Handler) unlink(project string, f map[string]any) error {
 	f["billingAccount"] = info.BillingAccountName
 	if h.Mode != "armed" {
 		h.log("WARNING", "dry run: would unlink billing", f)
+		h.alert(project, reason, fmt.Sprintf("would switch off %s: %s", project, why), f)
 		return nil
 	}
 	if err := h.call("PUT", project, billingInfo{BillingAccountName: ""}, nil); err != nil {
 		f["error"] = err.Error()
-		h.log("ERROR", "couldn't unlink billing", f)
+		h.log("WARNING", "couldn't unlink billing", f)
+		h.alert(project, ReasonUnlinkFailed, fmt.Sprintf("couldn't switch off %s: %s (%s)", project, err, why), f)
 		return err
 	}
 	h.log("CRITICAL", "billing unlinked", f)
+	h.alert(project, reason, fmt.Sprintf("switched off %s: %s", project, why), f)
 	return nil
+}
+
+func money(currency string) string {
+	if currency == "" || currency == "USD" {
+		return "$"
+	}
+	return currency + " "
 }
 
 // call does GET or PUT /v1/projects/{id}/billingInfo.

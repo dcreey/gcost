@@ -14,5 +14,6 @@
 !internal/pricing/pricing.go
 !killswitch/
 !killswitch/main.go
+!killswitch/alert.go
 !killswitch/check.go
 !killswitch/rates.go

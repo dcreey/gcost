@@ -101,7 +101,7 @@ func setup(t *testing.T, mode string) (*Handler, *fakeGoogle, *bytes.Buffer) {
 	var logs bytes.Buffer
 	h := &Handler{Mode: mode, Projects: []string{"p1", "p2", "p3", "guard"}, Guard: "guard", Prefix: "gcost-killswitch",
 		Billing: srv.URL, Metadata: srv.URL, HTTP: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}},
-		Now: func() time.Time { return now }, Out: &logs}
+		Now: func() time.Time { return now }, Out: &logs, Err: &logs}
 	return h, g, &logs
 }
 

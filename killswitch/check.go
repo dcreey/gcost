@@ -303,12 +303,12 @@ func pacific() *time.Location {
 // Check runs one scheduled check over every listed project but the guard.
 func (h *Handler) Check() error {
 	if h.Checks == nil {
-		h.log("ERROR", "check: not configured", nil)
+		h.log("WARNING", "check: not configured", nil)
 		return nil
 	}
 	c, err := newChecker(h, h.Checks)
 	if err != nil {
-		h.log("ERROR", "check: "+err.Error(), nil)
+		h.log("WARNING", "check: "+err.Error(), nil)
 		return nil
 	}
 	now := h.Now()
@@ -349,7 +349,8 @@ func (h *Handler) Check() error {
 			continue
 		}
 		f["reasons"] = reasons
-		if errors.Is(h.unlink(p, f), errTransient) {
+		why := fmt.Sprintf("$%.2f in the last hour (%s); %s", hour.Total, breakdown(hour.ByMetric), strings.Join(reasons, "; "))
+		if errors.Is(h.unlink(p, ReasonUsage, why, f), errTransient) {
 			transient = true
 		}
 	}

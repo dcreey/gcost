@@ -34,6 +34,34 @@ Two triggers, one action:
 - A 429 or 5xx from the Billing API returns 503, so Pub/Sub retries. After 5 tries the message goes to a dead-letter topic, kept 7 days.
 - A failed Monitoring query is logged and counts as nothing. The check never triggers on missing data.
 
+## Alerts (Error Reporting)
+
+When the service **would** switch a project off (dry-run), **does** switch one off (armed), or **fails** to switch one off while armed, it writes an alert to stderr that Error Reporting picks up. The alert is a structured log entry at severity `ERROR`, typed as a [`ReportedErrorEvent`](https://docs.cloud.google.com/error-reporting/docs/formatting-error-messages) with `serviceContext.service: killswitch`. Messages look like:
+
+- `would switch off P: $6.20 in the last hour (storage requests $5.90, Cloud Run requests $0.30); last hour $6.20 is over the burn limit $5.00`
+- `switched off P: budget "gcost-killswitch: P" at $10.20 of 10.00`
+- `couldn't switch off P: HTTP 403 …`
+
+**Groups.** Error Reporting groups an event without a stack trace by the first three words of its message and its function name ([grouping](https://docs.cloud.google.com/error-reporting/docs/grouping-errors)). Each project and reason gets its own function name in `context.reportLocation`: `killswitch.budget.P`, `killswitch.usage.P` or `killswitch.unlink-failed.P`. So each one alerts on its own. Switching from dry-run to armed starts new groups, because "switched off" isn't "would switch off".
+
+**When you're told.** Error Reporting [notifies](https://docs.cloud.google.com/error-reporting/docs/notifications) only when a group is **new**, or when a group you marked **Resolved** gets another event. Another event in an open group adds to its count, but nobody is told.
+- **Re-arming an alert:** once you've dealt with a project, mark its group Resolved. The next trigger then alerts again.
+- **Muted groups** never notify.
+- **Rate limit:** at most 20 notifications per project an hour; after that they're silenced for 6 hours.
+
+**No repeats.** While a project stays over, the service logs its alert at most once an hour per project and reason. A fresh instance (it scales to zero) may log one more. That doesn't notify anyone either.
+
+**Not alerts.** Ordinary failures are `WARNING` log lines and page no one: a failed Monitoring query, a Billing API error in dry-run, a malformed message.
+
+**What it needs.** This part isn't in `setup.sh` yet:
+- **The Error Reporting API.** Error Reporting reads these entries from Cloud Logging. Its docs don't say the API must be on for log-based reporting; enabling `clouderrorreporting.googleapis.com` in the guard project is harmless and free.
+- **An email notification channel** in the guard project (`gcloud beta monitoring channels create --type=email --channel-labels=email_address=…`).
+- **One console step:** choose that channel on the Error Reporting notifications page, https://console.cloud.google.com/errors/notifications?project=GUARD_PROJECT. Google documents only the console for this setting. The Google Cloud mobile app can also push.
+
+**Cost: $0.**
+- Error Reporting: "There are no charges for using Error Reporting" ([Monitoring and Error Reporting pricing](https://cloud.google.com/monitoring/pricing)). The log entries count toward Cloud Logging's free 50 GiB a month; these are a few KB.
+- Notification channels aren't a priced item on that page. Only alerting policies are, and none is used.
+
 ## What stops when billing is unlinked
 
 **Everything in that project.**
