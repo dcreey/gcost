@@ -66,6 +66,25 @@ type Handler struct {
 	token   string
 	expires time.Time
 	alerted map[string]time.Time // project|reason -> last alert
+	// reported: the last cost each budget notification gave this month, by project ("total" for
+	// the total budget). In memory only, so a new instance starts empty: for tracking how close
+	// the check's estimate comes, never for deciding anything.
+	reported map[string]reported
+}
+
+type reported struct {
+	Cost float64   `json:"cost"`
+	At   time.Time `json:"at"`
+}
+
+func (h *Handler) budgetReported(name string) (reported, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r, ok := h.reported[name]
+	if ok && !h.currentMonth(r.At.Format(time.RFC3339)) {
+		return r, false
+	}
+	return r, ok
 }
 
 const (
@@ -181,6 +200,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Handle(n Notification, attrs map[string]string) error {
 	f := map[string]any{"budget": n.BudgetDisplayName, "budgetId": attrs["budgetId"], "cost": n.CostAmount,
 		"budgetAmount": n.BudgetAmount, "currency": n.CurrencyCode, "interval": n.CostIntervalStart, "mode": h.Mode}
+	if ps, ok := h.targets(n.BudgetDisplayName); ok && h.currentMonth(n.CostIntervalStart) {
+		name := "total"
+		if n.BudgetDisplayName != h.Prefix+" total" && len(ps) == 1 {
+			name = ps[0]
+		}
+		h.mu.Lock()
+		if h.reported == nil {
+			h.reported = map[string]reported{}
+		}
+		h.reported[name] = reported{Cost: n.CostAmount, At: h.Now()}
+		h.mu.Unlock()
+	}
 	if n.CostAmount < n.BudgetAmount || n.BudgetAmount <= 0 {
 		h.log("INFO", "below budget, nothing to do", f)
 		return nil

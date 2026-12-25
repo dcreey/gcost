@@ -19,7 +19,7 @@ func setupCheck(t *testing.T, mode string, at time.Time) (*Handler, *fakeGoogle,
 	var logs strings.Builder
 	h.Out, h.Err = &logs, &logs
 	h.Now = func() time.Time { return at }
-	h.Checks = &CheckConfig{Monitoring: srv.URL, Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
+	h.Checks = &CheckConfig{Monitoring: srv.URL, Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute,
 		Budget: map[string]float64{"p1": 10, "p2": 10, "p3": 10, "guard": 10}}
 	return h, g, mon, &logs
 }
@@ -29,7 +29,7 @@ var checkAt = time.Date(2026, 12, 24, 18, 5, 0, 0, time.UTC)
 
 // perHour is Cloud Run requests worth `dollars` by checkAt, spread evenly over the month's hours.
 func perHour(dollars float64) map[string][]series {
-	p, _ := priced("run.request", regionMargin)
+	p, _ := regional("run.request", "")
 	return map[string][]series{"run.googleapis.com/request_count": {{"", dollars / 562 / p}}}
 }
 
@@ -43,9 +43,9 @@ func TestQuietUsageDoesNothing(t *testing.T) {
 	if len(g.calls) != 0 || strings.Count(logs.String(), "under budget") != 4 || len(alerts(t, logs.String())) != 0 {
 		t.Fatalf("calls %v\n%s", g.calls, logs)
 	}
-	// 3 projects (not the guard) × 7 metrics, one month-to-now query each, plus 3 storage request
-	// queries each (Class A, Class B, other) and, for p1 with requests, its buckets' classes.
-	if len(mon.queries) != 3*(len(metrics)+3)+1 {
+	// 3 projects (not the guard) × the metrics, one month-to-now query each, plus 4 storage
+	// queries (data stored, Class A, Class B, other) and 3 egress queries each.
+	if len(mon.queries) != 3*(len(metrics)+7) {
 		t.Errorf("%d Monitoring queries", len(mon.queries))
 	}
 	for _, q := range mon.queries {
@@ -97,17 +97,20 @@ func TestMonitoringErrorsTriggerNothing(t *testing.T) {
 
 func TestMachineHour(t *testing.T) {
 	for mt, want := range map[string]float64{
-		"e2-standard-4":     (4*0.021811 + 16*0.002923) * 1.4,
-		"n1-standard-2":     (2*0.031611 + 7.5*0.004237) * 1.4,
-		"n2-custom-8-32768": (8*0.031611 + 32*0.004237) * 1.4,
-		"zones/us-central1-a/machineTypes/e2-micro": 0.008376 * 1.4,
+		// us-central1: the table's own rates; elsewhere (or no zone): × the margin.
+		"e2-standard-4 us-central1":                             4*0.021811 + 16*0.002923,
+		"e2-standard-4 europe-west1":                            (4*0.021811 + 16*0.002923) * 1.4,
+		"n1-standard-2 ":                                        (2*0.031611 + 7.5*0.004237) * 1.4,
+		"n2-custom-8-32768 us-central1":                         (8*0.031611 + 32*0.004237) * 1.4, // custom: always the margin
+		"zones/us-central1-a/machineTypes/e2-micro us-central1": 0.008376,
 	} {
-		if got, ok := machineHour(mt); !ok || math.Abs(got-want) > 1e-9 {
+		name, region, _ := strings.Cut(mt, " ")
+		if got, ok := machineHour(name, region); !ok || math.Abs(got-want) > 1e-9 {
 			t.Errorf("%s: %v, want %v", mt, got, want)
 		}
 	}
 	for _, mt := range []string{"a2-highgpu-1g", "strange", "n4-standard-2", ""} {
-		if _, ok := machineHour(mt); ok {
+		if _, ok := machineHour(mt, "us-central1"); ok {
 			t.Errorf("%s: priced a machine type with no rate", mt)
 		}
 	}
@@ -193,17 +196,17 @@ func TestPagingAndBilledSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := c.month("p1", end.Add(-72*time.Hour), end)
-	// 7 metrics + 3 storage request queries (no buckets: no classes query) + 1 more page.
-	if pages != 2 || c.queries != len(metrics)+3+1 {
+	// The metrics + 4 storage and 3 egress queries + 1 more page.
+	if pages != 2 || c.queries != len(metrics)+7+1 {
 		t.Fatalf("pages %d, requests %d", pages, c.queries)
 	}
 	// compute: 2 series (e2-micro across both pages counts once); every other call: none
 	// returned, billed as 1.
-	if c.series != 2+(len(metrics)-1)+3 {
+	if c.series != 2+(len(metrics)-1)+7 {
 		t.Fatalf("series %d", c.series)
 	}
-	micro, _ := machineHour("e2-micro")
-	n1, _ := machineHour("n1-standard-2")
+	micro, _ := machineHour("e2-micro", "")
+	n1, _ := machineHour("n1-standard-2", "")
 	if math.Abs(u.Total-(3*micro+n1)) > 1e-9 {
 		t.Fatalf("month %v", u.Total)
 	}

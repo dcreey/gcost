@@ -257,7 +257,7 @@
    "region": "global",
    "unit": "s",
    "price": 2.4e-05,
-   "source": "cloud.google.com/run/pricing, request-based billing, tier 1 (recorded in killswitch/rates.go, 2026-12-24)",
+   "source": "cloud.google.com/run/pricing, request-based billing, Tier 1 regions, Default (USD) column (read 2026-12-26; first recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
   },
   {
@@ -265,7 +265,7 @@
    "region": "global",
    "unit": "GiBy.s",
    "price": 2.5e-06,
-   "source": "cloud.google.com/run/pricing, request-based billing, tier 1 (recorded in killswitch/rates.go, 2026-12-24)",
+   "source": "cloud.google.com/run/pricing, request-based billing, Tier 1 regions, Default (USD) column (read 2026-12-26; first recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
   },
   {
@@ -273,7 +273,7 @@
    "region": "global",
    "unit": "count",
    "price": 4e-07,
-   "source": "cloud.google.com/run/pricing, request-based billing, tier 1 (recorded in killswitch/rates.go, 2026-12-24)",
+   "source": "cloud.google.com/run/pricing, request-based billing, Tier 1 regions, Default (USD) column (read 2026-12-26; first recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
   },
   {

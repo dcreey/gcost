@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dcreey/gcost/data"
@@ -32,13 +33,11 @@ type CheckConfig struct {
 	Percents   []float64          // alert when month to date first crosses these percentages (below 100)
 	MaxBuckets int                // storage buckets priced by their own class, per project (the rest: the dearest)
 	Interval   time.Duration      // how often Scheduler calls /check
-	RunVCPU    float64            // Cloud Run vCPUs per instance (the metrics don't say)
-	RunGiB     float64            // Cloud Run memory per instance, GiB
 }
 
 // checkFromEnv reads PROJECT_BUDGET (default 10, or "p1=10,p2=20"), TOTAL_BUDGET (default 25),
 // ALERT_PERCENTS (default "50"; empty for none), MAX_BUCKETS (default 25), CHECK_INTERVAL
-// (default 15m), RUN_VCPU (1), RUN_GIB (1).
+// (default 15m).
 // maxBuckets is MaxBuckets, 25 when unset.
 func (c *CheckConfig) maxBuckets() int {
 	if c.MaxBuckets <= 0 {
@@ -49,7 +48,7 @@ func (c *CheckConfig) maxBuckets() int {
 
 func checkFromEnv(projects []string) (*CheckConfig, error) {
 	c := &CheckConfig{Monitoring: "https://monitoring.googleapis.com", Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute,
-		RunVCPU: 1, RunGiB: 1, Budget: map[string]float64{}}
+		Budget: map[string]float64{}}
 	num := func(k string, dst *float64) error {
 		if v := os.Getenv(k); v != "" {
 			f, err := strconv.ParseFloat(v, 64)
@@ -60,10 +59,8 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 		}
 		return nil
 	}
-	for k, d := range map[string]*float64{"TOTAL_BUDGET": &c.Total, "RUN_VCPU": &c.RunVCPU, "RUN_GIB": &c.RunGiB} {
-		if err := num(k, d); err != nil {
-			return nil, err
-		}
+	if err := num("TOTAL_BUDGET", &c.Total); err != nil {
+		return nil, err
 	}
 	if v, ok := os.LookupEnv("ALERT_PERCENTS"); ok {
 		c.Percents = nil
@@ -122,74 +119,142 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 	return c, nil
 }
 
-// metric is one usage metric the check reads and prices. Every one is documented on Google's
-// public metrics list (docs.cloud.google.com/monitoring/api/metrics_gcp_*): kind, unit and labels
-// are noted beside it.
+// metric is one usage metric the check reads and prices. Each one's kind, unit and labels are as
+// its descriptor gives them (projects.metricDescriptors.get, read 2026-12-26), noted beside it.
 type metric struct {
 	Type    string
+	Filter  string // more filter clauses, or ""
 	Aligner string // ALIGN_SUM for counters, ALIGN_MEAN for gauges
-	GroupBy string // a label to keep apart (priced differently), or ""
-	// price turns one aligned point (value over period, label value) into dollars, or reports
-	// that it has no rate for it (then the point is listed as unpriced, never counted as $0).
-	price func(c *checker, v, periodHours float64, label string) (float64, bool)
+	GroupBy []string
+	Daily   bool // daily points (gauges measured daily or slower); else hourly
+	// price turns one aligned point (its value, the hours it covers, its labels by short name)
+	// into a line, or reports that it has no rate for it (then the point is listed as unpriced,
+	// never counted as $0).
+	price func(v, hours float64, l map[string]string) (line, bool)
+}
+
+// line is one priced quantity: Qty units at Price each. Pool names the billing account's free
+// first tier it draws on (deducted once, across the listed projects, by usage), with Free the
+// pool's size in Qty's unit.
+type line struct {
+	Metric string
+	Qty    float64
+	Price  float64
+	Pool   string
+	Free   float64
+}
+
+// span is a range of dollars the check can't narrow: logged apart from the estimate, and counted
+// at its High end only for switching off.
+type span struct {
+	GiB  float64 `json:"gib"`
+	Low  float64 `json:"low"`
+	High float64 `json:"high"`
+	Why  string  `json:"why"`
 }
 
 const (
 	gib = 1 << 30
 	tib = 1 << 40
+	// hoursPerMonth: Google prices storage by the GiB-hour, at the monthly price / 730
+	// (cloud.google.com/storage/pricing: "$0.000027397 / 1 gibibyte hour" for $0.02 a GiB-month).
+	hoursPerMonth = 730
 )
 
+func short(label string) string { return label[strings.LastIndex(label, ".")+1:] }
+
 var metrics = []metric{
-	// DELTA INT64 By, labels response_code, method; gcs_bucket.
-	{"storage.googleapis.com/network/sent_bytes_count", "ALIGN_SUM", "", func(c *checker, v, _ float64, _ string) (float64, bool) {
-		return v / gib * c.egress, true
-	}},
-	// DELTA DOUBLE s, no labels; cloud_run_revision and others. Priced at the configured vCPU and memory.
-	{"run.googleapis.com/container/billable_instance_time", "ALIGN_SUM", "", func(c *checker, v, _ float64, _ string) (float64, bool) {
-		cpu, ok1 := priced("run.cpu-second", regionMargin)
-		mem, ok2 := priced("run.gib-second", regionMargin)
-		return v * (c.cfg.RunVCPU*cpu + c.cfg.RunGiB*mem), ok1 && ok2
-	}},
+	// DELTA DOUBLE s{CPU}, no labels; cloud_run_revision, cloud_run_job, ... The vCPU-seconds
+	// allocated, which is what Cloud Run bills (request-based: while starting, shutting down or
+	// serving; instance-based: the instance's life). Priced at request-based rates, the higher.
+	{Type: "run.googleapis.com/container/cpu/allocation_time", Aligner: "ALIGN_SUM", GroupBy: []string{"resource.label.location"},
+		price: func(v, _ float64, l map[string]string) (line, bool) {
+			p, ok := regional("run.cpu-second", l["location"])
+			return line{Qty: v, Price: p}, ok
+		}},
+	// DELTA DOUBLE GiBy.s, no labels.
+	{Type: "run.googleapis.com/container/memory/allocation_time", Aligner: "ALIGN_SUM", GroupBy: []string{"resource.label.location"},
+		price: func(v, _ float64, l map[string]string) (line, bool) {
+			p, ok := regional("run.gib-second", l["location"])
+			return line{Qty: v, Price: p}, ok
+		}},
 	// DELTA INT64 1, labels response_code, response_code_class, route; cloud_run_revision.
-	{"run.googleapis.com/request_count", "ALIGN_SUM", "", func(_ *checker, v, _ float64, _ string) (float64, bool) {
-		p, ok := priced("run.request", regionMargin)
-		return v * p, ok
-	}},
-	// DELTA INT64 By, label priority; global. Visible up to 21,720 s (6 h) after sampling.
-	{"bigquery.googleapis.com/query/scanned_bytes_billed", "ALIGN_SUM", "", func(_ *checker, v, _ float64, _ string) (float64, bool) {
-		p, ok := priced("bq.analysis", regionMargin)
-		return v / tib * p, ok
-	}},
+	{Type: "run.googleapis.com/request_count", Aligner: "ALIGN_SUM", GroupBy: []string{"resource.label.location"},
+		price: func(v, _ float64, l map[string]string) (line, bool) {
+			p, ok := regional("run.request", l["location"])
+			return line{Qty: v, Price: p}, ok
+		}},
+	// DELTA INT64 By, label priority; global (no location: US rate × margin). Visible up to 6 h late.
+	{Type: "bigquery.googleapis.com/query/scanned_bytes_billed", Aligner: "ALIGN_SUM",
+		price: func(v, _ float64, _ map[string]string) (line, bool) {
+			p, ok := regional("bq.analysis", "")
+			return line{Qty: v / tib, Price: p, Pool: "bq.analysis", Free: freeOf("bq.analysis", "us")}, ok
+		}},
+	// GAUGE INT64 By, label table; bigquery_dataset (no location). Logical bytes, priced as active
+	// logical storage (long-term is cheaper; physical billing differs).
+	{Type: "bigquery.googleapis.com/storage/stored_bytes", Aligner: "ALIGN_MEAN", Daily: true,
+		price: func(v, hours float64, _ map[string]string) (line, bool) {
+			p, ok := regional("bq.storage.active-logical", "")
+			return line{Qty: v / gib * hours, Price: p, Pool: "bq.storage", Free: freeOf("bq.storage.active-logical", "us")}, ok
+		}},
 	// DELTA DOUBLE s{uptime}, metric label instance_name only; gce_instance. The machine type is a
-	// metadata system label (metadata.system_labels.machine_type), which Google documents for
-	// filters; that groupByFields takes it isn't stated on a public page. If the answer lacks it,
-	// the hours are unpriced (a warning), never $0. GKE and Dataproc nodes are VMs: counted here
-	// only.
-	{"compute.googleapis.com/instance/uptime", "ALIGN_SUM", "metadata.system_labels.machine_type", func(_ *checker, v, _ float64, mt string) (float64, bool) {
-		h, ok := machineHour(mt)
-		return v / 3600 * h, ok
-	}},
+	// metadata system label; the TimeSeries reference says metadata labels named in the
+	// reduction are returned. GKE and Dataproc nodes are VMs: counted here only.
+	{Type: "compute.googleapis.com/instance/uptime", Aligner: "ALIGN_SUM", GroupBy: []string{"metadata.system_labels.machine_type", "resource.label.zone"},
+		price: func(v, _ float64, l map[string]string) (line, bool) {
+			h, ok := machineHour(l["machine_type"], regionOf(l["zone"]))
+			return line{Qty: v / 3600, Price: h}, ok
+		}},
 	// GAUGE INT64 By, labels device_name, storage_type; gce_instance. Disks attached to VMs
 	// (GKE nodes' too); detached disks aren't seen.
-	{"compute.googleapis.com/instance/disk/provisioning/size", "ALIGN_MEAN", "metric.label.storage_type", func(_ *checker, v, hours float64, st string) (float64, bool) {
-		p, ok := priced("gce."+st, regionMargin)
-		return v / gib * hours * p, ok
-	}},
-	// GAUGE DOUBLE 1, no labels; cloudsql_database. Priced as highly available, × the region margin.
-	{"cloudsql.googleapis.com/database/cpu/reserved_cores", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
-		p, ok := priced("sql.enterprise.core.ha", regionMargin)
-		return v * hours * p, ok
-	}},
+	{Type: "compute.googleapis.com/instance/disk/provisioning/size", Aligner: "ALIGN_MEAN", GroupBy: []string{"metric.label.storage_type", "resource.label.zone"},
+		price: func(v, hours float64, l map[string]string) (line, bool) {
+			p, ok := regional("gce."+l["storage_type"], regionOf(l["zone"]))
+			return line{Qty: v / gib * hours, Price: p}, ok
+		}},
+	// GAUGE DOUBLE 1, no labels; cloudsql_database (labels database_id, region). Edition,
+	// availability and disk type aren't in the metrics: priced as Enterprise, highly available, SSD.
+	{Type: "cloudsql.googleapis.com/database/cpu/reserved_cores", Aligner: "ALIGN_MEAN", GroupBy: []string{"resource.label.region"},
+		price: func(v, hours float64, l map[string]string) (line, bool) {
+			p, ok := regional("sql.enterprise.core.ha", l["region"])
+			return line{Qty: v * hours, Price: p}, ok
+		}},
 	// GAUGE INT64 By, no labels; cloudsql_database.
-	{"cloudsql.googleapis.com/database/memory/quota", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
-		p, ok := priced("sql.enterprise.ram.ha", regionMargin)
-		return v / gib * hours * p, ok
-	}},
-	// GAUGE INT64 By, no labels; cloudsql_database. Priced as SSD, highly available.
-	{"cloudsql.googleapis.com/database/disk/quota", "ALIGN_MEAN", "", func(_ *checker, v, hours float64, _ string) (float64, bool) {
-		p, ok := priced("sql.ssd.ha", regionMargin)
-		return v / gib * hours * p, ok
-	}},
+	{Type: "cloudsql.googleapis.com/database/memory/quota", Aligner: "ALIGN_MEAN", GroupBy: []string{"resource.label.region"},
+		price: func(v, hours float64, l map[string]string) (line, bool) {
+			p, ok := regional("sql.enterprise.ram.ha", l["region"])
+			return line{Qty: v / gib * hours, Price: p}, ok
+		}},
+	// GAUGE INT64 By, no labels; cloudsql_database.
+	{Type: "cloudsql.googleapis.com/database/disk/quota", Aligner: "ALIGN_MEAN", GroupBy: []string{"resource.label.region"},
+		price: func(v, hours float64, l map[string]string) (line, bool) {
+			p, ok := regional("sql.ssd.ha", l["region"])
+			return line{Qty: v / gib * hours, Price: p}, ok
+		}},
+	// DELTA INT64 1, labels protocol, response_code, ...; consumed_api (label service). Calls to
+	// Google APIs the project made, less the ones known to cost nothing per call or priced above:
+	// anything left (Maps, AI, translation ...) is unpriced, reported, never $0.
+	{Type: "serviceruntime.googleapis.com/api/request_count", Filter: `resource.type = "consumed_api" AND ` + noLabel("resource.labels.service", freeAPIs),
+		Aligner: "ALIGN_SUM", GroupBy: []string{"resource.label.service"},
+		price: func(float64, float64, map[string]string) (line, bool) { return line{}, false }},
+}
+
+// freeAPIs cost nothing per call, or are priced by the metrics above (storage, BigQuery, Cloud Run,
+// Compute, Cloud SQL). Control-plane APIs: their calls aren't billed.
+var freeAPIs = strings.Fields(`storage.googleapis.com bigquery.googleapis.com run.googleapis.com compute.googleapis.com
+	sqladmin.googleapis.com container.googleapis.com logging.googleapis.com monitoring.googleapis.com
+	iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com serviceusage.googleapis.com
+	servicemanagement.googleapis.com cloudresourcemanager.googleapis.com cloudbilling.googleapis.com
+	billingbudgets.googleapis.com clouderrorreporting.googleapis.com cloudscheduler.googleapis.com
+	artifactregistry.googleapis.com cloudbuild.googleapis.com oslogin.googleapis.com`)
+
+// noLabel is "L != a AND L != b ...": timeSeries.list filters have no NOT or one_of for labels.
+func noLabel(label string, values []string) string {
+	q := make([]string, len(values))
+	for i, v := range values {
+		q[i] = fmt.Sprintf("%s != %q", label, v)
+	}
+	return strings.Join(q, " AND ")
 }
 
 type checker struct {
@@ -197,11 +262,10 @@ type checker struct {
 	cfg     *CheckConfig
 	p       *pricing.Prices
 	methods map[string][]string // Monitoring's storage method names by class: A, B, free
-	classA  float64             // per operation, dearest location type, Archive (the dearest class)
-	classB  float64
-	egress  float64 // per GiB to the internet, worldwide
-	queries int     // Monitoring requests this check
-	series  int     // time series returned (what Monitoring's read API is billed by)
+	egress  pricing.Rate        // to the internet, worldwide, per GiB
+	mu      sync.Mutex
+	queries int // Monitoring requests this check
+	series  int // time series returned (what Monitoring's read API is billed by)
 }
 
 func newChecker(h *Handler, cfg *CheckConfig) (*checker, error) {
@@ -215,67 +279,111 @@ func newChecker(h *Handler, cfg *CheckConfig) (*checker, error) {
 		return nil, err
 	}
 	c := &checker{h: h, cfg: cfg, p: p, methods: methods}
-	for _, lt := range []string{"region", "dual-region", "multi-region"} {
-		loc := pricing.Location{Name: "us", Type: lt}
-		for _, class := range []string{"STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"} {
-			if r, err := p.Op(loc, class, "A", false, false); err == nil {
-				c.classA = math.Max(c.classA, r.Price)
-			}
-			if r, err := p.Op(loc, class, "B", false, false); err == nil {
-				c.classB = math.Max(c.classB, r.Price)
-			}
-		}
+	if c.egress, err = p.InternetEgress("worldwide"); err != nil || c.egress.Price == 0 {
+		return nil, fmt.Errorf("gcost's price file lacks Cloud Storage egress prices")
 	}
-	if r, err := p.InternetEgress("worldwide"); err == nil {
-		c.egress = r.Price
-	}
-	if c.classA == 0 || c.classB == 0 || c.egress == 0 {
-		return nil, fmt.Errorf("gcost's price file lacks Cloud Storage operation or egress prices")
+	if c.dearest(pricing.ParseLocation("us", ""), "A") == 0 {
+		return nil, fmt.Errorf("gcost's price file lacks Cloud Storage operation prices")
 	}
 	return c, nil
 }
 
-// spend is what one project cost over a window, by metric, and whether every query succeeded.
+// spend is one project's month to date: priced lines, totals before and after the free tiers,
+// and whatever the check couldn't price or narrow.
 type spend struct {
-	Total    float64            `json:"total"`
-	ByMetric map[string]float64 `json:"byMetric"`
-	Failed   []string           `json:"failed,omitempty"`
-	Buckets  []bucketCost       `json:"buckets,omitempty"` // storage requests by bucket, dearest first
+	Total      float64            `json:"total"`      // after the free tiers: the estimate
+	BeforeFree float64            `json:"beforeFree"` // before them
+	ByMetric   map[string]float64 `json:"byMetric"`   // after them
+	Failed     []string           `json:"failed,omitempty"`
+	Buckets    []bucketCost       `json:"buckets,omitempty"` // storage requests by bucket, dearest first (before free tiers)
 	// Unpriced: usage the check has no rate for, by metric and label, in the metric's own unit
 	// summed over the month. Not counted, never $0, never a reason to switch off: a warning.
 	Unpriced map[string]float64 `json:"unpriced,omitempty"`
+	// Uncertain: usage whose price the metrics can't settle, with its range. Not in Total;
+	// switching off counts its High end.
+	Uncertain map[string]span `json:"uncertain,omitempty"`
+	lines     []line
 }
 
-func (s *spend) add(metric string, v float64) {
-	if v > 0 {
-		s.ByMetric[metric] += v
-		s.Total += v
+// add records a priced line (zero quantities are dropped).
+func (s *spend) add(l line) {
+	if l.Qty > 0 && l.Price > 0 {
+		s.lines = append(s.lines, l)
 	}
 }
 
-// month reads every metric for a project from the start of the month to now, in hourly points,
-// and sums them: the month-to-date estimate. One query per metric (storage requests: four, see
-// storage.go). Monitoring bills by time series
-// returned, not by points, so the month costs the same as an hour: nothing is cached or stored.
+func (s *spend) unpriced(key string, v float64) {
+	if v == 0 {
+		return
+	}
+	if s.Unpriced == nil {
+		s.Unpriced = map[string]float64{}
+	}
+	s.Unpriced[key] += v
+}
+
+func (s *spend) uncertain(key string, x span) {
+	if x.GiB <= 0 {
+		return
+	}
+	if s.Uncertain == nil {
+		s.Uncertain = map[string]span{}
+	}
+	s.Uncertain[key] = x
+}
+
+// High is the estimate plus the high end of what's uncertain: what switching off compares.
+func (s *spend) High() float64 {
+	h := s.Total
+	for _, x := range s.Uncertain {
+		h += x.High
+	}
+	return h
+}
+
+// settle totals the lines, deducting each free tier once across all the spends, shared by usage:
+// Google's always-free amounts are per billing account
+// (docs.cloud.google.com/free/docs/free-cloud-features, read 2026-12-26).
+func settle(spends ...*spend) {
+	use, free := map[string]float64{}, map[string]float64{}
+	for _, s := range spends {
+		for _, l := range s.lines {
+			if l.Pool != "" {
+				use[l.Pool] += l.Qty
+				free[l.Pool] = l.Free
+			}
+		}
+	}
+	for _, s := range spends {
+		s.ByMetric, s.Total, s.BeforeFree = map[string]float64{}, 0, 0
+		for _, l := range s.lines {
+			d := l.Qty * l.Price
+			s.BeforeFree += d
+			if l.Pool != "" && use[l.Pool] > 0 {
+				d *= math.Max(0, 1-free[l.Pool]/use[l.Pool])
+			}
+			if d > 0 {
+				s.ByMetric[l.Metric] += d
+				s.Total += d
+			}
+		}
+	}
+}
+
+// month reads every metric for a project from the start of the month to now and prices it: the
+// month-to-date estimate, before free tiers are shared out (settle). Monitoring bills by time
+// series returned, not by points, so the month costs the same as an hour: nothing is cached or
+// stored.
 func (c *checker) month(project string, start, end time.Time) spend {
 	s := spend{ByMetric: map[string]float64{}}
-	c.storageRequests(project, start, end, &s)
+	c.storage(project, start, end, &s)
+	c.egressBytes(project, start, end, &s)
 	for _, m := range metrics {
-		pts, err := c.query(project, m, start, end, time.Hour)
-		if err != nil {
+		if err := c.query(project, m, start, end, &s); err != nil {
 			s.Failed = append(s.Failed, m.Type+": "+err.Error())
-			continue
-		}
-		for _, v := range pts.dollars {
-			s.add(m.Type, v)
-		}
-		for k, v := range pts.unpriced {
-			if s.Unpriced == nil {
-				s.Unpriced = map[string]float64{}
-			}
-			s.Unpriced[k] += v
 		}
 	}
+	settle(&s)
 	return s
 }
 
@@ -345,7 +453,9 @@ func (c *checker) raw(project, filter, aligner string, groupBy []string, start, 
 		}
 		req, _ := http.NewRequest("GET", c.cfg.Monitoring+"/v3/projects/"+url.PathEscape(project)+"/timeSeries?"+q.Encode(), nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
+		c.mu.Lock()
 		c.queries++
+		c.mu.Unlock()
 		resp, err := c.h.HTTP.Do(req)
 		if err != nil {
 			return nil, err
@@ -385,10 +495,14 @@ func (c *checker) raw(project, filter, aligner string, groupBy []string, start, 
 				if err != nil {
 					continue
 				}
-				hours := period.Hours()
-				if a, err := time.Parse(time.RFC3339, p.Interval.Start); err == nil && z.After(a) {
-					hours = z.Sub(a).Hours()
+				a := z.Add(-period)
+				if a2, err := time.Parse(time.RFC3339, p.Interval.Start); err == nil && z.After(a2) {
+					a = a2
 				}
+				if a.Before(start) { // the first window may reach back before the month
+					a = start
+				}
+				hours := math.Max(z.Sub(a).Hours(), 0)
 				rs.Points = append(rs.Points, rawPoint{End: z, Hours: hours, Value: v})
 			}
 			out = append(out, rs)
@@ -398,41 +512,42 @@ func (c *checker) raw(project, filter, aligner string, groupBy []string, start, 
 		}
 		q.Set("pageToken", r.NextPageToken)
 	}
+	c.mu.Lock()
 	c.series += max(len(seen), 1) // billed: series returned, at least one a call
+	c.mu.Unlock()
 	return out, nil
 }
 
-// priced is one metric's month: dollars by point end time, and unpriced quantities by label.
-type pricedPoints struct {
-	dollars  map[time.Time]float64
-	unpriced map[string]float64
-}
-
-// query reads one metric for one project and prices each aligned point.
-func (c *checker) query(project string, m metric, start, end time.Time, period time.Duration) (pricedPoints, error) {
-	var groupBy []string
-	if m.GroupBy != "" {
-		groupBy = []string{m.GroupBy}
+// query reads one metric for one project and prices each aligned point into s.
+func (c *checker) query(project string, m metric, start, end time.Time, s *spend) error {
+	filter := `metric.type = "` + m.Type + `"`
+	if m.Filter != "" {
+		filter += " AND " + m.Filter
 	}
-	out := pricedPoints{dollars: map[time.Time]float64{}, unpriced: map[string]float64{}}
-	series, err := c.raw(project, `metric.type = "`+m.Type+`"`, m.Aligner, groupBy, start, end, period)
+	period := time.Hour
+	if m.Daily {
+		period = 24 * time.Hour
+	}
+	series, err := c.raw(project, filter, m.Aligner, m.GroupBy, start, end, period)
 	if err != nil {
-		return out, err
+		return err
 	}
-	label := m.GroupBy[strings.LastIndex(m.GroupBy, ".")+1:]
 	for _, ts := range series {
+		var names []string
+		for _, g := range m.GroupBy {
+			names = append(names, orNone(ts.Labels[short(g)]))
+		}
 		for _, p := range ts.Points {
-			d, ok := m.price(c, p.Value, p.Hours, ts.Labels[label])
+			l, ok := m.price(p.Value, p.Hours, ts.Labels)
 			if !ok {
-				if p.Value != 0 {
-					out.unpriced[m.Type+" "+orNone(ts.Labels[label])] += p.Value
-				}
+				s.unpriced(strings.Join(append([]string{m.Type}, names...), " "), p.Value)
 				continue
 			}
-			out.dollars[p.End] += d
+			l.Metric = m.Type
+			s.add(l)
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func orNone(s string) string {
@@ -474,10 +589,28 @@ func (h *Handler) Check() error {
 		}
 	}
 	sort.Strings(targets)
+	// Every project's month at once (each is a few sequential queries), then the free tiers shared
+	// out across them, then each against its budget.
+	spends := make([]*spend, len(targets))
+	var wg sync.WaitGroup
+	for i, p := range targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := c.month(p, monthStart, now)
+			spends[i] = &s
+		}()
+	}
+	wg.Wait()
+	settle(spends...)
 	total := spend{ByMetric: map[string]float64{}} // by project, for the total's message
-	for _, p := range targets {
-		mtd := c.month(p, monthStart, now)
-		total.add(p, mtd.Total)
+	totalHigh := 0.0
+	for i, p := range targets {
+		mtd := spends[i]
+		total.ByMetric[p] = mtd.Total
+		total.Total += mtd.Total
+		total.BeforeFree += mtd.BeforeFree
+		totalHigh += mtd.High()
 		total.Failed = append(total.Failed, mtd.Failed...)
 		total.Buckets = append(total.Buckets, mtd.Buckets...)
 		if len(mtd.Failed) > 0 {
@@ -488,19 +621,25 @@ func (h *Handler) Check() error {
 		}
 		b := h.Checks.Budget[p]
 		f := map[string]any{"project": p, "mode": h.Mode, "monthToDate": mtd, "budget": b, "ratesChecked": RatesChecked}
+		if r, ok := h.budgetReported(p); ok {
+			f["budgetReported"] = r
+		}
 		// Messages start with three constant words: Error Reporting groups by the first three
 		// tokens and the function name, so the changing percentage must come later.
-		desc := fmt.Sprintf("budget alert for %s: %.0f%% of its $%.2f budget ($%.2f this month: %s)", p, mtd.Total/b*100, b, mtd.Total, details(mtd))
-		if h.overBudget(p, mtd.Total, b, desc, ReasonUsage, []string{p}, f) {
+		desc := fmt.Sprintf("budget alert for %s: %.0f%% of its $%.2f budget ($%.2f this month%s: %s)", p, mtd.High()/b*100, b, mtd.Total, uncertainTail(mtd), details(*mtd))
+		if h.overBudget(p, mtd.High(), b, desc, ReasonUsage, []string{p}, f) {
 			transient = true
 		}
 	}
 	if h.Checks.Total > 0 && len(targets) > 0 {
 		b := h.Checks.Total
 		f := map[string]any{"project": "total", "mode": h.Mode, "monthToDate": total, "budget": b, "ratesChecked": RatesChecked}
+		if r, ok := h.budgetReported("total"); ok {
+			f["budgetReported"] = r
+		}
 		sort.SliceStable(total.Buckets, func(i, j int) bool { return total.Buckets[i].Cost > total.Buckets[j].Cost })
-		desc := fmt.Sprintf("budget alert for the total: %.0f%% of the $%.2f total budget ($%.2f this month: %s%s)", total.Total/b*100, b, total.Total, projectList(total.ByMetric), bucketTail(total.Buckets))
-		if h.overBudget("total", total.Total, b, desc, ReasonUsageTotal, targets, f) {
+		desc := fmt.Sprintf("budget alert for the total: %.0f%% of the $%.2f total budget ($%.2f this month: %s%s)", totalHigh/b*100, b, total.Total, projectList(total.ByMetric), bucketTail(total.Buckets))
+		if h.overBudget("total", totalHigh, b, desc, ReasonUsageTotal, targets, f) {
 			transient = true
 		}
 	}
@@ -538,6 +677,14 @@ func (h *Handler) overBudget(name string, mtd, budget float64, desc, reason stri
 		}
 	}
 	return transient
+}
+
+// uncertainTail is ", plus up to $X uncertain" when part of the usage can't be priced exactly.
+func uncertainTail(s *spend) string {
+	if d := s.High() - s.Total; d >= 0.005 {
+		return fmt.Sprintf(", plus up to $%.2f uncertain", d)
+	}
+	return ""
 }
 
 // details is the breakdown by service, then the dearest buckets.

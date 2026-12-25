@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -16,16 +17,27 @@ import (
 //   - buckets: per project, Cloud Storage buckets with requests per hour by method, and the
 //     classes they hold bytes in (storage/v2/total_bytes).
 type fakeMonitoring struct {
-	mu      sync.Mutex
-	values  map[string]map[string][]series // project -> metric -> series
-	buckets map[string][]fakeBucket
-	fail    bool
-	queries []string
+	mu       sync.Mutex
+	values   map[string]map[string][]series // project -> metric -> series
+	labelled map[string][]lseries           // project -> series with any labels
+	buckets  map[string][]fakeBucket
+	fail     bool
+	queries  []string
 }
 
 type series struct {
 	label string
 	value float64
+}
+
+// lseries is one series with its labels (by short name) for one metric: perHour for counters (a
+// rate), level for gauges, while active in [from, to) (zero times: always).
+type lseries struct {
+	metric   string
+	labels   map[string]string
+	perHour  float64
+	level    float64
+	from, to time.Time
 }
 
 type fakeBucket struct {
@@ -46,6 +58,7 @@ func (b fakeBucket) requests(method string, a, z time.Time) float64 {
 var (
 	metricType = regexp.MustCompile(`metric\.type = "([^"]+)"`)
 	methodEq   = regexp.MustCompile(`metric\.labels\.method (=|!=) "([^"]+)"`)
+	labelCond  = regexp.MustCompile(`(?:metric|resource)\.labels\.(\w+) (=|!=) "([^"]+)"`)
 )
 
 func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -77,31 +90,56 @@ func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	point := func(a, z time.Time, v float64) string {
 		return fmt.Sprintf(`{"interval":{"startTime":%q,"endTime":%q},"value":{"doubleValue":%g}}`, a.Format(time.RFC3339), z.Format(time.RFC3339), v)
 	}
-	hourly := func(v func(a, z time.Time) float64) (string, bool) {
-		var pts []string
-		any := false
-		for z := end; !z.Add(-time.Hour).Before(start); z = z.Add(-time.Hour) {
-			x := v(z.Add(-time.Hour), z)
-			any = any || x > 0
-			pts = append(pts, point(z.Add(-time.Hour), z, x))
+	period := time.Hour
+	switch q.Get("aggregation.alignmentPeriod") {
+	case "3600s":
+	case "86400s":
+		period = 24 * time.Hour
+	default:
+		http.Error(w, "the check reads hourly or daily points", 400)
+		return
+	}
+	sum := q.Get("aggregation.perSeriesAligner") == "ALIGN_SUM"
+	// windows: aligned periods ending at end, back to the first, which may start before start.
+	type window struct{ a, z time.Time }
+	var windows []window
+	for z := end; z.After(start); z = z.Add(-period) {
+		a := z.Add(-period)
+		if a.Before(start) {
+			a = start
 		}
-		return strings.Join(pts, ","), any
+		windows = append(windows, window{a, z})
 	}
 	var out []string
-	switch mt {
-	case bytesMetric:
-		if q.Get("aggregation.alignmentPeriod") != "7200s" || strings.Join(groupBy, ",") != "resource.label.bucket_name,metric.label.storage_class" {
-			http.Error(w, "unexpected total_bytes query", 400)
-			return
+	emit := func(labels map[string]string, value func(a, z time.Time) float64) {
+		var pts []string
+		any := false
+		for _, wd := range windows {
+			x := value(wd.a, wd.z)
+			any = any || x != 0
+			pts = append(pts, point(wd.z.Add(-period), wd.z, x))
 		}
-		for _, b := range m.buckets[p] {
-			for _, cl := range b.classes {
-				out = append(out, fmt.Sprintf(`{"metric":{"labels":{"storage_class":%q}},"resource":{"labels":{"bucket_name":%q}},"points":[%s]}`,
-					cl, b.name, point(start, end, 1e9)))
+		if !any && !sum {
+			return // a gauge with no data in the interval returns no series
+		}
+		ml, rl, sl := map[string]string{}, map[string]string{}, map[string]string{}
+		for _, g := range groupBy {
+			k := g[strings.LastIndex(g, ".")+1:]
+			switch {
+			case strings.HasPrefix(g, "metric.label."):
+				ml[k] = labels[k]
+			case strings.HasPrefix(g, "resource.label."):
+				rl[k] = labels[k]
+			case strings.HasPrefix(g, "metadata.system_labels."):
+				sl[k] = labels[k]
 			}
 		}
+		j := func(m map[string]string) string { b, _ := json.Marshal(m); return string(b) }
+		out = append(out, fmt.Sprintf(`{"metric":{"labels":%s},"resource":{"labels":%s},"metadata":{"systemLabels":%s},"points":[%s]}`, j(ml), j(rl), j(sl), strings.Join(pts, ",")))
+	}
+	switch mt {
 	case requestMetric:
-		if q.Get("aggregation.alignmentPeriod") != "3600s" || !strings.Contains(filter, `resource.type = "gcs_bucket"`) {
+		if period != time.Hour || !strings.Contains(filter, `resource.type = "gcs_bucket"`) {
 			http.Error(w, "unexpected request_count query", 400)
 			return
 		}
@@ -133,7 +171,7 @@ func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return ms
 		}
-		sum := func(bs []fakeBucket) func(a, z time.Time) float64 {
+		total := func(bs []fakeBucket) func(a, z time.Time) float64 {
 			return func(a, z time.Time) float64 {
 				t := 0.0
 				for _, b := range bs {
@@ -144,36 +182,106 @@ func (m *fakeMonitoring) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return t
 			}
 		}
-		if strings.Join(groupBy, ",") == "resource.label.bucket_name,resource.label.location" {
-			for _, b := range m.buckets[p] {
-				if pts, any := hourly(sum([]fakeBucket{b})); any {
-					out = append(out, fmt.Sprintf(`{"metric":{"labels":{}},"resource":{"labels":{"bucket_name":%q,"location":%q}},"points":[%s]}`, b.name, b.location, pts))
-				}
+		groups := map[string][]fakeBucket{}
+		var order []string
+		key := strings.Join(groupBy, ",")
+		for _, b := range m.buckets[p] {
+			var k string
+			switch key {
+			case "resource.label.bucket_name,resource.label.location":
+				k = b.name + "|" + b.location
+			case "resource.label.location":
+				k = "|" + b.location
+			default:
+				http.Error(w, "unexpected grouping "+key, 400)
+				return
 			}
-		} else if len(groupBy) == 0 {
-			if pts, any := hourly(sum(m.buckets[p])); any {
-				out = append(out, fmt.Sprintf(`{"metric":{"labels":{}},"resource":{"labels":{}},"points":[%s]}`, pts))
+			if _, ok := groups[k]; !ok {
+				order = append(order, k)
 			}
-		} else {
-			http.Error(w, "unexpected grouping", 400)
-			return
+			groups[k] = append(groups[k], b)
+		}
+		for _, k := range order {
+			name, loc, _ := strings.Cut(k, "|")
+			f := total(groups[k])
+			has := false
+			for _, wd := range windows {
+				has = has || f(wd.a, wd.z) > 0
+			}
+			if has {
+				emit(map[string]string{"bucket_name": name, "location": loc}, f)
+			}
 		}
 	default:
-		if q.Get("aggregation.alignmentPeriod") != "3600s" {
-			http.Error(w, "the check reads hourly points", 400)
+		if mt == bytesMetric && (period != 24*time.Hour || strings.Join(groupBy, ",") != "resource.label.bucket_name,resource.label.location,metric.label.storage_class") {
+			http.Error(w, "unexpected total_bytes query", 400)
 			return
 		}
+		all := append([]lseries(nil), m.labelled[p]...)
 		label := ""
 		if len(groupBy) > 0 {
-			label = groupBy[0]
+			label = groupBy[0][strings.LastIndex(groupBy[0], ".")+1:]
 		}
 		for _, s := range m.values[p][mt] {
-			pts, _ := hourly(func(a, z time.Time) float64 { return s.value })
-			if k, ok := strings.CutPrefix(label, "metadata.system_labels."); ok {
-				out = append(out, fmt.Sprintf(`{"metric":{"labels":{}},"metadata":{"systemLabels":{%q:%q}},"points":[%s]}`, k, s.label, pts))
-			} else {
-				out = append(out, fmt.Sprintf(`{"metric":{"labels":{%q:%q}},"points":[%s]}`, strings.TrimPrefix(label, "metric.label."), s.label, pts))
+			ls := lseries{metric: mt, labels: map[string]string{label: s.label}, perHour: s.value, level: s.value}
+			all = append(all, ls)
+		}
+		if mt == bytesMetric { // buckets' classes, 1 GB each, all month
+			for _, b := range m.buckets[p] {
+				for _, cl := range b.classes {
+					all = append(all, lseries{metric: mt, labels: map[string]string{"bucket_name": b.name, "location": b.location, "storage_class": cl}, level: 1e9})
+				}
 			}
+		}
+		conds := labelCond.FindAllStringSubmatch(filter, -1)
+		groups := map[string][]lseries{}
+		var order []string
+		for _, s := range all {
+			if s.metric != mt {
+				continue
+			}
+			match := true
+			for _, c := range conds {
+				if (s.labels[c[1]] == c[3]) != (c[2] == "=") {
+					match = false
+				}
+			}
+			if !match {
+				continue
+			}
+			var k []string
+			for _, g := range groupBy {
+				k = append(k, s.labels[g[strings.LastIndex(g, ".")+1:]])
+			}
+			ks := strings.Join(k, "|")
+			if _, ok := groups[ks]; !ok {
+				order = append(order, ks)
+			}
+			groups[ks] = append(groups[ks], s)
+		}
+		for _, ks := range order {
+			ss := groups[ks]
+			emit(ss[0].labels, func(a, z time.Time) float64 {
+				t := 0.0
+				for _, s := range ss {
+					from, to := a, z
+					if !s.from.IsZero() && s.from.After(from) {
+						from = s.from
+					}
+					if !s.to.IsZero() && s.to.Before(to) {
+						to = s.to
+					}
+					if !to.After(from) {
+						continue
+					}
+					if sum {
+						t += s.perHour * to.Sub(from).Hours()
+					} else {
+						t += s.level
+					}
+				}
+				return t
+			})
 		}
 	}
 	fmt.Fprintf(w, `{"timeSeries":[%s]}`, strings.Join(out, ","))

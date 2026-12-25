@@ -35,7 +35,7 @@ func TestIncidentReplay(t *testing.T) {
 	h, _, _ := setup(t, "dry-run")
 	var logs strings.Builder
 	h.Out, h.Err = &logs, &logs
-	h.Checks = &CheckConfig{Monitoring: srv.URL, Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute, RunVCPU: 1, RunGiB: 1,
+	h.Checks = &CheckConfig{Monitoring: srv.URL, Total: 25, Percents: []float64{50}, Interval: 15 * time.Minute,
 		Budget: map[string]float64{"p1": 10, "p2": 10, "p3": 10}}
 	const price = 0.00005 // Regional Archive Class A
 	// The first check at or after the estimate crosses pct% of budget.

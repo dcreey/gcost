@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,43 +13,47 @@ import (
 	"github.com/dcreey/gcost/internal/rules"
 )
 
-// Cloud Storage requests, priced by each bucket's storage class and location type.
+// Cloud Storage: data stored, requests and egress, by bucket, class and location.
 //
-// Monitoring's api/request_count names methods its own way (WriteObject, ReadObject, ...);
-// monitoringMethods maps them to the JSON API methods in gcost's rules (data/ops.yaml), which give
-// the operation class. Three queries per project, month start to now in hourly points:
+// Data stored: storage/v2/total_bytes (GAUGE DOUBLE By, labels storage_class and type; gcs_bucket,
+// measured once a day), daily means from the start of the month, grouped by bucket, location and
+// class. Every type (live, noncurrent, soft-deleted, multipart) is billed at the class's rate, so
+// types aren't kept apart. The same query gives each bucket's classes for pricing its requests,
+// including buckets deleted this month.
+//
+// Requests: api/request_count (DELTA INT64 1, labels method, response_code). Monitoring names
+// methods its own way (WriteObject, ReadObject, ...); monitoringMethods maps them to the JSON API
+// methods in gcost's rules (data/ops.yaml), which give the operation class. Three queries:
 //   - Class A methods, grouped by bucket and location: priced at the dearest class in the bucket;
 //   - Class B methods, likewise;
-//   - every other method (unmapped or unknown), not grouped: priced as Class A at the dearest
-//     class and location type, so a name missing here is over-priced, never under-priced.
+//   - every other method (unmapped or unknown), by location: priced as Class A at the dearest
+//     class there, so a name missing here is over-priced, never under-priced.
 //
 // Free methods (deletes) aren't read at all.
-//
-// A bucket's classes come from storage/v2/total_bytes (measured daily, repeated every 5 minutes),
-// grouped by bucket and class: one more query per project, the last 2 hours. A bucket with no
-// bytes there yet (a new bucket) is priced at the dearest class.
 var monitoringMethods = map[string]string{
-	"WriteObject":          "storage.objects.insert",
-	"UpdateObjectMetadata": "storage.objects.patch",
-	"CopyObject":           "storage.objects.copy",
-	"RewriteObject":        "storage.objects.rewrite",
-	"RewriteObject.To":     "storage.objects.rewrite", // seen live; .From is the same request's source, left to "other" (over-priced, never under)
-	"ComposeObject":        "storage.objects.compose",
-	"MoveObject":           "storage.objects.move",
-	"RestoreObject":        "storage.objects.restore",
-	"ListObjects":          "storage.objects.list",
-	"ListBuckets":          "storage.buckets.list",
-	"UpdateBucketMetadata": "storage.buckets.patch",
-	"CreateBucket":         "storage.buckets.insert",
-	"SetBucketIamPolicy":   "storage.buckets.setIamPolicy",
-	"SetIamPolicy":         "storage.buckets.setIamPolicy", // the name seen live (Dec 2026)
-	"ReadObject":           "storage.objects.get",
-	"GetObjectMetadata":    "storage.objects.get",
-	"GetBucketMetadata":    "storage.buckets.get",
-	"GetBucketIamPolicy":   "storage.buckets.getIamPolicy",
-	"GetIamPolicy":         "storage.buckets.getIamPolicy", // the name seen live (Dec 2026)
-	"DeleteObject":         "storage.objects.delete",
-	"DeleteBucket":         "storage.buckets.delete",
+	"WriteObject":            "storage.objects.insert",
+	"UpdateObjectMetadata":   "storage.objects.patch",
+	"CopyObject":             "storage.objects.copy",
+	"RewriteObject":          "storage.objects.rewrite",
+	"RewriteObject.To":       "storage.objects.rewrite", // seen live: one rewrite shows as .From (source) and .To (destination)
+	"RewriteObject.From":     "storage.objects.delete",  // the same rewrite, counted once, on .To, at the destination's class (the pricing page's rule)
+	"ComposeObject":          "storage.objects.compose",
+	"MoveObject":             "storage.objects.move",
+	"RestoreObject":          "storage.objects.restore",
+	"ListObjects":            "storage.objects.list",
+	"ListBuckets":            "storage.buckets.list",
+	"UpdateBucketMetadata":   "storage.buckets.patch",
+	"CreateBucket":           "storage.buckets.insert",
+	"SetBucketIamPolicy":     "storage.buckets.setIamPolicy",
+	"SetIamPolicy":           "storage.buckets.setIamPolicy", // the name seen live (Dec 2026)
+	"ReadObject":             "storage.objects.get",
+	"GetObjectMetadata":      "storage.objects.get",
+	"GetBucketMetadata":      "storage.buckets.get",
+	"GetBucketIamPolicy":     "storage.buckets.getIamPolicy",
+	"GetIamPolicy":           "storage.buckets.getIamPolicy",     // the name seen live (Dec 2026)
+	"GetBucketStorageLayout": "storage.buckets.getStorageLayout", // seen live (gcloud calls it before most commands)
+	"DeleteObject":           "storage.objects.delete",
+	"DeleteBucket":           "storage.buckets.delete",
 }
 
 // methodClasses sorts Monitoring's method names by gcost's rules: A, B and free.
@@ -73,6 +79,9 @@ func methodClasses() (map[string][]string, error) {
 const (
 	requestMetric = "storage.googleapis.com/api/request_count"
 	bytesMetric   = "storage.googleapis.com/storage/v2/total_bytes"
+	sentMetric    = "storage.googleapis.com/network/sent_bytes_count"
+	runReceived   = "run.googleapis.com/container/network/received_bytes_count"
+	runSent       = "run.googleapis.com/container/network/sent_bytes_count"
 )
 
 // anyMethod and noMethod are filter clauses. timeSeries.list's filters take OR, AND and !=, but
@@ -98,7 +107,8 @@ func noMethod(names []string) string {
 type bucketCost struct {
 	Bucket   string  `json:"bucket"`
 	Location string  `json:"location"`
-	Class    string  `json:"class"` // the dearest class present, or "unknown" (priced at the dearest overall)
+	Class    string  `json:"class"`           // the dearest class present (or, with Guess, assumed)
+	Guess    string  `json:"guess,omitempty"` // set when the bucket had no measured class: how Class was chosen
 	ClassA   float64 `json:"classA"`
 	ClassB   float64 `json:"classB"`
 	Cost     float64 `json:"cost"`
@@ -112,7 +122,11 @@ func (b bucketCost) String() string {
 	if b.ClassB > 0 {
 		ops = append(ops, fmt.Sprintf("%s Class B", commas(b.ClassB)))
 	}
-	return fmt.Sprintf("%s (%s, %s): %s = $%.2f", b.Bucket, b.Class, b.Location, strings.Join(ops, " + "), b.Cost)
+	class := b.Class
+	if b.Guess != "" {
+		class = "class unknown, priced as " + b.Class + ", " + b.Guess
+	}
+	return fmt.Sprintf("%s (%s, %s): %s = $%.2f", b.Bucket, class, b.Location, strings.Join(ops, " + "), b.Cost)
 }
 
 func commas(v float64) string {
@@ -127,8 +141,27 @@ func commas(v float64) string {
 	return string(out)
 }
 
-// storageRequests prices one project's storage requests from start to end and adds them to s.
-func (c *checker) storageRequests(project string, start, end time.Time, s *spend) {
+// alwaysFree are the regions where Cloud Storage's always-free amounts apply, combined
+// (cloud.google.com/storage/pricing, Free Tier footnote, read 2026-12-26). The amounts are the
+// price file's free first tiers (FreeUnits): 5 GiB-months of Standard storage, 5,000 Class A and
+// 50,000 Class B Standard operations, 100 GiB of egress.
+var alwaysFree = set("us-central1 us-east1 us-west1")
+
+// pool is the free tier a Cloud Storage rate draws on in a location: its SKU, if the price file
+// gives it a free first tier and the location is one where it applies.
+func pool(r pricing.Rate, location string, scale float64) (string, float64) {
+	if r.FreeUnits > 0 && alwaysFree[strings.ToLower(location)] {
+		return "gcs:" + r.SKU, r.FreeUnits * scale
+	}
+	return "", 0
+}
+
+// storage prices one project's stored data and storage requests from start to end into s.
+func (c *checker) storage(project string, start, end time.Time, s *spend) {
+	classes, err := c.stored(project, start, end, s)
+	if err != nil {
+		s.Failed = append(s.Failed, bytesMetric+": "+err.Error())
+	}
 	base := `metric.type = "` + requestMetric + `" AND resource.type = "gcs_bucket" AND `
 	counts := map[string]*bucketCost{} // by bucket
 	for _, cl := range []string{"A", "B"} {
@@ -154,23 +187,16 @@ func (c *checker) storageRequests(project string, start, end time.Time, s *spend
 			}
 		}
 	}
-	// Anything else, at the dearest Class A price.
+	// Anything else, at the dearest Class A price where it happened.
 	known := append(append(append([]string(nil), c.methods["A"]...), c.methods["B"]...), c.methods["free"]...)
-	other := 0.0
-	if series, err := c.raw(project, base+noMethod(known), "ALIGN_SUM", nil, start, end, time.Hour); err != nil {
+	other := map[string]float64{}
+	if series, err := c.raw(project, base+noMethod(known), "ALIGN_SUM", []string{"resource.label.location"}, start, end, time.Hour); err != nil {
 		s.Failed = append(s.Failed, requestMetric+" (other methods): "+err.Error())
 	} else {
 		for _, ts := range series {
 			for _, p := range ts.Points {
-				other += p.Value
+				other[ts.Labels["location"]] += p.Value
 			}
-		}
-	}
-	classes := map[string][]string{}
-	if len(counts) > 0 {
-		var err error
-		if classes, err = c.bucketClasses(project, end); err != nil {
-			s.Failed = append(s.Failed, bytesMetric+": "+err.Error())
 		}
 	}
 	// Price each bucket; past the cap (the busiest MaxBuckets by request count), at the dearest
@@ -191,63 +217,249 @@ func (c *checker) storageRequests(project string, start, end time.Time, s *spend
 			rest.ClassB += b.ClassB
 			continue
 		}
-		b.Class, b.Cost = c.priceBucket(b.Location, classes[b.Bucket], b.ClassA, b.ClassB)
-		priced = append(priced, *b)
+		priced = append(priced, c.priceBucket(*b, classes, s))
 	}
 	if rest.ClassA+rest.ClassB > 0 {
-		rest.Cost = rest.ClassA*c.classA + rest.ClassB*c.classB
+		any := pricing.ParseLocation("us", "")
+		a, b := c.dearest(any, "A"), c.dearest(any, "B")
+		rest.Cost = rest.ClassA*a + rest.ClassB*b
+		s.add(line{Metric: requestMetric, Qty: rest.ClassA, Price: a})
+		s.add(line{Metric: requestMetric, Qty: rest.ClassB, Price: b})
 		priced = append(priced, rest)
 	}
-	if other > 0 {
-		priced = append(priced, bucketCost{Bucket: "other methods", Class: "dearest", Location: "any", ClassA: other, Cost: other * c.classA})
+	for loc, n := range other {
+		a := c.dearest(pricing.ParseLocation(loc, ""), "A")
+		s.add(line{Metric: requestMetric, Qty: n, Price: a})
+		priced = append(priced, bucketCost{Bucket: "other methods", Class: "dearest", Location: orNone(loc), ClassA: n, Cost: n * a})
 	}
 	sort.SliceStable(priced, func(i, j int) bool { return priced[i].Cost > priced[j].Cost })
-	for _, b := range priced {
-		s.add(requestMetric, b.Cost)
-	}
 	s.Buckets = append(s.Buckets, priced...)
 }
 
-// bucketClasses is each bucket's storage classes with bytes in them now, from one query.
-func (c *checker) bucketClasses(project string, end time.Time) (map[string][]string, error) {
-	series, err := c.raw(project, `metric.type = "`+bytesMetric+`" AND resource.type = "gcs_bucket"`, "ALIGN_MAX",
-		[]string{"resource.label.bucket_name", "metric.label.storage_class"}, end.Add(-2*time.Hour), end, 2*time.Hour)
+// bucketClass is where a bucket's data sits: its location and the classes it held this month.
+type bucketClass struct {
+	Location string
+	Classes  []string
+}
+
+// stored prices the month's stored data into s and returns each bucket's classes, from one
+// query. A bucket's points are daily means; a missing day between two days with data, or the
+// latest day before its measurement arrives, counts as the day before it (at most 2 days), so a
+// late measurement never drops a day. A bucket deleted this month stops counting the day after its
+// last measurement.
+func (c *checker) stored(project string, start, end time.Time, s *spend) (map[string]bucketClass, error) {
+	series, err := c.raw(project, `metric.type = "`+bytesMetric+`" AND resource.type = "gcs_bucket"`, "ALIGN_MEAN",
+		[]string{"resource.label.bucket_name", "resource.label.location", "metric.label.storage_class"}, start, end, 24*time.Hour)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string][]string{}
+	out := map[string]bucketClass{}
 	for _, ts := range series {
-		has := false
-		for _, p := range ts.Points {
-			has = has || p.Value > 0
+		gibHours := dailyGiBHours(ts.Points, start, end)
+		if gibHours <= 0 {
+			continue
 		}
-		if has {
-			out[ts.Labels["bucket_name"]] = append(out[ts.Labels["bucket_name"]], pricing.NormalizeClass(ts.Labels["storage_class"]))
+		name, loc, class := ts.Labels["bucket_name"], ts.Labels["location"], pricing.NormalizeClass(ts.Labels["storage_class"])
+		bc := out[name]
+		bc.Location = loc
+		if !slices.Contains(bc.Classes, class) {
+			bc.Classes = append(bc.Classes, class)
 		}
+		out[name] = bc
+		r, err := c.p.Storage(pricing.ParseLocation(loc, ""), class)
+		if err != nil {
+			s.unpriced(bytesMetric+" "+loc+" "+class+" (GiB-hours)", gibHours)
+			continue
+		}
+		pl, free := pool(r, loc, hoursPerMonth)
+		s.add(line{Metric: bytesMetric, Qty: gibHours, Price: r.Price / hoursPerMonth, Pool: pl, Free: free})
 	}
 	return out, nil
 }
 
-// priceBucket prices a bucket's requests at the dearest class present in it, at its location
-// type; with no classes known (or a location or class the price file lacks), at the dearest
-// overall.
-func (c *checker) priceBucket(location string, classes []string, a, b float64) (string, float64) {
-	loc := pricing.ParseLocation(location, "")
+// dailyGiBHours integrates a gauge's daily means (bytes) over the month: GiB-hours.
+func dailyGiBHours(pts []rawPoint, start, end time.Time) float64 {
+	const day = 24 * time.Hour
+	type d struct{ v, hours float64 }
+	byDay := map[int]d{} // days back from end: 0 is the latest window
+	oldest := -1
+	for _, p := range pts {
+		k := int(math.Round(end.Sub(p.End).Hours() / 24))
+		if k < 0 {
+			continue
+		}
+		byDay[k] = d{p.Value, p.Hours}
+		oldest = max(oldest, k)
+	}
+	hoursOf := func(k int) float64 {
+		z := end.Add(-time.Duration(k) * day)
+		a := z.Add(-day)
+		if a.Before(start) {
+			a = start
+		}
+		return math.Max(z.Sub(a).Hours(), 0)
+	}
+	total := 0.0
+	for k := oldest; k >= 0; {
+		x, ok := byDay[k]
+		if ok {
+			total += x.v / gib * x.hours
+			k--
+			continue
+		}
+		// A gap: k down to j+1 have no data. Up to 2 days carry the day before forward, whether
+		// data resumes after them or they're the latest (a measurement not in yet); longer, the
+		// bucket was gone.
+		j := k
+		for j >= 0 {
+			if _, ok := byDay[j]; ok {
+				break
+			}
+			j--
+		}
+		if k-j <= 2 {
+			prev := byDay[k+1]
+			for g := k; g > j; g-- {
+				total += prev.v / gib * hoursOf(g)
+			}
+		}
+		k = j
+	}
+	return total
+}
+
+// dearest is the dearest operation price of a class (A or B) at a location's type.
+func (c *checker) dearest(loc pricing.Location, opClass string) float64 {
+	best := 0.0
+	for _, class := range []string{"STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"} {
+		if r, err := c.p.Op(loc, class, opClass, false, false); err == nil {
+			best = math.Max(best, r.Price)
+		}
+	}
+	if best == 0 && loc.Name != "us" { // a location the price file lacks: the US multi-region's
+		return c.dearest(pricing.Location{Name: "us", Type: "multi-region"}, opClass)
+	}
+	return best
+}
+
+// priceBucket prices a bucket's requests at the dearest class it held this month, at its
+// location, and adds the lines to s. A bucket with no measured data (younger than a day, or
+// emptied before its first measurement) has no class: it's priced at the dearest class among the
+// project's other buckets in the same location, which is the evidence there is (gcloud creates
+// buckets as Standard unless told otherwise, and a project's buckets in one place tend to share a
+// class); with none there, at the dearest class at that location type. Either way it's marked
+// "unknown" in the log.
+func (c *checker) priceBucket(b bucketCost, classes map[string]bucketClass, s *spend) bucketCost {
+	loc := pricing.ParseLocation(b.Location, "")
+	cls := classes[b.Bucket].Classes
+	if len(cls) == 0 {
+		var near []string
+		for name, bc := range classes {
+			if name != b.Bucket && strings.EqualFold(bc.Location, b.Location) {
+				near = append(near, bc.Classes...)
+			}
+		}
+		if len(near) > 0 {
+			b.Guess = "like the project's other buckets there"
+			cls = near
+		} else {
+			b.Guess = "the dearest class there"
+			cls = []string{"STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"}
+		}
+	}
+	var bestA, bestB pricing.Rate
 	best, cost := "", -1.0
-	for _, cl := range classes {
+	for _, cl := range cls {
 		ra, errA := c.p.Op(loc, cl, "A", false, false)
 		rb, errB := c.p.Op(loc, cl, "B", false, false)
 		if errA != nil || errB != nil {
-			return "unknown", a*c.classA + b*c.classB
+			continue
 		}
-		if v := a*ra.Price + b*rb.Price; v > cost || v == cost && cl > best {
-			best, cost = cl, v
+		if v := b.ClassA*ra.Price + b.ClassB*rb.Price; v > cost || v == cost && cl > best {
+			best, cost, bestA, bestB = cl, v, ra, rb
 		}
 	}
-	if best == "" {
-		return "unknown", a*c.classA + b*c.classB
+	if best == "" { // a class or location the price file lacks
+		a, bb := c.dearest(loc, "A"), c.dearest(loc, "B")
+		b.Class, b.Guess, b.Cost = "unknown", "the dearest class", b.ClassA*a+b.ClassB*bb
+		s.add(line{Metric: requestMetric, Qty: b.ClassA, Price: a})
+		s.add(line{Metric: requestMetric, Qty: b.ClassB, Price: bb})
+		return b
 	}
-	return best, cost
+	b.Class, b.Cost = best, cost
+	pa, fa, pb, fb := "", 0.0, "", 0.0
+	if b.Guess == "" { // a guessed class takes no free tier
+		pa, fa = pool(bestA, b.Location, 1)
+		pb, fb = pool(bestB, b.Location, 1)
+	}
+	s.add(line{Metric: requestMetric, Qty: b.ClassA, Price: bestA.Price, Pool: pa, Free: fa})
+	s.add(line{Metric: requestMetric, Qty: b.ClassB, Price: bestB.Price, Pool: pb, Free: fb})
+	return b
+}
+
+// egressBytes prices data sent out of the project's buckets and Cloud Run services.
+//
+// storage network/sent_bytes_count (DELTA INT64 By, labels method, response_code; gcs_bucket) has
+// no destination. Reads by a Google service in the same region are free; Cloud Run's
+// container/network/received_bytes_count with kind "google" (DELTA INT64 By, label kind) in the
+// same project and region bounds how much of it went there. That much is uncertain (free if it
+// was the same region's Cloud Run, as on the live projects in December 2026; up to the internet
+// rate if not); the rest is priced as internet egress, the dearest destination outside Asia and
+// Australia, with the always-free 100 GiB from the free regions.
+//
+// Cloud Run's container/network/sent_bytes_count with kind "internet" is internet egress at Google
+// Cloud networking prices (1 GiB free a month), unless it goes over CDN Interconnect, whose rate
+// isn't on a page read for this, and the December bills don't show it at $0.12 a GiB (the live
+// services sit behind a CDN). So it's uncertain: $0 to the Premium Tier rate.
+func (c *checker) egressBytes(project string, start, end time.Time, s *spend) {
+	byLoc := func(metric, filter string) (map[string]float64, error) {
+		f := `metric.type = "` + metric + `"`
+		if filter != "" {
+			f += " AND " + filter
+		}
+		series, err := c.raw(project, f, "ALIGN_SUM", []string{"resource.label.location"}, start, end, time.Hour)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]float64{}
+		for _, ts := range series {
+			for _, p := range ts.Points {
+				out[ts.Labels["location"]] += p.Value / gib
+			}
+		}
+		return out, nil
+	}
+	sent, err := byLoc(sentMetric, `resource.type = "gcs_bucket"`)
+	if err != nil {
+		s.Failed = append(s.Failed, sentMetric+": "+err.Error())
+	}
+	google, err := byLoc(runReceived, `metric.labels.kind = "google"`)
+	if err != nil {
+		s.Failed = append(s.Failed, runReceived+": "+err.Error()+" (all storage egress priced as internet)")
+	}
+	inRegion := 0.0
+	for loc, g := range sent {
+		local := 0.0
+		if l := pricing.ParseLocation(loc, ""); l.Type == "region" {
+			local = math.Min(g, google[loc])
+		}
+		inRegion += local
+		pl, free := pool(c.egress, loc, 1)
+		s.add(line{Metric: sentMetric, Qty: g - local, Price: c.egress.Price, Pool: pl, Free: free})
+	}
+	s.uncertain("storage reads by Google services in the same region", span{GiB: inRegion, High: inRegion * c.egress.Price,
+		Why: "storage sent_bytes has no destination; Cloud Run received this much from Google in the same region: free if it was these reads, internet egress if not"})
+	internet, err := byLoc(runSent, `metric.labels.kind = "internet"`)
+	if err != nil {
+		s.Failed = append(s.Failed, runSent+": "+err.Error())
+		return
+	}
+	n := 0.0
+	for _, g := range internet {
+		n += g
+	}
+	s.uncertain("Cloud Run egress to the internet", span{GiB: n, High: n * c.egress.Price,
+		Why: "Premium Tier $0.12/GiB in North America, unless it goes over CDN Interconnect (rate not verified)"})
 }
 
 // topBuckets is the dearest few buckets, for messages.
