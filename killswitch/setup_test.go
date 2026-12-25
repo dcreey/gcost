@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,27 +9,21 @@ import (
 	"testing"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/*.txt from setup.sh's output")
+// The wrapper (setup.sh) is tested against a fake tofu and a fake gcloud that record every call.
+// Nothing here reaches Google, and nothing runs the real OpenTofu except TestTofuOffline.
 
-// The owner's setup, with placeholders for the account and projects.
-var ownerArgs = []string{"--billing-account", "BILLING_ACCOUNT", "--guard", "gcost-killswitch-guard", "--create-guard",
-	"--projects", "P1,P2,P3,P4,P5,P6,P7,P8", "--project-amount", "10", "--total-amount", "25", "--currency", "USD"}
-
-// fakeGcloud is a gcloud that records its arguments (NUL-separated, one call per line) and
-// answers the few reads setup.sh makes. It never reaches Google.
-const fakeGcloud = `#!/bin/sh
-d=$FAKE_GCLOUD_DIR
-n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
-echo $n > "$d/count"
-for a in "$@"; do printf '%s\0' "$a"; done >> "$d/log"
-printf '\n' >> "$d/log"
-[ "$(cat "$d/fail-at" 2>/dev/null)" = "$n" ] && { echo "fake failure" >&2; exit 1; }
-case "$*" in
-"projects describe"*) echo 123456789012 ;;
-"run services describe"*) echo https://killswitch-abc-uc.a.run.app ;;
-"billing budgets list"*"value(name)"*) printf 'billingAccounts/BILLING_ACCOUNT/budgets/b1\nbillingAccounts/BILLING_ACCOUNT/budgets/b2\n' ;;
-"billing budgets list"*) cat "$d/budgets" ;;
-esac
+const fakeBin = `#!/bin/sh
+d=$FAKE_DIR
+me=$(basename "$0")
+if [ "$me" = tofu ] && [ "$1" = version ]; then cat "$d/tofu-version" 2>/dev/null || echo "OpenTofu v1.13.1"; exit 0; fi
+{ printf '%s' "$me"; for a in "$@"; do printf ' %s' "$a"; done; printf ' |TF_DATA_DIR=%s\n' "${TF_DATA_DIR:-}"; } >> "$d/log"
+for a in "$@"; do case $a in init) exit 0 ;; esac; done
+if [ "$me" = tofu ]; then
+	sub=
+	for a in "$@"; do case $a in plan|apply|destroy) sub=$a ;; esac; done
+	[ "$(cat "$d/tofu-fail" 2>/dev/null)" = "$sub" ] && { echo "fake tofu failure" >&2; exit 1; }
+	[ "$sub" = apply ] && echo '{"version":4}' > "$d/cfg/gcost/killswitch/terraform.tfstate"
+fi
 exit 0
 `
 
@@ -42,233 +35,377 @@ type sandbox struct {
 func newSandbox(t *testing.T) *sandbox {
 	t.Helper()
 	s := &sandbox{t: t, dir: t.TempDir()}
-	os.MkdirAll(filepath.Join(s.dir, "bin"), 0o755)
-	if err := os.WriteFile(filepath.Join(s.dir, "bin", "gcloud"), []byte(fakeGcloud), 0o755); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{"bin", "cfg/gcost"} {
+		os.MkdirAll(filepath.Join(s.dir, d), 0o755)
 	}
+	for _, b := range []string{"tofu", "gcloud"} {
+		if err := os.WriteFile(filepath.Join(s.dir, "bin", b), []byte(fakeBin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.write("cfg/gcost/killswitch.tfvars", "billing_account = \"BILLING_ACCOUNT\"\nguard = \"guard-p\"\nprojects = [\"p1\", \"p2\"]\nregion = \"us-central1\"\n")
 	return s
+}
+
+func (s *sandbox) write(rel, content string) {
+	os.MkdirAll(filepath.Dir(filepath.Join(s.dir, rel)), 0o755)
+	if err := os.WriteFile(filepath.Join(s.dir, rel), []byte(content), 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *sandbox) read(rel string) string {
+	b, _ := os.ReadFile(filepath.Join(s.dir, rel))
+	return string(b)
 }
 
 func (s *sandbox) run(args ...string) (string, error) {
 	s.t.Helper()
 	cmd := exec.Command("sh", append([]string{"setup.sh"}, args...)...)
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(s.dir, "bin")+":/usr/bin:/bin", "HOME="+s.dir, "XDG_CONFIG_HOME="+s.dir,
-		"CLOUDSDK_CONFIG="+filepath.Join(s.dir, "empty-gcloud-config"), "FAKE_GCLOUD_DIR="+s.dir)
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(s.dir, "bin")+":/usr/bin:/bin", "HOME="+s.dir,
+		"XDG_CONFIG_HOME="+filepath.Join(s.dir, "cfg"), "CLOUDSDK_CONFIG="+filepath.Join(s.dir, "empty-gcloud-config"), "FAKE_DIR="+s.dir)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
-// calls is what the fake gcloud ran, each quoted as setup.sh prints it.
+// calls is what the fakes ran, minus init, one line each.
 func (s *sandbox) calls() []string {
-	b, _ := os.ReadFile(filepath.Join(s.dir, "log"))
 	var out []string
-	for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
-		if line == "" {
-			continue
+	for _, l := range strings.Split(strings.TrimSpace(s.read("log")), "\n") {
+		if l != "" && !strings.Contains(l, " init ") {
+			out = append(out, l)
 		}
-		args := strings.Split(strings.TrimSuffix(line, "\x00"), "\x00")
-		out = append(out, "gcloud "+shQuote(args))
 	}
 	return out
 }
 
-var safe = regexp.MustCompile(`^[A-Za-z0-9_./:=@,%+-]+$`)
-
-func shQuote(args []string) string {
-	var q []string
-	for _, a := range args {
-		if !safe.MatchString(a) {
-			a = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
-		}
-		q = append(q, a)
+func (s *sandbox) last() string {
+	c := s.calls()
+	if len(c) == 0 {
+		s.t.Fatal("nothing ran")
 	}
-	return strings.Join(q, " ")
+	return c[len(c)-1]
 }
 
-// planned is the commands a plan lists, in order.
-func planned(out string) []string {
-	var cmds []string
-	re := regexp.MustCompile(`^   (?:[A-Z_]+=\$\()?(gcloud .*?)\)?$`)
-	for _, l := range strings.Split(out, "\n") {
-		if m := re.FindStringSubmatch(l); m != nil {
-			cmds = append(cmds, m[1])
-		}
+func TestWrapperPlanByDefault(t *testing.T) {
+	s := newSandbox(t)
+	out, err := s.run()
+	if err != nil {
+		t.Fatal(err, out)
 	}
-	return cmds
+	log := s.read("log")
+	cfg := filepath.Join(s.dir, "cfg", "gcost")
+	if !strings.Contains(log, "-backend-config=path="+cfg+"/killswitch/terraform.tfstate") {
+		t.Errorf("state not kept outside the repo:\n%s", log)
+	}
+	if !strings.Contains(log, "|TF_DATA_DIR="+cfg+"/killswitch/.terraform") {
+		t.Errorf("OpenTofu's working files not kept outside the repo:\n%s", log)
+	}
+	want := "tofu -chdir=" + mustAbs(t, ".") + "/tofu plan -input=true -var-file=" + cfg + "/killswitch.tfvars -var=mode=dry-run -var=image= -var=test_projects=[] -var=adopt=false"
+	if c := s.calls(); len(c) != 1 || !strings.HasPrefix(c[0], want+" |") {
+		t.Fatalf("got %q\nwant %q", c, want)
+	}
+	if strings.Contains(log, "gcloud") || strings.Contains(log, "auto-approve") {
+		t.Fatalf("plan ran gcloud or skipped approval:\n%s", log)
+	}
 }
 
-func golden(t *testing.T, name, got string) {
-	t.Helper()
-	p := filepath.Join("testdata", name)
-	if *update {
-		os.WriteFile(p, []byte(got), 0o644)
-	}
-	want, err := os.ReadFile(p)
+func mustAbs(t *testing.T, p string) string {
+	a, err := filepath.Abs(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
-		t.Errorf("%s differs from setup.sh's output (go test -run Setup -update to rewrite, then review):\n%s", name, got)
+	return a
+}
+
+func TestWrapperChecksTofuAndSettings(t *testing.T) {
+	s := newSandbox(t)
+	s.write("tofu-version", "OpenTofu v1.12.0\n")
+	if out, err := s.run(); err == nil || !strings.Contains(out, "OpenTofu 1.13.1 is needed; this is 1.12.0") {
+		t.Fatalf("wrong version accepted: %v %s", err, out)
+	}
+	s.write("tofu-version", "Terraform v1.16.4\n")
+	if out, err := s.run(); err == nil || !strings.Contains(out, "this is not OpenTofu") {
+		t.Fatalf("terraform accepted: %v %s", err, out)
+	}
+	s = newSandbox(t)
+	os.Remove(filepath.Join(s.dir, "cfg/gcost/killswitch.tfvars"))
+	if out, err := s.run(); err == nil || !strings.Contains(out, "no settings file") {
+		t.Fatalf("%v %s", err, out)
+	}
+	if out, err := s.run("--bogus"); err == nil || !strings.Contains(out, "unknown argument") {
+		t.Fatalf("%v %s", err, out)
 	}
 }
 
-func TestSetupPlanRunsNothing(t *testing.T) {
+// With no state, apply could create a second set of budgets beside the live ones: the wrapper
+// refuses unless told it's a first setup (--fresh) or an adoption (--adopt).
+func TestWrapperRefusesApplyWithoutState(t *testing.T) {
+	for _, action := range []string{"apply", "destroy"} {
+		s := newSandbox(t)
+		if out, err := s.run(action); err == nil || !strings.Contains(out, "IMPORT.md") || len(s.calls()) != 0 {
+			t.Fatalf("%s: %v %s %v", action, err, out, s.calls())
+		}
+	}
 	s := newSandbox(t)
-	out, err := s.run(ownerArgs...)
+	if out, err := s.run("apply", "--adopt", "--image", "IMG"); err != nil || !strings.Contains(s.last(), "-var=adopt=true") || !strings.Contains(s.last(), "-var=image=IMG") {
+		t.Fatalf("adopt: %v %s %v", err, out, s.calls())
+	}
+	s = newSandbox(t)
+	if out, err := s.run("apply", "--fresh"); err != nil || !strings.Contains(s.last(), "tofu/ apply") && !strings.Contains(s.last(), " apply ") {
+		t.Fatalf("fresh: %v %s %v", err, out, s.calls())
+	}
+}
+
+// Mode, image and test projects are remembered only after a successful apply, so a later plain
+// apply keeps them, and a plan or a failed apply changes nothing.
+func TestWrapperRemembersAfterApply(t *testing.T) {
+	s := newSandbox(t)
+	if out, err := s.run("apply", "--fresh", "--arm", "--image", "IMG1"); err != nil {
+		t.Fatal(err, out)
+	}
+	if out, err := s.run("apply"); err != nil || !strings.Contains(s.last(), "-var=mode=armed -var=image=IMG1") {
+		t.Fatalf("a plain apply after --arm disarmed: %v %s\n%s", err, out, s.last())
+	}
+	s.run("--disarm") // a plan: not remembered
+	if s.run("apply"); !strings.Contains(s.last(), "-var=mode=armed") {
+		t.Fatalf("a plan was remembered: %s", s.last())
+	}
+	s.write("tofu-fail", "apply")
+	s.run("apply", "--disarm")
+	os.Remove(filepath.Join(s.dir, "tofu-fail"))
+	if s.run("plan"); !strings.Contains(s.last(), "-var=mode=armed") {
+		t.Fatalf("a failed apply was remembered: %s", s.last())
+	}
+	if s.run("apply", "--disarm"); !strings.Contains(s.read("cfg/gcost/killswitch/wrapper.tfvars.json"), `"mode": "dry-run"`) {
+		t.Fatal(s.read("cfg/gcost/killswitch/wrapper.tfvars.json"))
+	}
+}
+
+func TestWrapperTestProjects(t *testing.T) {
+	s := newSandbox(t)
+	out, _ := s.run("apply", "--fresh", "--test", "throwaway1")
+	if !strings.Contains(out, "THROWAWAY") || !strings.Contains(s.last(), `-var=test_projects=["throwaway1"]`) {
+		t.Fatalf("%s\n%s", out, s.last())
+	}
+	s.run("apply", "--test", "throwaway2")
+	if !strings.Contains(s.last(), `-var=test_projects=["throwaway1","throwaway2"]`) {
+		t.Fatal(s.last())
+	}
+	s.run("apply", "--test", "throwaway2") // already there
+	s.run("apply", "--remove-test", "throwaway1")
+	if !strings.Contains(s.last(), `-var=test_projects=["throwaway2"]`) {
+		t.Fatal(s.last())
+	}
+	s.run("apply", "--remove-test", "throwaway2")
+	if !strings.Contains(s.last(), `-var=test_projects=[]`) {
+		t.Fatal(s.last())
+	}
+}
+
+func TestWrapperBuild(t *testing.T) {
+	s := newSandbox(t)
+	out, err := s.run("--build")
 	if err != nil {
 		t.Fatal(err, out)
 	}
-	if c := s.calls(); len(c) != 0 {
-		t.Fatalf("a plan ran gcloud: %v", c)
+	c := s.calls()
+	if len(c) != 2 {
+		t.Fatalf("%q", c)
 	}
-	golden(t, "plan.txt", out)
-	for _, want := range []string{"--no-allow-unauthenticated", "--max-instances=1", "KILL_MODE=dry-run", "--credit-types-treatment=exclude-all-credits",
-		"'--display-name=gcost-killswitch total'", "--push-auth-service-account=killswitch-invoker@", "--dead-letter-topic=killswitch-dead-letter"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the plan lacks %s", want)
-		}
+	build := regexp.MustCompile(`^gcloud builds submit --project=guard-p --region=us-central1 --default-buckets-behavior=regional-user-owned-bucket --pack=image=(us-central1-docker\.pkg\.dev/guard-p/cloud-run-source-deploy/killswitch:[0-9a-f]{12}(-dirty-[0-9]+)?),env=GOOGLE_BUILDABLE=\./killswitch --quiet \. \|`)
+	m := build.FindStringSubmatch(c[0])
+	if m == nil {
+		t.Fatalf("build: %s", c[0])
 	}
-	if strings.Contains(out, "projects add-iam-policy-binding gcost-killswitch-guard") {
-		t.Error("the service account must get no billing role on the guard project")
+	if !strings.Contains(c[1], " plan ") || !strings.Contains(c[1], "-var=image="+m[1]+" ") {
+		t.Fatalf("the plan doesn't use the built image: %s", c[1])
 	}
 }
 
-func TestSetupApplyRunsThePlanInOrder(t *testing.T) {
+func TestWrapperDestroy(t *testing.T) {
 	s := newSandbox(t)
-	plan, _ := s.run(ownerArgs...)
-	var budgets strings.Builder
-	for _, p := range strings.Split("P1,P2,P3,P4,P5,P6,P7,P8", ",") {
-		budgets.WriteString("gcost-killswitch: " + p + "\t10\tUSD\n")
-	}
-	budgets.WriteString("gcost-killswitch total\t25\tUSD\n")
-	os.WriteFile(filepath.Join(s.dir, "budgets"), []byte(budgets.String()), 0o644)
-	out, err := s.run(append(ownerArgs, "--apply")...)
-	if err != nil {
-		t.Fatal(err, out)
-	}
-	want := planned(plan)
-	for i := range want { // the placeholders become what the fake answered
-		want[i] = strings.NewReplacer("https://SERVICE_URL", "https://killswitch-abc-uc.a.run.app", "service-PROJECT_NUMBER@", "service-123456789012@").Replace(want[i])
-	}
-	got := s.calls()
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("--apply ran:\n%s\n\nthe plan said:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	if !strings.Contains(out, "Budgets checked") {
-		t.Fatalf("output: %s", out)
+	s.run("apply", "--fresh")
+	if out, err := s.run("destroy"); err != nil || !strings.Contains(s.last(), " destroy -input=true ") || strings.Contains(s.read("log"), "auto-approve") {
+		t.Fatalf("%v %s %s", err, out, s.last())
 	}
 }
 
-func TestSetupStopsAtTheFirstFailure(t *testing.T) {
-	s := newSandbox(t)
-	os.WriteFile(filepath.Join(s.dir, "fail-at"), []byte("5"), 0o644)
-	out, err := s.run(append(ownerArgs, "--apply")...)
-	if err == nil || len(s.calls()) != 5 || !strings.Contains(out, "step 5 failed") {
-		t.Fatalf("%v, %d calls\n%s", err, len(s.calls()), out)
+// --- The OpenTofu configuration: the safety rules, checked in its text (no HCL parser in the
+// standard library), so they hold whether or not tofu is installed. ---
+
+func hcl(t *testing.T) string {
+	t.Helper()
+	var all strings.Builder
+	files, _ := filepath.Glob("tofu/*.tf")
+	if len(files) < 5 {
+		t.Fatalf("tofu files: %v", files)
 	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all.Write(b)
+		all.WriteString("\n")
+	}
+	return all.String()
 }
 
-func TestSetupChecksTheBudgetsItReadsBack(t *testing.T) {
-	s := newSandbox(t)
-	os.WriteFile(filepath.Join(s.dir, "budgets"), []byte("gcost-killswitch: P1\t100\tUSD\n"), 0o644)
-	if out, err := s.run(append(ownerArgs, "--apply")...); err == nil || !strings.Contains(out, "isn't 10 USD") {
-		t.Fatalf("a wrong amount must fail: %v\n%s", err, out)
-	}
-}
-
-// --remove deletes everything setup creates, in reverse order.
-func TestSetupRemoveReversesIt(t *testing.T) {
-	s := newSandbox(t)
-	plan, _ := s.run(ownerArgs...)
-	out, err := s.run(append(ownerArgs, "--remove")...)
-	if err != nil {
-		t.Fatal(err, out)
-	}
-	golden(t, "remove.txt", out)
-	created, removed := resources(planned(plan), "create"), resources(planned(out), "delete")
-	if len(created) == 0 || len(created) != len(removed) {
-		t.Fatalf("created %v\nremoved %v", created, removed)
-	}
-	for i, r := range created {
-		if removed[len(removed)-1-i] != r {
-			t.Fatalf("not reversed: created %v, removed %v", created, removed)
+// blocks returns each `resource "TYPE" "NAME" {...}` with its body, by "TYPE.NAME".
+func blocks(src string) map[string]string {
+	out := map[string]string{}
+	re := regexp.MustCompile(`(?m)^resource "([a-z0-9_]+)" "([a-z0-9_]+)" \{$`)
+	locs := re.FindAllStringSubmatchIndex(src, -1)
+	for i, l := range locs {
+		end := len(src)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
 		}
-	}
-	for _, g := range planned(plan) {
-		if strings.Contains(g, "add-iam-policy-binding P") || strings.Contains(g, "accounts add-iam-policy-binding") {
-			undo := strings.Replace(g, "add-iam-policy-binding", "remove-iam-policy-binding", 1)
-			if !strings.Contains(out, undo) {
-				t.Errorf("--remove doesn't undo %s", g)
-			}
+		body := src[l[1]:end]
+		if j := strings.Index(body, "\n}\n"); j >= 0 {
+			body = body[:j]
 		}
-	}
-}
-
-// resources names what create (or delete) commands make, by kind and name, in order.
-func resources(cmds []string, verb string) []string {
-	var out []string
-	re := regexp.MustCompile(`^gcloud ((?:projects|pubsub topics|pubsub subscriptions|artifacts repositories|iam service-accounts|scheduler jobs|run services|billing budgets)) ` + verb + ` (?:http )?(\S+)`)
-	for _, c := range cmds {
-		if verb == "create" && strings.HasPrefix(c, "gcloud run deploy ") {
-			out = append(out, "run services killswitch")
-			continue
-		}
-		if verb == "create" && strings.HasPrefix(c, "gcloud billing budgets create") {
-			continue // budgets are deleted by id (found by name): checked below
-		}
-		m := re.FindStringSubmatch(c)
-		if m == nil {
-			continue
-		}
-		name := m[2]
-		if m[1] == "iam service-accounts" {
-			name = strings.SplitN(name, "@", 2)[0]
-		}
-		if m[1] == "billing budgets" {
-			continue
-		}
-		out = append(out, m[1]+" "+name)
+		out[src[l[2]:l[3]]+"."+src[l[4]:l[5]]] = body
 	}
 	return out
 }
 
-func TestSetupArmTestAndValidation(t *testing.T) {
-	s := newSandbox(t)
-	out, _ := s.run(append(ownerArgs, "--arm")...)
-	if !strings.Contains(out, "--update-env-vars=KILL_MODE=armed") || len(s.calls()) != 0 {
-		t.Fatalf("arm plan: %s", out)
+func TestTofuSafetyRules(t *testing.T) {
+	src := hcl(t)
+	rs := blocks(src)
+	if len(rs) < 20 {
+		t.Fatalf("found only %d resources", len(rs))
 	}
-	out, _ = s.run(append(ownerArgs, "--disarm")...)
-	if !strings.Contains(out, "KILL_MODE=dry-run") {
-		t.Fatalf("disarm: %s", out)
+	nonComment := regexp.MustCompile(`(?m)^\s*#.*$`).ReplaceAllString(src, "")
+
+	// The guard is never on the service's list.
+	if !strings.Contains(src, "condition     = !contains(var.projects, var.guard)") || !strings.Contains(src, "condition     = !contains(var.test_projects, var.guard)") {
+		t.Error("the variables don't refuse the guard as a target")
 	}
-	out, _ = s.run(append(ownerArgs, "--test", "throwaway")...)
-	if !strings.Contains(out, "--budget-amount=0.01USD") || !strings.Contains(out, "PROJECTS=P1,P2,P3,P4,P5,P6,P7,P8,throwaway") {
-		t.Fatalf("test: %s", out)
+	if !strings.Contains(src, `{ name = "PROJECTS", value = join(",", local.targets) }`) || !strings.Contains(src, "targets    = concat(var.projects, var.test_projects)") {
+		t.Error("PROJECTS isn't built from the validated lists only")
 	}
-	if out, err := s.run(append(ownerArgs, "--test", "P3")...); err == nil {
-		t.Fatalf("--test on a real project must refuse: %s", out)
+	// Not public: no allUsers / allAuthenticatedUsers anywhere; the only invoker is the invoker SA.
+	for _, m := range []string{"allUsers", "allAuthenticatedUsers"} {
+		if strings.Contains(nonComment, m) {
+			t.Errorf("%s granted", m)
+		}
 	}
-	if out, err := s.run("--billing-account", "B", "--guard", "g", "--projects", "a,g"); err == nil || !strings.Contains(out, "can't be one of") {
-		t.Fatalf("guard in the list: %s", out)
+	if inv := rs["google_cloud_run_v2_service_iam_member.invoker"]; !strings.Contains(inv, `member   = "serviceAccount:${google_service_account.invoker.email}"`) {
+		t.Errorf("invoker grant: %s", inv)
 	}
-	if out, err := s.run("--guard", "g", "--projects", "a"); err == nil || !strings.Contains(out, "billing account is missing") {
-		t.Fatalf("no account: %s", out)
+	if strings.Count(src, `"roles/run.invoker"`) != 1 {
+		t.Error("run.invoker granted more than once")
 	}
-	// Settings from the config file.
-	cfg := filepath.Join(s.dir, "gcost", "killswitch.env")
-	os.MkdirAll(filepath.Dir(cfg), 0o700)
-	os.WriteFile(cfg, []byte("KS_BILLING_ACCOUNT=FROM_FILE\nKS_GUARD=g\nKS_PROJECTS=a,b\nKS_CHECK_INTERVAL=1h\n"), 0o600)
-	out, err := s.run()
-	if err != nil || !strings.Contains(out, "--billing-account=FROM_FILE") || !strings.Contains(out, "'--schedule=0 */1 * * *'") {
-		t.Fatalf("config file: %v %s", err, out)
+	svc := rs["google_cloud_run_v2_service.killswitch"]
+	for _, want := range []string{"max_instance_count = 1", "min_instance_count = 0", "cpu_idle = true", "max_instance_request_concurrency = 1"} {
+		if !strings.Contains(strings.Join(strings.Fields(svc), " "), want) {
+			t.Errorf("the service lacks %q", want)
+		}
 	}
-	if len(s.calls()) != 0 {
-		t.Fatalf("plans ran gcloud: %v", s.calls())
+	if strings.Contains(svc, "ingress") && !strings.Contains(svc, "INGRESS_TRAFFIC_ALL") {
+		t.Log("ingress set") // ingress doesn't make it public; IAM does
+	}
+	// Every budget counts cost before credits.
+	n := 0
+	for name, body := range rs {
+		if strings.HasPrefix(name, "google_billing_budget.") {
+			n++
+			if !strings.Contains(body, `credit_types_treatment = "EXCLUDE_ALL_CREDITS"`) {
+				t.Errorf("%s doesn't exclude credits", name)
+			}
+			if !strings.Contains(body, "provider        = google.budgets") {
+				t.Errorf("%s doesn't bill the Budget API to the guard", name)
+			}
+			if !strings.Contains(body, "precondition") {
+				t.Errorf("%s has no adoption precondition (a missing budget ID would create a duplicate)", name)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d budget resources, want 2 (per project, total)", n)
+	}
+	// Grants: additive only, project-scoped, except Billing Account Viewer.
+	for name, body := range rs {
+		typ := strings.SplitN(name, ".", 2)[0]
+		switch {
+		case strings.HasSuffix(typ, "_iam_binding"), strings.HasSuffix(typ, "_iam_policy"):
+			t.Errorf("%s is authoritative: it would remove other grants", name)
+		case strings.HasPrefix(typ, "google_organization_"), strings.HasPrefix(typ, "google_folder_"):
+			t.Errorf("%s isn't project-scoped", name)
+		case typ == "google_billing_account_iam_member":
+			if !strings.Contains(body, `role               = "roles/billing.viewer"`) {
+				t.Errorf("%s: only Billing Account Viewer is allowed on the account", name)
+			}
+		case typ == "google_project_iam_member":
+			if !strings.Contains(body, "project  = each.value.project") || !strings.Contains(body, "for_each = local.grants") {
+				t.Errorf("%s isn't limited to the listed projects", name)
+			}
+		}
+	}
+	if !strings.Contains(src, `roles      = ["roles/billing.projectManager", "roles/browser", "roles/monitoring.viewer"]`) {
+		t.Error("project roles changed: update README, Permissions, and this test")
+	}
+	// Disabling an API on destroy could break other things in the guard project.
+	for name, body := range rs {
+		if strings.HasPrefix(name, "google_project_service.") && !strings.Contains(body, "disable_on_destroy = false") {
+			t.Errorf("%s disables its API on destroy", name)
+		}
 	}
 }
 
-// .gcloudignore lets through every file the service is built from, and nothing else.
+// Every resource the gcloud setup made has an import block; only the new ones don't.
+func TestTofuImportsCoverTheLiveSetup(t *testing.T) {
+	src := hcl(t)
+	newOnes := map[string]bool{"google_project_service.error_reporting": true, "google_monitoring_notification_channel.email": true}
+	for name := range blocks(src) {
+		target := regexp.MustCompile(`to += ` + regexp.QuoteMeta(name) + `(\[|\n)`)
+		if !newOnes[name] && !target.MatchString(src) {
+			t.Errorf("%s has no import block", name)
+		}
+		if newOnes[name] && target.MatchString(src) {
+			t.Errorf("%s is new; it can't be imported", name)
+		}
+	}
+	if strings.Count(src, "for_each = local.adopt_") < 15 {
+		t.Error("import blocks must be gated by adopt (they fail on a fresh setup)")
+	}
+}
+
+// tofu fmt needs no providers; tofu test needs the pinned provider (downloaded from the
+// OpenTofu registry, not Google) and runs only with GCOST_TOFU_TEST=1, as CI does. Every
+// provider in the tests is a mock.
+func TestTofuOffline(t *testing.T) {
+	if _, err := exec.LookPath("tofu"); err != nil {
+		t.Skip("tofu isn't installed")
+	}
+	if out, _ := exec.Command("tofu", "version").Output(); !strings.HasPrefix(string(out), "OpenTofu v1.13.1") {
+		t.Skipf("not the pinned OpenTofu: %s", firstLine(out))
+	}
+	if out, err := exec.Command("tofu", "-chdir=tofu", "fmt", "-check", "-recursive").CombinedOutput(); err != nil {
+		t.Fatalf("tofu fmt -check: %v\n%s", err, out)
+	}
+	if os.Getenv("GCOST_TOFU_TEST") != "1" {
+		t.Skip("set GCOST_TOFU_TEST=1 to run tofu init, validate and test (downloads the pinned provider)")
+	}
+	data := t.TempDir()
+	env := append(os.Environ(), "TF_DATA_DIR="+data, "GOOGLE_APPLICATION_CREDENTIALS=/nonexistent", "GOOGLE_OAUTH_ACCESS_TOKEN=",
+		"CLOUDSDK_CONFIG="+t.TempDir())
+	for _, args := range [][]string{{"init", "-backend=false", "-input=false", "-lockfile=readonly"}, {"validate"}, {"test"}} {
+		cmd := exec.Command("tofu", append([]string{"-chdir=tofu"}, args...)...)
+		if args[0] != "init" {
+			// Past init nothing needs the network: block it, so a real call would fail.
+			cmd.Env = append(env, "HTTPS_PROXY=http://127.0.0.1:9", "HTTP_PROXY=http://127.0.0.1:9")
+		} else {
+			cmd.Env = env
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("tofu %s: %v\n%s", args[0], err, out)
+		}
+	}
+}
+
 func TestGcloudignoreCoversTheBuild(t *testing.T) {
 	ign, err := os.ReadFile("../.gcloudignore")
 	if err != nil {

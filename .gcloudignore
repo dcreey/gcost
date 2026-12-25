@@ -1,4 +1,4 @@
-# `gcloud run deploy --source=.` (killswitch/setup.sh) uploads only what the kill switch is built
+# `gcloud builds submit .` (killswitch/setup.sh --build) uploads only what the kill switch is built
 # from: its own code, gcost's price file and the two packages that read it. Nothing else leaves
 # the machine.
 *

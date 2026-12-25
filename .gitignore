@@ -10,3 +10,11 @@
 *.tfstate
 *.tfstate.*
 .terraform/
+
+# OpenTofu working files and settings (setup.sh keeps them in ~/.config/gcost/killswitch; a safety net)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan

@@ -167,7 +167,7 @@ Spend is counted by expected cost. `gcost spend` also shows the worst case. Wind
 
 ## Billing kill switch
 
-gcost prices commands before they run. [`killswitch/`](killswitch/README.md) is a backstop for everything else: a small Cloud Run service that unlinks billing from a Google Cloud project when it runs away. It acts on a monthly budget per project plus a total for the billing account, and on a usage check every 15 minutes that reads Cloud Monitoring (minutes behind, where budgets are hours behind). It starts in dry-run, never touches the project it runs in, and costs $0 within Google's free tiers. `sh killswitch/setup.sh` prints the plan; nothing runs without `--apply`.
+gcost prices commands before they run. [`killswitch/`](killswitch/README.md) is a backstop for everything else: a small Cloud Run service that unlinks billing from a Google Cloud project when it runs away. It acts on a monthly budget per project plus a total for the billing account. It also runs a usage check every 15 minutes that reads Cloud Monitoring, which is minutes behind where budgets are hours behind: the check alerts at 50% of a budget and switches off at 100%. It starts in dry-run, never touches the project it runs in, and costs $0 within Google's free tiers. It's set up with OpenTofu through `sh killswitch/setup.sh`, which plans by default.
 
 ## Works with limited permissions
 

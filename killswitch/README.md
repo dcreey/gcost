@@ -11,18 +11,17 @@ Two triggers, one action:
 1. **Budgets.**
    - Each listed project gets a monthly budget (default $10).
    - The billing account gets one total budget (default $25).
-   - Billing admins get emails at 50% and 90%.
+   - Billing admins get an email at 50% (the lowest of `alert_percents`).
    - Every budget publishes to a Pub/Sub topic, which pushes to the service. When a notification says the cost has reached the budget (`costAmount ≥ budgetAmount`) for the current month, the service unlinks billing:
      - for a project's own budget, that project;
      - for the total budget, every listed project.
-2. **The usage check.** Cloud Scheduler calls the service at `/check` every 15 minutes (`--check-interval`). It reads Cloud Monitoring usage metrics for each listed project. These lag minutes, not hours. It prices them with gcost's own price data, and unlinks billing when any of these is true:
-   - **Burn rate:** the last hour's estimate is over `CHECK_BURN` (default $2).
-   - **Month to date:** the estimate is over the project's budget.
-   - **Projected month:** month to date, plus the last hour's rate for the hours left, is over the budget × `CHECK_FACTOR` (default 2).
+2. **The usage check.** Cloud Scheduler calls the service at `/check` every 15 minutes (`check_interval`). It reads Cloud Monitoring usage metrics for each listed project. These lag minutes, not hours. It prices them with gcost's own price data into one number per project, the **month-to-date estimate**, and also adds them up for the total budget. That number is the only thing it acts on:
+   - **Alerts:** the first time an estimate crosses one of `alert_percents` (default `[50]`; `ALERT_PERCENTS` on the service), it sends an Error Reporting alert, e.g. `project-a at 52% of its $10.00 budget ($5.20 this month: storage requests $5.10, …)`. This happens once a month per project and percentage, and likewise for the total budget.
+   - **At 100%:** it switches billing off, the same as the budget handler. For a project's budget it switches off that project; for the total, every listed project. In dry-run it alerts `would switch off …` instead.
 
    **One query per metric per project.** Each check asks for the month so far, from the start of the month (Pacific time) to now, in hourly points. The points are summed across resources and kept apart only where prices differ: storage method and machine type.
-   - From those points come month to date (the sum), the last hour (the newest point, which ends now), the dearest hour, and the projection.
-   - Monitoring bills by time series returned, not by points: "charged by the number of time series that are returned or for one time series, which ever is larger" ([pricing](https://cloud.google.com/monitoring/pricing)). So the whole month costs the same as the last hour alone.
+   - Month to date is the sum of those points.
+   - Monitoring bills by time series returned, not by points: "charged by the number of time series that are returned or for one time series, which ever is larger" ([pricing](https://cloud.google.com/monitoring/pricing)). So the whole month costs the same as an hour.
    - Nothing is cached or stored between checks. A stored running total would add writes and state that can go wrong, and would save nothing.
    - A page holds up to 100,000 points and a month is at most 744 hourly points a series, so one page is the norm. The check follows `nextPageToken` anyway, up to 10 pages.
 
@@ -31,15 +30,19 @@ Two triggers, one action:
    **Why the check exists: billing data lags, usage metrics don't.** In December 2026 a project wrote about 85,000 objects an hour to an Archive bucket: 685,682 writes on 23 Dec, $34 on the bill.
    - A day later Monitoring showed every write, but no budget message had arrived.
    - Budgets alone would have let it run for many hours.
-   - `incident_test.go` replays it against these defaults. The first check, 13 minutes in (plus Monitoring's few minutes of lag), alerts on the projected month: $1.84 in that hour, projected $388 against 2 × $10. The $2 burn limit alone would fire at 28 minutes.
-   - A $5 burn limit alone would take 43 minutes. That's only because the check prices every write at the dearest Class A price ($0.10 per 1,000, multi-region Archive). At the bucket's real price (about $0.05 per 1,000) it would never fire.
+   - `incident_test.go` replays it into a project with a $10 budget, on the 15-minute checks (add Monitoring's few minutes of lag):
+     - the 50% alert at 43 minutes ($6.09);
+     - `would switch off` at 1 hour 13 minutes ($10.34);
+     - the total budget's 50% at 1 hour 43 minutes.
+     - Each fires once, on the first check after the estimate crosses it.
+   - The check prices every write at the dearest Class A price ($0.10 per 1,000, multi-region Archive). At the bucket's real price (about $0.05 per 1,000) the real cost was half the estimate, so the check fires early rather than late.
 
 **The action: unlink billing.** The service calls `PUT https://cloudbilling.googleapis.com/v1/projects/{id}/billingInfo` with `{"billingAccountName": ""}`, using its service account's token from the metadata server.
 - It skips a project that is already unlinked, so duplicate Pub/Sub deliveries are harmless.
 - It never touches the guard project it runs in.
 - It writes one structured log line for every decision.
 
-**`KILL_MODE`.** `dry-run` (the default, and the first deploy) only logs `would unlink billing`. Run `setup.sh --arm` to make it act, and `--disarm` to go back.
+**`KILL_MODE`.** `dry-run` (the default, and the first deploy) only logs and alerts `would switch off`. Run `setup.sh apply --arm` to make it act, and `apply --disarm` to go back.
 
 **Errors.**
 - A malformed message, a budget that isn't the kill switch's, a notification for another month, or a 403 is logged and acknowledged, because retrying can't fix any of them.
@@ -48,27 +51,29 @@ Two triggers, one action:
 
 ## Alerts (Error Reporting)
 
-When the service **would** switch a project off (dry-run), **does** switch one off (armed), or **fails** to switch one off while armed, it writes an alert to stderr that Error Reporting picks up. The alert is a structured log entry at severity `ERROR`, typed as a [`ReportedErrorEvent`](https://docs.cloud.google.com/error-reporting/docs/formatting-error-messages) with `serviceContext.service: killswitch`. Messages look like:
+When a month-to-date estimate first crosses one of `alert_percents`, or the service **would** switch a project off (dry-run), **does** switch one off (armed), or **fails** to switch one off while armed, it writes an alert to stderr that Error Reporting picks up. The alert is a structured log entry at severity `ERROR`, typed as a [`ReportedErrorEvent`](https://docs.cloud.google.com/error-reporting/docs/formatting-error-messages) with `serviceContext.service: killswitch`. Messages look like:
 
-- `would switch off P: $6.20 in the last hour (storage requests $5.90, Cloud Run requests $0.30); last hour $6.20 is over the burn limit $2.00`
+- `P at 52% of its $10.00 budget ($5.20 this month: storage requests $5.10, Cloud Run requests $0.10)`
+- `would switch off P: P at 103% of its $10.00 budget ($10.34 this month: storage requests $10.34)`
+- `would switch off P: the listed projects at 101% of the $25.00 total budget ($25.20 this month: P $14.00, Q $11.20)`
 - `switched off P: budget "gcost-killswitch: P" at $10.20 of 10.00`
 - `couldn't switch off P: HTTP 403 …`
 
-**Groups.** Error Reporting groups an event without a stack trace by the first three words of its message and its function name ([grouping](https://docs.cloud.google.com/error-reporting/docs/grouping-errors)). Each project and reason gets its own function name in `context.reportLocation`: `killswitch.budget.P`, `killswitch.usage.P` or `killswitch.unlink-failed.P`. So each one alerts on its own. Switching from dry-run to armed starts new groups, because "switched off" isn't "would switch off".
+**Groups.** Error Reporting groups an event without a stack trace by the first three words of its message and its function name ([grouping](https://docs.cloud.google.com/error-reporting/docs/grouping-errors)). Each reason, project and month gets its own function name in `context.reportLocation`, e.g. `killswitch.at-50pct.P.2026-12`, `killswitch.usage.P.2026-12`, `killswitch.usage-total.P.2026-12`, `killswitch.budget.P.2026-12` or `killswitch.unlink-failed.P.2026-12`. So each one alerts on its own, and a new month is a new group that emails again. Switching from dry-run to armed starts new groups, because "switched off" isn't "would switch off".
 
 **When you're told.** Error Reporting [notifies](https://docs.cloud.google.com/error-reporting/docs/notifications) only when a group is **new**, or when a group you marked **Resolved** gets another event. Another event in an open group adds to its count, but nobody is told.
 - **Re-arming an alert:** once you've dealt with a project, mark its group Resolved. The next trigger then alerts again.
 - **Muted groups** never notify.
 - **Rate limit:** at most 20 notifications per project an hour; after that they're silenced for 6 hours.
 
-**No repeats.** While a project stays over, the service logs its alert at most once an hour per project and reason. A fresh instance (it scales to zero) may log one more. That doesn't notify anyone either.
+**No repeats.** A percentage alert is logged once a month. While a project stays at 100% or over, the service logs that alert at most once an hour per project and reason. A fresh instance (it scales to zero) may log one more. That doesn't notify anyone either.
 
 **Not alerts.** Ordinary failures are `WARNING` log lines and page no one: a failed Monitoring query, a Billing API error in dry-run, a malformed message.
 
-**What it needs.** This part isn't in `setup.sh` yet:
-- **The Error Reporting API.** Error Reporting reads these entries from Cloud Logging. Its docs don't say the API must be on for log-based reporting; enabling `clouderrorreporting.googleapis.com` in the guard project is harmless and free.
-- **An email notification channel** in the guard project (`gcloud beta monitoring channels create --type=email --channel-labels=email_address=…`).
-- **One console step:** choose that channel on the Error Reporting notifications page, https://console.cloud.google.com/errors/notifications?project=GUARD_PROJECT. Google documents only the console for this setting. The Google Cloud mobile app can also push.
+**What it needs.** Set `alert_email` in the settings; OpenTofu then adds:
+- **The Error Reporting API** (`clouderrorreporting.googleapis.com`). Its docs don't say the API must be on for log-based reporting, but it's harmless and free.
+- **An email notification channel** in the guard project (`google_monitoring_notification_channel`).
+- **One console step**, printed as the `alerts_console_step` output: choose that channel on the Error Reporting notifications page, https://console.cloud.google.com/errors/notifications?project=GUARD_PROJECT. Google documents only the console for this setting. The Google Cloud mobile app can also push.
 
 **Cost: $0.**
 - Error Reporting: "There are no charges for using Error Reporting" ([Monitoring and Error Reporting pricing](https://cloud.google.com/monitoring/pricing)). The log entries count toward Cloud Logging's free 50 GiB a month; these are a few KB.
@@ -95,35 +100,43 @@ Services don't always come back by themselves. Google says recovery "requires ma
 
 ## Set it up
 
-`setup.sh` **plans by default**. It prints every gcloud command it would run, numbered and explained, and runs nothing. With `--apply` it runs them in order and stops at the first failure.
+It's set up with **OpenTofu** ([`tofu/`](tofu/)), through a thin wrapper, `setup.sh`.
 
-Put your settings in `~/.config/gcost/killswitch.env`, outside the repository. Never commit the billing account:
+**Install OpenTofu 1.13.1**, the pinned version: https://opentofu.org/docs/intro/install/ (e.g. `brew install opentofu`, then check `tofu version`). `setup.sh` refuses any other version. The google provider is pinned to 8.12.0, and `tofu/.terraform.lock.hcl` holds its checksums.
 
-```sh
-KS_BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX
-KS_GUARD=gcost-killswitch-guard
-KS_CREATE_GUARD=1
-KS_PROJECTS=project-a,project-b
-KS_PROJECT_AMOUNT=10
-KS_TOTAL_AMOUNT=25
-KS_CURRENCY=USD
+**Settings** go in `~/.config/gcost/killswitch.tfvars`, outside the repository. Never commit it; it names the billing account:
+
+```hcl
+billing_account = "XXXXXX-XXXXXX-XXXXXX"
+guard           = "gcost-killswitch-guard"
+create_guard    = true                    # create the guard project (else it must exist)
+projects        = ["project-a", "project-b"]
+project_amount  = 10
+total_amount    = 25
+currency        = "USD"
+region          = "us-central1"
+check_interval  = "15m"
+alert_percents  = [50]
+alert_email     = "you@example.com"       # optional: Error Reporting emails
 ```
 
-Then:
+**State** stays on your machine in `~/.config/gcost/killswitch/`: `terraform.tfstate`, OpenTofu's working files, and `wrapper.tfvars.json`. The wrapper remembers mode, image and test projects there after each successful apply.
 
 ```sh
-sh killswitch/setup.sh                       # read the plan
-sh killswitch/setup.sh --apply               # set it up, in dry-run
+sh killswitch/setup.sh --build                      # build the image; prints the plan
+sh killswitch/setup.sh apply --fresh --build        # first setup, in dry-run (OpenTofu asks before changing anything)
 gcloud run services logs read killswitch --region=us-central1 --project=gcost-killswitch-guard
-sh killswitch/setup.sh --arm --apply         # when the logs look right
-sh killswitch/setup.sh --test THROWAWAY --apply      # a $0.01 budget on a throwaway project, to watch it fire
-sh killswitch/setup.sh --remove-test THROWAWAY --apply
-sh killswitch/setup.sh --remove --apply      # undo everything setup created
+sh killswitch/setup.sh apply --arm                  # when the logs look right
+sh killswitch/setup.sh apply --test THROWAWAY       # a $0.01 budget on a throwaway project, to watch it fire
+sh killswitch/setup.sh apply --remove-test THROWAWAY
+sh killswitch/setup.sh destroy                      # undo everything (the guard project and its billing link stay)
 ```
 
-[`testdata/plan.txt`](testdata/plan.txt) is the plan for 8 projects, with placeholders.
+- **Plan first.** `plan` is the default action. `apply` and `destroy` show OpenTofu's plan and wait for `yes`.
+- **No state:** `apply` refuses with no state unless you pass `--fresh` (nothing is set up yet) or `--adopt` (it is: [IMPORT.md](IMPORT.md)), so it can't create a second set of budgets.
+- **The image** is built outside OpenTofu, with `gcloud builds submit` and Google's buildpacks, tagged with the commit. A plan never rebuilds anything.
 
-You'll need: permission to create a project, Billing Account Administrator to link it and create budgets, and Owner on each listed project to grant the roles below.
+You'll need: permission to create a project, Billing Account Administrator to link it and create budgets, and Owner on each listed project to grant the roles below. OpenTofu signs in with Application Default Credentials (`gcloud auth application-default login`).
 
 ## Permissions (least privilege)
 
@@ -134,12 +147,12 @@ You'll need: permission to create a project, Billing Account Administrator to li
 | | Monitoring Viewer (`roles/monitoring.viewer`) | each listed project | Reads usage metrics for the check. Read-only. |
 | | Billing Account Viewer (`roles/billing.viewer`) | the billing account | Google's [page on disabling billing](https://docs.cloud.google.com/billing/docs/how-to/modify-project) lists Viewer or Administrator on the billing account as well. Viewer is read-only, but it can see the account's costs. If `--test` shows unlinking works without it, remove it. |
 | | nothing | the guard project | It can't unlink the guard project, and the code leaves it out too. |
-| `killswitch-invoker` | Cloud Run Invoker (`roles/run.invoker`) | the service only | Pub/Sub and Scheduler sign their calls with an OIDC token for this account. The service is deployed `--no-allow-unauthenticated`, so Cloud Run checks the token before a request reaches the code ([Cloud Run: Pub/Sub push](https://docs.cloud.google.com/run/docs/triggering/pubsub-push)). The code doesn't verify JWTs itself. |
+| `killswitch-invoker` | Cloud Run Invoker (`roles/run.invoker`) | the service only | Pub/Sub and Scheduler sign their calls with an OIDC token for this account. No one else holds Invoker (no `allUsers`), so Cloud Run checks the token before a request reaches the code ([Cloud Run: Pub/Sub push](https://docs.cloud.google.com/run/docs/triggering/pubsub-push)). The code doesn't verify JWTs itself. |
 | Pub/Sub service agent | Publisher on the dead-letter topic, Subscriber on the push subscription | the guard project | Needed to move undeliverable messages to the dead-letter topic. Token Creator isn't needed for projects created after 8 April 2021. |
 
 ## Credits
 
-The budgets use `--credit-types-treatment=exclude-all-credits`: they count the cost **before** credits (free trial, promotions, sustained-use discounts). That figure is always at least what you pay, so the switch fires no later than your real spend reaches the budget. With credits it may fire early. If you'd rather count net cost, change the flag to `include-all-credits` in `setup.sh`. That fires later, never earlier.
+The budgets use `credit_types_treatment = "EXCLUDE_ALL_CREDITS"`: they count the cost **before** credits (free trial, promotions, sustained-use discounts). That figure is always at least what you pay, so the switch fires no later than your real spend reaches the budget. With credits it may fire early. If you'd rather count net cost, change it to `INCLUDE_ALL_CREDITS` in `tofu/main.tf` (and in setup_test.go's check). That fires later, never earlier.
 
 The usage check leaves every discount and free tier out, and prices on the high side:
 - Cloud Storage operations at the dearest class and location type.
@@ -178,12 +191,12 @@ The guard project's own cost counts toward the total budget. Prices are from Goo
 | Cloud Run | ≈ 2,900 checks + ≈ 15,000 pushes a month; at 0.08 vCPU and 128 MiB, ≈ 5,000 vCPU-seconds | 2 million requests, 180,000 vCPU-s, 360,000 GiB-s a month | $0 |
 | Cloud Scheduler | 1 job | 3 jobs per billing account | $0 |
 | Cloud Monitoring reads | billed per time series returned (at least 1 per call), not per point. For 8 projects, each check makes 64 queries (8 metrics × 8 projects, each the month so far), and a live check returned 64 series. That's ≈ 64 series a check × 2,920 checks a month ≈ 187,000 series. Each extra storage method or machine type a project uses adds 1 series a check (≈ 2,900 a month), so the free million allows about 280 more. | 1 million series per billing account a month ([pricing](https://cloud.google.com/stackdriver/pricing)) | $0 (gcost's own estimates use the same allowance, a few series each) |
-| Cloud Build | about 3 minutes per deploy | 2,500 build-minutes a month | $0 |
+| Cloud Build | about 3 minutes per `--build` | 2,500 build-minutes a month | $0 |
 | Artifact Registry | 2 images of about 20 MB (cleanup policy keeps 2) | 0.5 GB | $0 |
-| Cloud Storage | uploaded source (`.gcloudignore` keeps it to a few hundred KB per deploy) in us-central1 | 5 GB-months in US regions | $0 |
+| Cloud Storage | uploaded source (`.gcloudignore` keeps it to a few hundred KB per build), in Cloud Build's regional bucket in the service's region (`--default-buckets-behavior=regional-user-owned-bucket`) | 5 GB-months in US regions | $0 |
 | Cloud Logging | about 10 lines per check, ≈ 30 MB a month | 50 GiB a month | $0 |
 
-**Total: $0** at a 15-minute interval for 8 projects. With more projects or a busier mix, Monitoring reads come close to the free million first. At 30 minutes they halve: `--check-interval 30m`.
+**Total: $0** at a 15-minute interval for 8 projects. With more projects or a busier mix, Monitoring reads come close to the free million first. At 30 minutes they halve: `check_interval = "30m"`.
 
 ## Prior art
 
@@ -196,6 +209,16 @@ The kill switch's code is its own (Go standard library). Nothing is vendored.
 
 ## Tests
 
-`go test ./killswitch` runs the handler against a fake Cloud Billing API, a fake metadata server and a fake Monitoring API. It also runs `setup.sh` against a fake gcloud: the exact plan, `--apply` in the same order, stopping at a failure, `--remove` reversing it, and the upload allow-list.
+`go test ./killswitch` runs the handler and the check against a fake Cloud Billing API, a fake metadata server and a fake Monitoring API, including the incident replay. It also:
+- runs `setup.sh` against a fake `tofu` and a fake `gcloud`, recording every call;
+- checks the safety rules in the OpenTofu files:
+  - the guard is never on the service's list;
+  - the service isn't public;
+  - at most 1 instance, CPU only during requests;
+  - every budget excludes credits;
+  - every grant is additive and project-scoped, except Billing Account Viewer;
+  - every live resource has an import block;
+- checks the upload allow-list;
+- runs `tofu fmt -check`, if OpenTofu 1.13.1 is installed.
 
-A tripwire fails the run if any request tries to leave the machine. Nothing in the tests reaches Google.
+With `GCOST_TOFU_TEST=1` (CI sets it), it also runs `tofu init`, `validate` and `test`. The tests in `tofu/tests/` plan with mock providers only, so nothing reaches Google. `tofu test` can't run import blocks, so adoption is checked statically and by IMPORT.md's first plan.

@@ -40,7 +40,7 @@
   schedule: { months: [1], day: 15 }
   lead_days: 14
   who: owner+agent
-  agent_prompt: "In ~/dev/gcost, ask the owner for a throwaway project first. Print the plan with sh killswitch/setup.sh --test THROWAWAY and show it to the owner; run it with --apply only after they approve. Watch the service's logs for 'would unlink' (dry-run) or 'billing unlinked' (armed), then run --remove-test THROWAWAY --apply and re-link the project if the owner wants. Compare the rates in killswitch/rates.go with Google's pricing pages, update them and RatesChecked, run go test ./..., and commit. Don't push."
+  agent_prompt: "In ~/dev/gcost, ask the owner for a throwaway project first. Print the plan with sh killswitch/setup.sh plan --test THROWAWAY and show it to the owner; they run sh killswitch/setup.sh apply --test THROWAWAY themselves (OpenTofu asks for yes). Watch the service's logs for 'would unlink' (dry-run) or 'billing unlinked' (armed), then the owner runs apply --remove-test THROWAWAY and re-links the project if they want. Compare the rates in killswitch/rates.go with Google's pricing pages, update them and RatesChecked, run go test ./..., and commit. Don't push."
   done_when: { path: killswitch/rates.go, match: 'RatesChecked' }
   est_time: 1h
   est_cost: "$0.01 or less (a $0.01 budget on a throwaway project)"

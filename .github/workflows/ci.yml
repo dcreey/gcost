@@ -34,8 +34,18 @@ jobs:
         run: 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
       - name: 'go vet (unit and end-to-end code)'
         run: 'go vet ./... && go vet -tags e2e ./e2e && go vet -tags emulator ./emulator'
+      - name: 'Install OpenTofu 1.13.1 (pinned; checksum from the release''s SHA256SUMS)'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo tofu.tar.gz https://github.com/opentofu/opentofu/releases/download/v1.13.1/tofu_1.13.1_linux_amd64.tar.gz
+          echo '378ada19d4bc70c43732004e8159be771b23b9a5afdf059e5f8a2b3fa2c70a69  tofu.tar.gz' | sha256sum -c -
+          mkdir -p bin && tar -xzf tofu.tar.gz -C bin tofu && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: 'Unit tests'
+        # GCOST_TOFU_TEST: also tofu init (the pinned provider, checked against the lock file),
+        # validate and test (mock providers only) for the kill switch's configuration.
         run: 'go test -race -count=1 ./...'
+        env:
+          GCOST_TOFU_TEST: '1'
       - name: 'shellcheck the kill switch setup'
         run: 'shellcheck -s sh killswitch/setup.sh'
       - name: 'Build'
