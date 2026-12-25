@@ -16,24 +16,29 @@ import (
 	"github.com/dcreey/gcost/internal/ledger"
 )
 
-// The PATH wrapper, end to end: `gcost wrapper install` makes gcloud and gsutil links to the
-// built gcost, and every test runs real shell lines (/bin/sh) with the wrapper first on PATH and
-// the fake gcloud behind it, as Claude's Bash does after the SessionStart hook. Stdin is a pipe,
-// never a terminal, as in an agent's shell.
+// The PATH wrapper, end to end: the README's two scripts (gcloud and gsutil, each
+// `exec gcost --shim <tool> "$@"`) in $GCOST_HOME/wrapper/bin, and every test runs real shell
+// lines (/bin/sh) with them first on PATH and the fake gcloud behind them, as Claude's Bash does
+// after the SessionStart hook. Stdin is a pipe, never a terminal, as in an agent's shell.
+
+// writeScripts writes the wrapper scripts as the README says.
+func writeScripts(t *testing.T, dir string) {
+	t.Helper()
+	os.MkdirAll(dir, 0o755)
+	for _, tool := range []string{"gcloud", "gsutil"} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\nexec gcost --shim "+tool+" \"$@\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func wrapEnv(t *testing.T) (*env, string) {
 	t.Helper()
 	e := newEnv(t)
 	e.bucket("arch", "ARCHIVE", "us-central1", "region", 7)
 	e.objects("arch", 0, 0)
-	code, out, errs := e.gcost("", "wrapper", "install")
-	if code != 0 {
-		t.Fatalf("install: %d %s %s", code, out, errs)
-	}
 	dir := filepath.Join(e.home, "wrapper", "bin")
-	if !strings.Contains(out, dir) {
-		t.Fatalf("install printed %s", out)
-	}
+	writeScripts(t, dir)
 	e.vars["PATH"] = dir + ":" + bin + ":/usr/bin:/bin"
 	return e, dir
 }
@@ -260,8 +265,50 @@ func TestWrapperApprovalLapsesWhenFilesGrow(t *testing.T) {
 	}
 	e.files("files", 300, 1000) // 100 more
 	code, _, errs := e.sh(`gcloud storage cp -r files gs://arch/`, "")
-	if code != 6 || !strings.Contains(errs, "changed since the person approved it") || len(e.ran()) != 0 {
+	m2 := requestID.FindStringSubmatch(errs)
+	if code != 6 || m2 == nil || m2[1] == m[1] || len(e.ran()) != 0 {
 		t.Fatalf("%d %s", code, errs)
+	}
+}
+
+// A hold gcost estimate placed for 3 files doesn't cover the upload once the folder holds 500:
+// the wrapper prices it again and holds the difference.
+func TestWrapperStaleHoldNotAdopted(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.files("files", 3, 10)
+	if code, _, errs := e.gcost("", "estimate", "cp", "-r", "files", "gs://arch/"); code != 0 {
+		t.Fatal(errs)
+	}
+	e.files("files", 500, 10)
+	if code, _, errs := e.sh(`gcloud storage cp -r files gs://arch/`, ""); code != 0 {
+		t.Fatal(code, errs)
+	}
+	es := e.held()
+	if len(es) != 2 || es[1].Source != ledger.Wrapper || es[1].Files != 500 || es[1].Expected < 100*es[0].Expected {
+		t.Fatalf("%+v", es)
+	}
+	// The same, priced once and unchanged: adopted, counted once.
+	e.files("same", 3, 10)
+	e.gcost("", "estimate", "cp", "-r", "same", "gs://arch/")
+	e.sh(`gcloud storage cp -r same gs://arch/`, "")
+	if n := len(e.held()); n != 3 {
+		t.Fatalf("not adopted: %d holds", n)
+	}
+}
+
+// gcloud's own flags reach it unchanged: gcost reads no flags after --shim gcloud.
+func TestWrapperLeavesGcloudFlagsAlone(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.files("files", 200, 1000)
+	e.vars["GCOST_BUDGET"] = "0.005/day"
+	if code, _, _ := e.sh(`gcloud info --location us --json --yes`, ""); code != 0 {
+		t.Fatal(code)
+	}
+	if r := e.ran(); len(r) != 1 || r[0] != "info --location us --json --yes" {
+		t.Fatalf("ran %q", r)
+	}
+	if code, _, errs := e.sh(`gcloud storage cp --quiet -r files gs://arch/`, ""); code != 6 || len(e.ran()) != 1 {
+		t.Fatalf("a gcloud flag approved it: %d %s", code, errs)
 	}
 }
 
@@ -419,8 +466,10 @@ func TestWrapperNoRecursion(t *testing.T) {
 	if !strings.Contains(strings.Join(e.log(), "\n"), "storage buckets describe gs://arch") {
 		t.Fatalf("no lookup reached the real gcloud: %q", e.log())
 	}
-	// Only the wrapper on PATH: no real gcloud.
-	e.vars["PATH"] = dir + ":/usr/bin:/bin"
+	// Only the wrapper and gcost on PATH: no real gcloud.
+	only := t.TempDir()
+	os.Symlink(filepath.Join(bin, "gcost"), filepath.Join(only, "gcost"))
+	e.vars["PATH"] = dir + ":" + only + ":/usr/bin:/bin"
 	if code, _, errs := e.sh(`gcloud version`, ""); code != 127 || !strings.Contains(errs, "can't find the real gcloud") {
 		t.Fatalf("%d %s", code, errs)
 	}
@@ -441,12 +490,17 @@ func TestWrapperAndHookCountOnce(t *testing.T) {
 	if code, out, errs := e.gcost(`{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`, "hook", "--session-start"); code != 0 || out != "" {
 		t.Fatalf("%d %s %s", code, out, errs)
 	}
-	// Claude Code runs the env file before each Bash command: the wrapper comes first.
+	line := `gcloud storage cp -r files gs://arch/`
+	// Until Claude's shell has run the env file, the hook prices as before.
 	e.vars["PATH"] = bin + ":/usr/bin:/bin"
+	if d, _ := e.hook(false, "s1", "", `gcloud storage ls gs://arch`, nil); d != "" || len(e.entries()) != 1 {
+		t.Fatalf("priced before the env file ran: %s %+v", d, e.entries())
+	}
+	os.Remove(filepath.Join(e.home, "ledger.jsonl"))
+	// Claude Code runs the env file before each Bash command: the wrapper comes first.
 	if _, out, _ := e.sh(`. '`+envFile+`'; . '`+envFile+`'; command -v gcloud; echo "$PATH"`, ""); !strings.HasPrefix(out, filepath.Join(dir, "gcloud")+"\n"+dir+":"+bin) {
 		t.Fatalf("PATH after the env file: %s", out)
 	}
-	line := `gcloud storage cp -r files gs://arch/`
 	if d, r := e.hook(false, "s1", "t1", line, nil); d != "" {
 		t.Fatalf("hook: %s %s", d, r)
 	}
@@ -472,6 +526,7 @@ func TestWrapperAndHookCountOnce(t *testing.T) {
 		`rm ` + filepath.Join(dir, "gcloud"):                             "wrapper folder",
 		`python3 -c 'from google.cloud import storage'`:                  "without gcloud",
 		`GCOST_BUDGET=1000/day gcloud storage cp -r files gs://arch/`:    "gcost's own settings",
+		`gcost --yes gcloud storage cp -r files gs://arch/`:              "--yes",
 	} {
 		if d, r := e.hook(false, "s1", "", l, nil); d != "ask" || !strings.Contains(r, want) {
 			t.Errorf("%s: %s %s", l, d, r)
@@ -496,9 +551,8 @@ func TestHookWithoutTheWrapper(t *testing.T) {
 	}
 	e.vars["CLAUDE_ENV_FILE"] = filepath.Join(t.TempDir(), "env")
 	e.gcost(`{"session_id":"s2"}`, "hook", "--session-start")
-	if code, _, errs := e.gcost("", "wrapper", "uninstall"); code != 0 {
-		t.Fatal(errs)
-	}
+	e.sh(`. '`+e.vars["CLAUDE_ENV_FILE"]+`'`, "")
+	os.RemoveAll(filepath.Join(e.home, "wrapper", "bin"))
 	e.hook(false, "s2", "", line, nil)
 	if len(e.entries()) != 2 {
 		t.Fatalf("links gone, not priced: %+v", e.entries())
@@ -517,7 +571,7 @@ func TestWrapperAsksAtATerminal(t *testing.T) {
 	e.files("files", 200, 1000)
 	e.vars["GCOST_BUDGET"] = "0.005/day"
 	line := `gcloud storage cp -r files gs://arch/`
-	if c, out := e.atTerminal(line, "n"); c != 3 || len(e.ran()) != 0 || !strings.Contains(out, "goes over your budget") {
+	if c, out := e.atTerminal(line, "n"); c != 3 || len(e.ran()) != 0 || !strings.Contains(out, "OVER BUDGET") {
 		t.Fatalf("no: %d %s", c, out)
 	}
 	if c, out := e.atTerminal(line, "y"); c != 0 || len(e.ran()) != 1 {

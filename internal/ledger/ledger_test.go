@@ -237,10 +237,10 @@ func TestAdoptableAndUniqueIDs(t *testing.T) {
 		{ID: "d", Source: MCP, State: Held, Command: "c", Expires: &gone},                // expired
 		{ID: "e", Source: Hook, State: Held, Command: "c", Expires: &exp},                // not MCP
 	}
-	if h, ok := FindAdoptable(es, "c", t0); !ok || h.ID != "a" {
+	if h, ok := FindAdoptable(es, "c", 0, 0, t0); !ok || h.ID != "a" {
 		t.Errorf("%v %v", h.ID, ok)
 	}
-	if _, ok := FindAdoptable(es[1:], "c", t0); ok {
+	if _, ok := FindAdoptable(es[1:], "c", 0, 0, t0); ok {
 		t.Error("only live, untaken MCP holds")
 	}
 	// Adopt ties the hold to a tool call.

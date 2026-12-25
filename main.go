@@ -12,12 +12,10 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -30,6 +28,7 @@ import (
 	"github.com/dcreey/gcost/internal/hook"
 	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/mcp"
+	"github.com/dcreey/gcost/internal/realbin"
 )
 
 // Exit codes. A command that runs returns gcloud's own exit code.
@@ -55,7 +54,7 @@ Usage:
   gcost hook --post                                   Claude Code PostToolUse hook: marks what ran
   gcost spend [--json] [--since 2026-12-01]           what gcost let run, against your budget
   gcost approve [<id>]                                approve a request the wrapper recorded (the person, at a terminal)
-  gcost wrapper install|status|uninstall|env          gcloud and gsutil links that run gcost first (see README)
+  gcost --shim gcloud|gsutil ARGS                     what the PATH wrapper's scripts run (see README)
   gcost version
 
 Flags (before the command):
@@ -89,9 +88,6 @@ Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-co
 `
 
 func main() {
-	if name := shimName(os.Args[0]); name != "" {
-		os.Exit(shim(name, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) // started as the wrapper's gcloud or gsutil
-	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -133,8 +129,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cancel(args[1:], stdout, stderr)
 	case "approve":
 		return approve(args[1:], stdin, stdout, stderr)
-	case "wrapper":
-		return wrapperCmd(args[1:], stdout, stderr)
+	case "--shim":
+		return wrap(args[1:], true, stdin, stdout, stderr) // from a PATH wrapper script: the args are gcloud's or gsutil's own
 	case "cache":
 		if len(args) != 2 || args[1] != "clear" {
 			fmt.Fprintln(stderr, "usage: gcost cache clear")
@@ -151,7 +147,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "gcost cache clear:", err)
 		return 1
 	}
-	return wrap(args, stdin, stdout, stderr)
+	return wrap(args, false, stdin, stdout, stderr)
 }
 
 func orUsage(err error) string {
@@ -172,15 +168,41 @@ func print(b *estimate.Bill, asJSON bool, w io.Writer) {
 }
 
 // wrap estimates, decides, then runs gcloud with the person's own arguments.
-func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+//
+// With shim (`gcost --shim gcloud|gsutil ...`, from the PATH wrapper's scripts) the arguments are
+// the tool's own: commands that aren't storage go straight to the real tool; GCOST_MAX defaults
+// to $1, as in the hook; whatever needs the person is asked at a terminal, and without one it
+// doesn't run and is recorded as a request for `gcost approve`.
+func wrap(args []string, shim bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	f := app.DefaultFlags()
-	rest, err := app.ParseFlags(args, &f)
-	if err != nil || len(rest) == 0 {
+	var rest, argv []string
+	var bin string
+	var err error
+	if shim {
+		if len(args) == 0 || args[0] != "gcloud" && args[0] != "gsutil" {
+			fmt.Fprintln(stderr, "usage: gcost --shim gcloud|gsutil ARGS (from the PATH wrapper's scripts)")
+			return exitUsage
+		}
+		if bin, err = realbin.Find(args[0]); err != nil {
+			fmt.Fprintf(stderr, "gcost: can't find the real %s (%v). Install it, or set %s to its path.\n", args[0], err, realbin.Override(args[0]))
+			return exitNoGcloud
+		}
+		var storage bool
+		if rest, storage = shimArgs(args[0], args[1:]); !storage {
+			return passThrough(bin, args[1:], stdin, stdout, stderr)
+		}
+		argv = args[1:]
+		if f.MaxCost < 0 {
+			f.MaxCost = 1
+		}
+	} else if rest, err = app.ParseFlags(args, &f); err != nil || len(rest) == 0 {
 		fmt.Fprintln(stderr, "gcost:", orUsage(err))
 		return exitUsage
 	}
 	b, _, err := app.Estimate(rest, f, nil)
-	if err != nil {
+	if err != nil && shim {
+		b = &estimate.Bill{Command: strings.Join(rest, " "), Kind: "not-estimated", Reason: err.Error(), Currency: "USD"}
+	} else if err != nil {
 		fmt.Fprintln(stderr, "gcost:", err)
 		return exitUsage
 	}
@@ -189,21 +211,48 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if b.Kind == "not-storage" {
-		return gcloud(rest, false, stdin, stdout, stderr) // not a storage command: passed through quietly, not counted
+		if shim {
+			return passThrough(bin, argv, stdin, stdout, stderr)
+		}
+		return runReal(facts.GcloudBin(), gcloudArgs(rest, false), stdin, stdout, stderr, func(int) {}) // passed through quietly, not counted
 	}
-	print(b, f.JSON, stderr) // stderr: keep gcloud's stdout clean for pipes
-
 	g := newGuard(b, rest, f, stderr)
+	if shim {
+		g.shim, g.bin, g.argv, g.asRun = true, bin, argv, args[0]+" "+shellJoin(argv)
+		if b.Local != nil {
+			g.files = b.Local.Files
+		}
+	} else {
+		print(b, f.JSON, stderr) // stderr: keep gcloud's stdout clean for pipes
+	}
+
 	code, approvedOver := g.check(stdin)
-	if code != 0 {
+	if code != 0 || g.approved {
+		if g.approved {
+			return g.run(stdin, stdout) // the person approved exactly this command (gcost approve)
+		}
 		return code // over budget and not approved: nobody is asked anything else
 	}
 	if approvedOver {
 		f.Yes = true // the person just said yes to this command at the over-budget prompt
 	}
-	switch b.Kind {
-	case "trivial":
+	unbounded := len(b.Unresolved) > 0 && b.Local != nil && b.Local.Truncated // the count stopped: never pass at it
+	switch {
+	case b.Kind == "trivial":
 		return g.run(stdin, stdout)
+	case shim && b.Kind == "not-estimated":
+		return g.ask("gcost can't estimate it ("+b.Reason+").", stdin, stdout)
+	case shim && len(b.Unresolved) > 0:
+		return g.ask(fmt.Sprintf("%s, so the cost is unknown: worst case %s.", b.UnresolvedText(), estimate.Money(b.Worst)), stdin, stdout)
+	case shim && b.Limit() > f.MaxCost:
+		return g.ask(fmt.Sprintf("it may cost more than %s (GCOST_MAX): expected %s, worst %s.", estimate.Money(f.MaxCost), estimate.Money(b.Expected), estimate.Money(b.Worst)), stdin, stdout)
+	case shim:
+		if os.Getenv("GCOST_QUIET") == "" {
+			fmt.Fprintf(stderr, "gcost: %s: expected %s, worst %s.\n", args[0], estimate.Money(g.expected), estimate.Money(g.worst))
+		}
+		return g.run(stdin, stdout)
+	}
+	switch b.Kind {
 	case "not-estimated":
 		if f.Yes {
 			return g.run(stdin, stdout)
@@ -226,13 +275,13 @@ func wrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				which = "worst case (gcost couldn't count part of it)"
 			}
 		}
-		if limit > f.MaxCost {
-			fmt.Fprintf(stderr, "gcost: not run: the %s %s is above the limit of %s.\n", which, estimate.Money(limit), estimate.Money(f.MaxCost))
+		if limit > f.MaxCost || unbounded {
+			fmt.Fprintf(stderr, "gcost: not run: the %s %s is above the limit of %s, or not a bound.\n", which, estimate.Money(limit), estimate.Money(f.MaxCost))
 			return exitOverMax
 		}
 		return g.run(stdin, stdout)
 	}
-	if f.Yes {
+	if f.Yes && !unbounded {
 		return g.run(stdin, stdout)
 	}
 	q := fmt.Sprintf("Run it? Expected %s, worst case %s.", estimate.Money(b.Expected), estimate.Money(b.Worst))
@@ -258,12 +307,13 @@ type guard struct {
 	note     string
 	overOK   bool   // the person approved going over the budget at the terminal
 	src      string // ledger.Wrapper, or ledger.CLI for gcost estimate
-	// The PATH wrapper (shim.go) runs the real tool with the call's own arguments.
-	bin     string   // the real gcloud or gsutil
-	argv    []string // its arguments, as given
-	asRun   string   // the command as run, for messages
-	files   int64    // local files it was priced with
-	noAdopt bool     // don't take over an approved hold (it no longer covers the command)
+	// The PATH wrapper (gcost --shim) runs the real tool with the call's own arguments.
+	shim     bool
+	bin      string   // the real gcloud or gsutil
+	argv     []string // its arguments, as given
+	asRun    string   // the command as run, for messages
+	files    int64    // local files it was priced with
+	approved bool     // adopting a hold the person approved with gcost approve
 }
 
 func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *guard {
@@ -319,9 +369,17 @@ func (g *guard) check(stdin io.Reader) (int, bool) {
 	if err != nil {
 		return g.broken(err), false
 	}
-	if h, ok := ledger.FindAdoptable(entries, g.canonical(), g.led.Now()); ok {
-		fmt.Fprintf(g.stderr, "gcost: using hold %s, placed by gcost %s (already counted).\n", h.ID, map[string]string{ledger.MCP: "mcp", ledger.CLI: "estimate"}[h.Source])
+	if h, ok := ledger.FindAdoptable(entries, g.canonical(), g.expected, g.worst, g.led.Now()); ok {
+		g.approved = h.OverOK && h.Source == ledger.CLI
+		fmt.Fprintf(g.stderr, "gcost: using hold %s, placed by gcost %s (already counted).\n", h.ID, map[string]string{ledger.MCP: "mcp", ledger.CLI: "estimate or approve"}[h.Source])
 		return 0, false // run() takes the hold over
+	}
+	if g.shim && !isTerminal(stdin) {
+		if bu := ledger.BurstFromEnv(); bu.N > 0 {
+			if n, _ := ledger.BurstCount(entries, bu, g.led.Now()); n+1 > bu.N {
+				return g.request(fmt.Sprintf("%d cloud storage commands in the last %s, more than GCOST_BURST=%s: an agent may be running them one at a time.", n, bu.Window, bu)), false
+			}
+		}
 	}
 	if len(g.limits) == 0 {
 		return 0, false
@@ -329,6 +387,13 @@ func (g *guard) check(stdin io.Reader) (int, bool) {
 	o := g.over(entries)
 	if len(o) == 0 {
 		return 0, false
+	}
+	if g.shim && ledger.OverBudgetMode() != "deny" && !isTerminal(stdin) {
+		var lines []string
+		for _, x := range o {
+			lines = append(lines, x.String())
+		}
+		return g.request("it goes over your budget: " + strings.Join(lines, "; ") + "."), false
 	}
 	if ledger.OverBudgetMode() == "deny" || !isTerminal(stdin) {
 		return g.refuse(o), false
@@ -369,7 +434,7 @@ func (g *guard) run(stdin io.Reader, stdout io.Writer) int {
 	var id string
 	var o []ledger.Over
 	err := g.led.Update(func(entries []ledger.Entry, tx *ledger.Tx) error {
-		if h, ok := ledger.FindAdoptable(entries, g.canonical(), tx.Now()); ok && !g.noAdopt {
+		if h, ok := ledger.FindAdoptable(entries, g.canonical(), g.expected, g.worst, tx.Now()); ok {
 			tx.Adopt(h.ID, "wrapper", g.session, "")
 			id = h.ID
 			return nil
@@ -409,9 +474,18 @@ func (g *guard) exec(stdin io.Reader, stdout io.Writer, settle func(int)) int {
 	if g.bin != "" {
 		return runReal(g.bin, g.argv, stdin, stdout, g.stderr, settle)
 	}
-	code := gcloud(g.rest, true, stdin, stdout, g.stderr)
-	settle(code)
-	return code
+	return runReal(facts.GcloudBin(), gcloudArgs(g.rest, true), stdin, stdout, g.stderr, settle)
+}
+
+// ask puts a reason to the person: at a terminal with the bill, else as a request (PATH wrapper).
+func (g *guard) ask(why string, stdin io.Reader, stdout io.Writer) int {
+	if !isTerminal(stdin) {
+		return g.request(why)
+	}
+	print(g.b, false, g.stderr)
+	fmt.Fprintln(g.stderr, "gcost: "+why)
+	g.overOK = true // a yes at this prompt approves the command, over budget too
+	return g.confirm(fmt.Sprintf("Run `%s`?", g.asRun), stdin, stdout)
 }
 
 // confirm asks the person. A no is recorded as declined: it counts toward repetition, never spend.
@@ -517,26 +591,6 @@ func spend(args []string, stdout, stderr io.Writer) int {
 
 // gcloudArgs is what gcost passes to gcloud (see app.GcloudArgs).
 func gcloudArgs(rest []string, storage bool) []string { return app.GcloudArgs(rest, storage) }
-
-// gcloud runs the person's command.
-func gcloud(rest []string, storage bool, stdin io.Reader, stdout, stderr io.Writer) int {
-	argv := gcloudArgs(rest, storage)
-	cmd := exec.Command(facts.GcloudBin(), argv...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	err := cmd.Run()
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-		return 0
-	case errors.As(err, &ee):
-		return ee.ExitCode()
-	case errors.Is(err, exec.ErrNotFound):
-		fmt.Fprintln(stderr, "gcost: gcloud is not installed or not on PATH (https://cloud.google.com/sdk/docs/install).")
-		return exitNoGcloud
-	}
-	fmt.Fprintln(stderr, "gcost:", err)
-	return 1
-}
 
 // update refreshes prices: the Catalog API with a gcloud token (free), else the repo's published copy.
 func update(stdout, stderr io.Writer) int {

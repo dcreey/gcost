@@ -575,9 +575,14 @@ func OpenRequests(entries []Entry, now time.Time) []Entry {
 // that no tool call has adopted yet (the oldest), so the hook or wrapper uses it instead of placing
 // a second hold. Without this, "gcost estimate X", then X run under the hook, then "gcost
 // confirmed" would count X twice.
-func FindAdoptable(entries []Entry, command string, now time.Time) (Entry, bool) {
+//
+// A hold priced lower than the command is now (expected or worst more than 1% higher: the folder
+// grew since it was priced or approved) doesn't cover it and isn't returned.
+func FindAdoptable(entries []Entry, command string, expected, worst float64, now time.Time) (Entry, bool) {
+	covers := func(held, now float64) bool { return now <= held*1.01+1e-9 }
 	for _, e := range entries {
-		if (e.Source == MCP || e.Source == CLI) && e.Live(now) && e.ToolUse == "" && e.Call == "" && e.Command == command {
+		if (e.Source == MCP || e.Source == CLI) && e.Live(now) && e.ToolUse == "" && e.Call == "" && e.Command == command &&
+			covers(e.Expected, expected) && (e.Worst == 0 || covers(e.Worst, worst)) {
 			return e, true
 		}
 	}

@@ -174,7 +174,8 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 						rest = append(rest, e)
 					}
 				}
-				h, ok := ledger.FindAdoptable(rest, canonical(it.words), now)
+				n := float64(max(it.runs, 1))
+				h, ok := ledger.FindAdoptable(rest, canonical(it.words), it.expected/n, it.worst/n, now)
 				if !ok {
 					continue
 				}

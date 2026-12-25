@@ -1,7 +1,8 @@
 package main
 
-// gcost running as gcloud or gsutil: a link in the wrapper folder (gcost wrapper install), first
-// on PATH. It sees each call as it happens, with its real arguments and working directory.
+// The PATH wrapper's parts of gcost: two sh scripts named gcloud and gsutil, first on PATH, run
+// `exec gcost --shim gcloud "$@"` (see wrap). gcost sees each call as it happens, with its real
+// arguments and working directory.
 
 import (
 	"errors"
@@ -10,162 +11,22 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/dcreey/gcost/internal/app"
 	"github.com/dcreey/gcost/internal/estimate"
 	"github.com/dcreey/gcost/internal/ledger"
 	"github.com/dcreey/gcost/internal/parse"
-	"github.com/dcreey/gcost/internal/realbin"
-	"github.com/dcreey/gcost/internal/wrapper"
 )
 
 // exitNeedsApproval: the command needs the person's approval and nobody could be asked (no
 // terminal). Nothing ran. `gcost approve <id>` in the person's own terminal approves it once.
 const exitNeedsApproval = 6
 
-// shimName is "gcloud" or "gsutil" when gcost was started through a link of that name.
-func shimName(argv0 string) string {
-	b := strings.TrimSuffix(filepath.Base(argv0), ".exe")
-	if b == "gcloud" || b == "gsutil" {
-		return b
-	}
-	return ""
-}
-
-func shim(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	real, err := realbin.Find(name)
-	if err != nil {
-		fmt.Fprintf(stderr, "gcost wrapper: can't find the real %s (%v). Install it, or set %s to its path.\n", name, err, realbin.Override(name))
-		return exitNoGcloud
-	}
-	price, storage := shimPriceArgs(name, args)
-	if !storage {
-		return passThrough(real, args, stdin, stdout, stderr)
-	}
-	if g, err := realbin.Find("gcloud"); err == nil {
-		os.Setenv("GCOST_GCLOUD", g) // gcost's own lookups: the real gcloud, never this wrapper
-	}
-	f := app.DefaultFlags()
-	limit := f.MaxCost
-	if limit < 0 {
-		limit = 1 // GCOST_MAX's default, as in the hook
-	}
-	b, _, err := app.Estimate(price, f, nil)
-	if err != nil {
-		b = &estimate.Bill{Command: strings.Join(price, " "), Kind: "not-estimated", Reason: err.Error(), Currency: "USD"}
-	}
-	if b.Kind == "not-storage" || b.Kind == "trivial" {
-		return passThrough(real, args, stdin, stdout, stderr)
-	}
-	g := newGuard(b, price, f, stderr)
-	g.bin, g.argv, g.asRun = real, args, name+" "+shellJoin(args)
-	if b.Local != nil {
-		g.files = b.Local.Files
-	}
-
-	var asks []string
-	switch {
-	case b.Kind == "not-estimated":
-		asks = append(asks, "gcost can't estimate it ("+b.Reason+").")
-	case len(b.Unresolved) > 0:
-		asks = append(asks, fmt.Sprintf("%s, so the cost is unknown: worst case %s.", b.UnresolvedText(), estimate.Money(b.Worst)))
-	case b.Limit() > limit:
-		asks = append(asks, fmt.Sprintf("it may cost more than %s (GCOST_MAX): expected %s, worst %s.", estimate.Money(limit), estimate.Money(b.Expected), estimate.Money(b.Worst)))
-	case b.Confidence == estimate.Low && b.BigGap:
-		asks = append(asks, fmt.Sprintf("gcost isn't sure of the cost: expected %s, worst %s.", estimate.Money(b.Expected), estimate.Money(b.Worst)))
-	}
-
-	if g.ledErr != nil {
-		if len(g.limits) > 0 || strings.HasPrefix(g.ledErr.Error(), "GCOST_BUDGET") {
-			return g.broken(g.ledErr) // under a budget gcost can't check: not run
-		}
-		fmt.Fprintln(stderr, "gcost: warning: not recorded in the ledger:", g.ledErr)
-	} else {
-		entries, err := g.led.Read()
-		if err != nil {
-			return g.broken(err)
-		}
-		now := g.led.Now()
-		h, held := ledger.FindAdoptable(entries, g.canonical(), now)
-		switch {
-		case held && h.OverOK:
-			if why := grown(h, g); why != "" {
-				asks = append(asks, why)
-				g.noAdopt, held = true, false
-			} else {
-				asks, g.overOK = nil, true // the person approved exactly this
-			}
-		case held:
-			// A hold gcost estimate or gcost mcp placed: already counted against the budget.
-		}
-		if !held && len(g.limits) > 0 {
-			if o := g.over(entries); len(o) > 0 {
-				if ledger.OverBudgetMode() == "deny" {
-					return g.refuse(o)
-				}
-				var lines []string
-				for _, x := range o {
-					lines = append(lines, x.String())
-				}
-				asks = append([]string{"it goes over your budget: " + strings.Join(lines, "; ") + "."}, asks...)
-			}
-		}
-		if !g.overOK {
-			if bu := ledger.BurstFromEnv(); bu.N > 0 {
-				if n, _ := ledger.BurstCount(entries, bu, now); n+1 > bu.N {
-					asks = append(asks, fmt.Sprintf("%d cloud storage commands in the last %s, more than GCOST_BURST=%s: an agent may be running them one at a time.", n, bu.Window, bu))
-				}
-			}
-		}
-	}
-
-	if len(asks) == 0 {
-		if os.Getenv("GCOST_QUIET") == "" {
-			fmt.Fprintf(stderr, "gcost: %s: expected %s, worst %s.\n", name, estimate.Money(g.expected), estimate.Money(g.worst))
-		}
-		return g.run(stdin, stdout)
-	}
-	if isTerminal(stdin) {
-		print(b, false, stderr)
-		for _, a := range asks {
-			fmt.Fprintln(stderr, "gcost: "+a)
-		}
-		fmt.Fprintf(stderr, "Run `%s`? [y/N] ", g.asRun)
-		var ans string
-		fmt.Fscanln(stdin, &ans)
-		if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
-			fmt.Fprintln(stderr, "gcost: not run.")
-			if g.ledErr == nil {
-				_, _ = g.led.Add(g.entry(ledger.Declined))
-			}
-			return exitDeclined
-		}
-		g.overOK = true
-		return g.run(stdin, stdout)
-	}
-	return g.request(asks)
-}
-
-// grown says why an approved hold no longer covers the command: it would now cost more, or
-// upload more files, than what the person approved.
-func grown(h ledger.Entry, g *guard) string {
-	more := func(now, then float64) bool { return now > then*(1+1e-9)+1e-12 }
-	if more(g.worst, h.Worst) || more(g.expected, h.Expected) || g.files > h.Files {
-		return fmt.Sprintf("it changed since the person approved it (now expected %s, worst %s, %d local files; approved for %s, %s, %d files). Approve it again.",
-			estimate.Money(g.expected), estimate.Money(g.worst), g.files, estimate.Money(h.Expected), estimate.Money(h.Worst), h.Files)
-	}
-	return ""
-}
-
 // request records that the command needs the person, and tells the caller (an agent) how to get
 // approval. Nothing runs.
-func (g *guard) request(asks []string) int {
-	reason := strings.Join(asks, " ")
+func (g *guard) request(reason string) int {
 	fmt.Fprintf(g.stderr, "gcost: not run: this needs the person's approval, and there is no terminal here to ask.\n")
 	fmt.Fprintf(g.stderr, "  command:   %s\n", g.asRun)
 	if g.asRun != g.canonical() {
@@ -200,9 +61,9 @@ func (g *guard) request(asks []string) int {
 	return exitNeedsApproval
 }
 
-// shimPriceArgs turns the call into the words gcost prices, and reports whether it's a storage
+// shimArgs turns the call into the words gcost prices, and reports whether it's a storage
 // command at all. gsutil's common commands are priced as their gcloud storage equivalents.
-func shimPriceArgs(name string, args []string) ([]string, bool) {
+func shimArgs(name string, args []string) ([]string, bool) {
 	if name == "gcloud" {
 		return append([]string{"gcloud"}, args...), parse.HasStorageWord(args)
 	}
@@ -239,17 +100,17 @@ func shimPriceArgs(name string, args []string) ([]string, bool) {
 // passThrough runs the real tool in gcost's place: same arguments, environment, terminal,
 // signals and exit code. On Unix it replaces the gcost process, so nothing is added after start.
 func passThrough(real string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if runtime.GOOS != "windows" && stdin == os.Stdin && stdout == os.Stdout && stderr == os.Stderr {
-		err := syscall.Exec(real, append([]string{real}, args...), os.Environ())
-		fmt.Fprintf(stderr, "gcost wrapper: couldn't run %s: %v\n", real, err) // Exec returns only on failure
-		return exitNoGcloud
+	if stdin == os.Stdin && stdout == os.Stdout && stderr == os.Stderr {
+		if err := execve(real, args); err != errNoExec {
+			fmt.Fprintf(stderr, "gcost: couldn't run %s: %v\n", real, err) // returns only on failure
+			return exitNoGcloud
+		}
 	}
 	return runReal(real, args, stdin, stdout, stderr, func(int) {})
 }
 
 // runReal runs the real tool as a child, passing on signals, calls settle with its exit code
-// (128+n when a signal ended it) and returns that code. When a signal ended the child, gcost ends
-// itself with the same signal after settling, so the shell sees what it would have seen.
+// (128+n when a signal ended it, which the shell reads as that signal) and returns that code.
 func runReal(bin string, args []string, stdin io.Reader, stdout, stderr io.Writer, settle func(int)) int {
 	cmd := exec.Command(bin, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
@@ -286,26 +147,20 @@ func runReal(bin string, args []string, stdin io.Reader, stdout, stderr io.Write
 	}()
 	err := cmd.Wait()
 	close(done)
-	code, sig := 0, syscall.Signal(0)
+	code := 0
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
 	case errors.As(err, &ee):
 		code = ee.ExitCode()
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			sig = ws.Signal()
-			code = 128 + int(sig)
+			code = 128 + int(ws.Signal())
 		}
 	default:
 		fmt.Fprintln(stderr, "gcost:", err)
 		code = 1
 	}
 	settle(code)
-	if sig != 0 && runtime.GOOS != "windows" {
-		signal.Reset(sig)
-		_ = syscall.Kill(os.Getpid(), sig)
-		time.Sleep(100 * time.Millisecond)
-	}
 	return code
 }
 
@@ -319,91 +174,6 @@ func shellJoin(args []string) string {
 		out[i] = a
 	}
 	return strings.Join(out, " ")
-}
-
-// wrapperCmd is `gcost wrapper install|status|uninstall|env`.
-func wrapperCmd(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: gcost wrapper install|status|uninstall|env")
-		return exitUsage
-	}
-	if runtime.GOOS == "windows" {
-		fmt.Fprintln(stderr, "gcost wrapper: not supported on Windows yet")
-		return 1
-	}
-	switch args[0] {
-	case "install":
-		exe, err := os.Executable()
-		if err != nil {
-			fmt.Fprintln(stderr, "gcost wrapper:", err)
-			return 1
-		}
-		dir, err := wrapper.Install(exe)
-		if err != nil {
-			fmt.Fprintln(stderr, "gcost wrapper install:", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "Installed gcloud and gsutil links to gcost in %s.\n", dir)
-		for _, t := range wrapper.Tools {
-			if p, err := realbin.Find(t); err == nil {
-				fmt.Fprintf(stdout, "The real %s: %s\n", t, p)
-			} else {
-				fmt.Fprintf(stdout, "No real %s found on PATH (%v); set %s if it's elsewhere.\n", t, err, realbin.Override(t))
-			}
-		}
-		fmt.Fprintf(stdout, `
-Nothing uses it until the folder is first on PATH. gcost changes no settings itself.
-
-For Claude Code's Bash only, add a SessionStart hook to ~/.claude/settings.json:
-  "SessionStart": [{"hooks": [{"type": "command", "command": "%s hook --session-start"}]}]
-It puts the folder first on PATH for Claude's shell commands (through CLAUDE_ENV_FILE), and tells
-the PreToolUse hook that this session's gcloud calls go through the wrapper. Start a new session.
-
-For your own shell too (optional), add to your profile:
-  %s
-`, exe, wrapper.PathLine(dir))
-		return 0
-	case "uninstall":
-		dir, err := wrapper.Uninstall()
-		if err != nil {
-			fmt.Fprintln(stderr, "gcost wrapper uninstall:", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "Removed the links in %s. Remove the SessionStart hook (and any PATH line) you added for it.\n", dir)
-		return 0
-	case "env":
-		dir, err := wrapper.Dir()
-		if err != nil {
-			fmt.Fprintln(stderr, "gcost wrapper:", err)
-			return 1
-		}
-		fmt.Fprintln(stdout, wrapper.PathLine(dir))
-		return 0
-	case "status":
-		dir, err := wrapper.Dir()
-		if err != nil {
-			fmt.Fprintln(stderr, "gcost wrapper:", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "Folder: %s\n", dir)
-		fmt.Fprintf(stdout, "Links intact: %v\n", wrapper.Intact(dir))
-		for _, t := range wrapper.Tools {
-			first, _ := exec.LookPath(t)
-			real, rerr := realbin.Find(t)
-			switch {
-			case rerr != nil:
-				fmt.Fprintf(stdout, "%s: no real one found (%v)\n", t, rerr)
-			case first != "" && filepath.Dir(first) == dir:
-				fmt.Fprintf(stdout, "%s: through the wrapper on this PATH; the real one is %s\n", t, real)
-			default:
-				fmt.Fprintf(stdout, "%s: NOT through the wrapper on this PATH (first is %s)\n", t, first)
-			}
-		}
-		fmt.Fprintf(stdout, "Claude Code sessions that turned it on: %d\n", wrapper.Sessions())
-		return 0
-	}
-	fmt.Fprintln(stderr, "usage: gcost wrapper install|status|uninstall|env")
-	return exitUsage
 }
 
 // agentEnv names an environment variable that shows gcost runs inside an AI agent's shell.

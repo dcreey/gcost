@@ -12,11 +12,10 @@ import (
 	"github.com/dcreey/gcost/internal/wrapper"
 )
 
-// SessionStart is the SessionStart hook (gcost hook --session-start). When the wrapper is
-// installed, it puts the wrapper's folder first on PATH for Claude's Bash commands, by appending
-// one line to CLAUDE_ENV_FILE (Claude Code runs that file before each Bash command), and marks
-// the session, so the PreToolUse hook leaves its gcloud calls to the wrapper. It prints nothing
-// and always exits 0.
+// SessionStart is the SessionStart hook (gcost hook --session-start). When the wrapper's scripts
+// are there, it appends one line to CLAUDE_ENV_FILE (Claude Code runs that file before each Bash
+// command) that puts their folder first on PATH and marks the session, so the PreToolUse hook
+// leaves its gcloud calls to the wrapper. It prints nothing and always exits 0.
 func SessionStart(stdin io.Reader, stdout, stderr io.Writer) int {
 	var in struct {
 		SessionID string `json:"session_id"`
@@ -31,9 +30,14 @@ func SessionStart(stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "gcost hook --session-start: CLAUDE_ENV_FILE isn't set, so the wrapper isn't on PATH for this session")
 		return 0
 	}
+	m, err := wrapper.StartSession(in.SessionID, Now())
+	if err != nil {
+		fmt.Fprintln(stderr, "gcost hook --session-start:", err)
+		return 0
+	}
 	f, err := os.OpenFile(env, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err == nil {
-		_, err = fmt.Fprintln(f, wrapper.PathLine(dir))
+		_, err = fmt.Fprintln(f, wrapper.PathLine(dir, m))
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -41,9 +45,6 @@ func SessionStart(stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "gcost hook --session-start:", err)
 		return 0
-	}
-	if err := wrapper.StartSession(in.SessionID, Now()); err != nil {
-		fmt.Fprintln(stderr, "gcost hook --session-start:", err)
 	}
 	return 0
 }
@@ -139,6 +140,9 @@ func bypasses(line string, found []parse.Found, dir string) (asks []string, pric
 			case (x == "sudo" || x == "doas" || x == "su") && hasTool:
 				all = true
 				add("this runs gcloud as another user (" + x + "), whose PATH skips gcost's wrapper.")
+			case filepath.Base(w[0]) == "gcost" && (x == "--yes" || x == "-y" || x == "--max-cost" || strings.HasPrefix(x, "--max-cost=")):
+				all = true
+				add("this runs gcost with " + x + ", which lets it run commands the person hasn't seen.")
 			case w[0] == "hash" && x == "-p":
 				all = true
 				add("this points the shell's command cache (hash -p) somewhere else.")
