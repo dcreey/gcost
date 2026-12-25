@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -415,9 +416,8 @@ func TestTofuImportsCoverTheLiveSetup(t *testing.T) {
 	}
 }
 
-// tofu fmt needs no providers; tofu test needs the pinned provider (downloaded from the
-// OpenTofu registry, not Google) and runs only with GCOST_TOFU_TEST=1, as CI does. Every
-// provider in the tests is a mock.
+// tofu fmt needs no providers; init, validate and test need the pinned provider from a local
+// mirror (GCOST_TOFU_MIRROR, as CI sets). Every provider in the tests is a mock.
 func TestTofuOffline(t *testing.T) {
 	if _, err := exec.LookPath("tofu"); err != nil {
 		t.Skip("tofu isn't installed")
@@ -428,20 +428,27 @@ func TestTofuOffline(t *testing.T) {
 	if out, err := exec.Command("tofu", "-chdir=tofu", "fmt", "-check", "-recursive").CombinedOutput(); err != nil {
 		t.Fatalf("tofu fmt -check: %v\n%s", err, out)
 	}
-	if os.Getenv("GCOST_TOFU_TEST") != "1" {
-		t.Skip("set GCOST_TOFU_TEST=1 to run tofu init, validate and test (downloads the pinned provider)")
+	// The provider comes from a local mirror made before the tests (CI: "Mirror the pinned
+	// OpenTofu provider"; locally: tofu -chdir=killswitch/tofu providers mirror DIR). init installs
+	// only from it, and -lockfile=readonly checks it against the lock file's checksums. Nothing here
+	// uses the network: the tripwire (TestMain) and a dead proxy block it.
+	mirror := os.Getenv("GCOST_TOFU_MIRROR")
+	if mirror == "" {
+		t.Skip("set GCOST_TOFU_MIRROR to a provider mirror (tofu providers mirror DIR) to run tofu init, validate and test")
 	}
-	data := t.TempDir()
-	env := append(os.Environ(), "TF_DATA_DIR="+data, "GOOGLE_APPLICATION_CREDENTIALS=/nonexistent", "GOOGLE_OAUTH_ACCESS_TOKEN=",
-		"CLOUDSDK_CONFIG="+t.TempDir())
+	if _, err := os.Stat(filepath.Join(mirror, "registry.opentofu.org", "hashicorp", "google")); err != nil {
+		t.Fatalf("GCOST_TOFU_MIRROR=%s has no hashicorp/google: %v", mirror, err)
+	}
+	cli := filepath.Join(t.TempDir(), "tofu.rc")
+	if err := os.WriteFile(cli, []byte(fmt.Sprintf("provider_installation {\n  filesystem_mirror {\n    path = %q\n  }\n}\n", mirror)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "TF_DATA_DIR="+t.TempDir(), "TF_CLI_CONFIG_FILE="+cli, "TF_PLUGIN_CACHE_DIR=",
+		"GOOGLE_APPLICATION_CREDENTIALS=/nonexistent", "GOOGLE_OAUTH_ACCESS_TOKEN=", "CLOUDSDK_CONFIG="+t.TempDir(),
+		"HTTPS_PROXY=http://127.0.0.1:9", "HTTP_PROXY=http://127.0.0.1:9")
 	for _, args := range [][]string{{"init", "-backend=false", "-input=false", "-lockfile=readonly"}, {"validate"}, {"test"}} {
 		cmd := exec.Command("tofu", append([]string{"-chdir=tofu"}, args...)...)
-		if args[0] != "init" {
-			// Past init nothing needs the network: block it, so a real call would fail.
-			cmd.Env = append(env, "HTTPS_PROXY=http://127.0.0.1:9", "HTTP_PROXY=http://127.0.0.1:9")
-		} else {
-			cmd.Env = env
-		}
+		cmd.Env = env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("tofu %s: %v\n%s", args[0], err, out)
 		}

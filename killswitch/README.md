@@ -244,4 +244,4 @@ The kill switch's code is its own (Go standard library). Nothing is vendored.
 - checks the upload allow-list;
 - runs `tofu fmt -check`, if OpenTofu 1.13.1 is installed.
 
-With `GCOST_TOFU_TEST=1` (CI sets it), it also runs `tofu init`, `validate` and `test`. The tests in `tofu/tests/` plan with mock providers only, so nothing reaches Google. `tofu test` can't run import blocks, so adoption is checked statically and by IMPORT.md's first plan.
+With `GCOST_TOFU_MIRROR` set to a provider mirror, it also runs `tofu init`, `validate` and `test`. Make the mirror with `tofu -chdir=killswitch/tofu providers mirror DIR`; CI does this before the tests. `init` installs only from the mirror and checks it against the lock file, and the tests themselves never use the network. The tests in `tofu/tests/` plan with mock providers only, so nothing reaches Google. `tofu test` can't run import blocks, so adoption is checked statically and by IMPORT.md's first plan.
