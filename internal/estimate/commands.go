@@ -63,6 +63,10 @@ func (e *Estimator) copyCmd(c *parse.Command, move bool) {
 	switch {
 	case parse.IsCloud(dst):
 		if len(local) > 0 {
+			if len(srcs) > 1 {
+				dbk := e.bucket(bucketOf(dst))
+				e.opLine(Line{What: "gcloud checks the destination " + dst + " is a folder (objects.list)", Rule: "gcloud-checks"}, "storage.objects.list", dbk, dbk.Class, 1, 1, false)
+			}
 			e.upload(c, local, dst)
 			if move {
 				e.b.add(Line{What: "Delete local files after upload", Unit: "operations", Count: float64(e.b.Local.Files), Note: "local, free"})
@@ -204,10 +208,19 @@ func ratio(e *Estimator, bk *facts.Bucket, class string) string {
 func (e *Estimator) listing(bk *facts.Bucket, what string, entries, worstEntries float64) {
 	page := float64(e.O.ListPageSize)
 	n, w := ceilDiv(entries, page), ceilDiv(worstEntries, page)
-	if n == 0 && w == 0 {
-		n, w = 1, 1
-	}
+	// A listing is at least one page, even of nothing (or of a prefix gcost can't count).
+	n, w = math.Max(n, 1), math.Max(w, 1)
 	e.opLine(Line{What: what + " (objects.list, 1,000 per page)", Rule: "listing-pages"}, "storage.objects.list", bk, bk.Class, n, w, false)
+}
+
+// expand adds gcloud's listing to expand a prefix it was given with -r (gs://b/photos): one
+// page with a delimiter, before the listing of the objects. Seen with gcloud 588 in emulator/.
+func (e *Estimator) expand(c *parse.Command, bk *facts.Bucket, url string) {
+	_, obj := parse.SplitURL(url)
+	if !c.Recursive() || obj == "" || obj == "*" || obj == "**" || parse.HasWildcard(url) {
+		return
+	}
+	e.opLine(Line{What: "gcloud expands the prefix " + url + " (objects.list with a delimiter)", Rule: "gcloud-checks"}, "storage.objects.list", bk, bk.Class, 1, 1, false)
 }
 
 // named adds gcloud's own metadata read of a named object (no wildcard, no -r): gcloud gets the
@@ -225,6 +238,7 @@ func (e *Estimator) download(c *parse.Command, src string, move bool) {
 	bk, s := e.objects(c, src)
 	if s.multi {
 		e.listing(bk, "List "+src, s.n, s.worstN)
+		e.expand(c, bk, src)
 	}
 	e.named(bk, s, src)
 	slices := func(n, b float64) float64 {
@@ -293,9 +307,16 @@ func (e *Estimator) cloudCopy(c *parse.Command, src, dst string, move bool) {
 	dbk := e.bucket(bucketOf(dst))
 	class := destClass(c, dbk)
 	if s.multi {
+		// gcloud lists the source twice for a cloud-to-cloud copy (seen in emulator/).
 		e.listing(sbk, "List "+src, s.n, s.worstN)
+		e.listing(sbk, "gcloud lists "+src+" again", s.n, s.worstN)
+		e.expand(c, sbk, src)
 	}
 	e.named(sbk, s, src)
+	if move && !s.multi {
+		e.opLine(Line{What: "gcloud checks the names before a move (objects.get)", Rule: "gcloud-checks"}, "storage.objects.get", sbk, sbk.Class, 2, 2, false)
+		e.opLine(Line{What: "gcloud lists around the names before a move (objects.list)", Rule: "gcloud-checks"}, "storage.objects.list", sbk, sbk.Class, 4, 4, false)
+	}
 	e.opLine(Line{What: "Copies (objects.rewrite at the destination class)", Rule: "op-rate-by-class"}, "storage.objects.rewrite", dbk, class, s.n, s.worstN, true)
 	if !sbk.Autoclass {
 		ret, err := e.P.Retrieval(s.class)
@@ -504,6 +525,7 @@ func (e *Estimator) rm(c *parse.Command) {
 		bk, s := e.objects(c, u)
 		if s.multi {
 			e.listing(bk, "List "+u, s.n, s.worstN)
+			e.expand(c, bk, u)
 		}
 		e.named(bk, s, u)
 		e.deleteCharges(bk, s, "objects")

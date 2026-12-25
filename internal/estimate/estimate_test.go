@@ -181,7 +181,7 @@ func TestCountsDenied(t *testing.T) {
 	f := &facts.Fake{Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()}, CountsErr: facts.ErrDenied("monitoring.timeSeries.list")}
 	b := bill(t, est(t, f, DefaultOverrides()), "gcloud storage ls -r gs://lab-photos")
 	l := line(t, b, "List gs://lab-photos")
-	if l.Count != 0 || l.WorstCount != 1000 {
+	if l.Count != 1 || l.WorstCount != 1000 { // at least one page, even unknown
 		t.Errorf("pages %v..%v", l.Count, l.WorstCount)
 	}
 	if b.Confidence != Low || b.MissingPermissions[0].Permission != "monitoring.timeSeries.list" || !has(b.Warnings, "Listing would tell you") {
@@ -433,5 +433,16 @@ func TestNamedObjectLookupsAreCapped(t *testing.T) {
 	}
 	if !has(b.Assumptions, "at most 2 named objects per estimate") {
 		t.Errorf("assumptions: %v", b.Assumptions)
+	}
+}
+
+// A prefix gcost can't count still costs at least one listing page (found in emulator/).
+func TestPrefixListingIsAtLeastOnePage(t *testing.T) {
+	f := &facts.Fake{Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()}, Count: map[string][3]int64{"lab-photos": {5000, 5e9, 0}}}
+	for _, cmd := range []string{"gcloud storage cp -r gs://lab-photos/2024 .", "gcloud storage rm -r gs://lab-photos/2024", "gcloud storage cp -r gs://lab-photos/2024 gs://lab-photos/copy/"} {
+		l := line(t, bill(t, est(t, f, DefaultOverrides()), cmd), "List gs://lab-photos/2024")
+		if l.Count != 1 || l.WorstCount != 5 {
+			t.Errorf("%s: pages %v..%v, want 1..5", cmd, l.Count, l.WorstCount)
+		}
 	}
 }

@@ -189,9 +189,10 @@ func TestEveryOp(t *testing.T) {
 		// Plus 990 unmatched objects deleted (free) but kept 7 days by soft delete: 0.99 GiB × 7 days.
 		{"rsync -d", []string{"rsync", "-r", "-d", "./photos", "gs://std"},
 			classA("Standard") + 0.99*7*day("Standard Storage US Regional") + classB("Standard")},
-		// Rename: rewrite, free delete, 1 GiB soft-deleted 7 days, gcloud's metadata read, two lookups.
+		// Rename: rewrite, free delete, 1 GiB soft-deleted 7 days, gcloud's metadata read, two lookups,
+		// and gcloud's name checks (2 gets, 4 listings).
 		{"mv (rename)", []string{"mv", "gs://std/a.bin", "gs://std/b.bin"},
-			classA("Standard") + 7*day("Standard Storage US Regional") + 3*classB("Standard")},
+			5*classA("Standard") + 7*day("Standard Storage US Regional") + 5*classB("Standard")},
 		// Deleting a 10-day-old 1 GiB object: 7 days soft delete, then early delete for the rest of the minimum;
 		// gcloud's metadata read, and gcost's two lookups.
 		{"rm young Archive", []string{"rm", "gs://arch/young.bin"},
