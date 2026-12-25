@@ -53,7 +53,7 @@ jobs:
           docker run -d --name fake-gcs -p 127.0.0.1:4443:4443 \
             fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef \
             -scheme http -port 4443 -backend memory -public-host 127.0.0.1:4443
-          for i in $(seq 1 30); do curl -sf 'http://127.0.0.1:4443/storage/v1/b?project=test' >/dev/null && exit 0; sleep 1; done
+          for _ in $(seq 1 30); do curl -sf 'http://127.0.0.1:4443/storage/v1/b?project=test' >/dev/null && exit 0; sleep 1; done
           docker logs fake-gcs; exit 1
       - name: 'Predicted requests against what gcloud sends'
         env:
