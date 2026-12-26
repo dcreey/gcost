@@ -60,7 +60,7 @@ Everything goes in your **user** settings, `~/.claude/settings.json`, so it appl
   - It asks you before anything that would pass your budget, showing the spend so far, the limit, the command's cost and the new total.
 - `GCOST_OVER_BUDGET=deny` in `env` refuses instead of asking.
 - `gcost hook --post` records how each command ended.
-- `gcost hook --session-start` puts gcost's PATH wrapper first on `PATH` for Claude's Bash commands, once you've made the wrapper's two scripts (section 4). Then each `gcloud` call is priced as it runs, and `gcost hook` asks only about ways around the wrapper. Without the scripts, it does nothing.
+- `gcost hook --session-start` puts gcost's PATH wrapper first on `PATH` for Claude's Bash commands, once you've made the wrapper's scripts (section 4). Then each `gcloud` call is priced as it runs, and `gcost hook` asks only about ways around the wrapper. Without the scripts, it does nothing.
 - The `env` block sets variables for every Claude Code session and the processes it starts, which includes these hooks.
 
 **The MCP server at user scope**, so agents can price a command (which places a hold) and check the budget before they plan:
@@ -143,14 +143,14 @@ Where gcost's hook can't run, the shell backstop below is the next line of defen
 
 ## 4. The PATH wrapper: gcost in front of gcloud
 
-The hook judges a Bash line before any of it runs. The wrapper judges each `gcloud`, `gsutil` and `bq` call as it runs, so it also catches files made earlier in the same line, and scripts and tools that call gcloud. The README explains it in full ([the PATH wrapper](../README.md#the-path-wrapper-gcost-before-and-after-each-gcloud-call)).
+The hook judges a Bash line before any of it runs. The wrapper judges each `gcloud`, `gsutil` and `bq` call as it runs, so it also catches files made earlier in the same line, and scripts and tools that call gcloud. [The wrapper](wrapper.md) explains it in full.
 
-The wrapper is small sh scripts, `gcloud`, `gsutil` and (where installed) `bq`, in `wrapper/bin` inside gcost's folder. Each runs `gcost before`, then the real tool, then `gcost after`. The README has a snippet that makes them with the real tools' paths.
+The wrapper is small sh scripts, `gcloud`, `gsutil` and (where installed) `bq`, in `wrapper/bin` inside gcost's folder. Each runs `gcost before`, then the real tool, then `gcost after`. [A snippet](wrapper.md#make-the-scripts) makes them with the real tools' paths.
 
 - **For Claude Code only:** add the SessionStart hook from section 1 and start a new session. It puts the folder first on `PATH` for Claude's Bash commands through `CLAUDE_ENV_FILE`, and the PreToolUse hook then leaves `gcloud` calls to the wrapper.
 - **For every shell (optional):** put the folder first on `PATH` in `~/.zshrc` or `~/.profile`, after anything else that changes `PATH`.
 
-Commands that aren't storage go straight to the real gcloud. A storage command that fits under `GCOST_MAX` and the budget runs. Otherwise, in a terminal gcost asks. Without one it runs nothing, exits 6, and prints a request id; you approve it with `gcost approve <id>` in your own terminal, once. `--yes` doesn't approve it.
+Free commands go straight to the real gcloud. A priced command that fits under `GCOST_MAX` and the budget runs. Otherwise, in a terminal gcost asks. Without one it runs nothing, exits 6, and prints a request id; you approve it with `gcost approve <id>` in your own terminal, once. `--yes` doesn't approve it.
 
 **Limits.** gcost runs as your user, so a determined agent can still get around it:
 
@@ -168,10 +168,8 @@ The real guards are the hooks, which read their environment from Claude Code and
   - Have gcloud impersonate it: `gcloud config set auth/impersonate_service_account SA_EMAIL`.
   - Give agents no billing, IAM or project-wide roles.
 - **A Google Cloud budget and alerts.** In the Cloud console, under Billing, then Budgets & alerts, set a budget a little above what you expect, with email alerts at 50%, 90% and 100%. A budget only alerts; it doesn't stop spending.
-- **The billing shutoff (optional, drastic).** Google documents disabling billing automatically from a budget notification: [Disable billing usage with notifications](https://cloud.google.com/billing/docs/how-to/disable-billing-with-notifications). It needs a small function triggered by Pub/Sub.
-  - **Warning:** disabling billing stops every paid service in the project. Sites stop serving, and some resources may be deleted if billing stays off.
-  - Use it only on a project where stopping everything is better than any bill. Keep agents' work in its own project, so a shutoff doesn't take your sites down.
-- **Budget data lags.** Google's cost data, and so budget alerts, arrive hours after the usage: in our one test, the first movement came 7 h 47 min after the upload ([How late cloud billing is](../README.md#how-late-cloud-billing-is)). A runaway loop can spend for hours before an alert fires. That's why gcost counts on your machine, before the command runs.
+- **Fast alerts, and a kill switch (optional).** gcost's kill switch checks your projects' usage every 15 minutes and emails you well before Google's billing figures catch up. It can also turn a project's billing off, which stops every paid service in it: sites stop serving, and some resources may be deleted. Keep agents' work in its own project, so a shutoff doesn't take your sites down. [Set it up](alerts.md).
+- **Budget data lags.** Google's cost data, and so budget alerts, arrive hours after the usage: in our one test, the first movement came 7 h 47 min after the upload ([How late cloud billing is](billing-delay.md)). A runaway loop can spend for hours before an alert fires. That's why gcost counts on your machine, before the command runs.
 
 ## 6. Check it's working
 

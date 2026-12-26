@@ -83,7 +83,7 @@ Every command gcost runs is recorded in a local ledger (GCOST_HOME, default the 
 folder's gcost/ledger.jsonl). "gcost estimate" places a hold: it counts toward the budget at
 once, until "gcost confirmed <hold> --exit $?" records how the command ended, "gcost cancel
 <hold>" releases it, or it expires unconfirmed after 15 minutes (GCOST_HOLD_TTL). See
-"Spending limits" in the README. "gcost cache clear" forgets the cached lookups.
+docs/budgets.md. "gcost cache clear" forgets the cached lookups.
 
 Exit codes: gcloud's own when it runs; 2 usage; 3 not confirmed; 4 over --max-cost or the budget;
 5 not estimated with --max-cost; 6 needs the person's approval (the wrapper, with no terminal);

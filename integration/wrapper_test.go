@@ -17,42 +17,42 @@ import (
 	"github.com/dcreey/gcost/internal/ledger"
 )
 
-// The PATH wrapper, end to end: the README's snippet makes the two scripts (gcloud and gsutil:
+// The PATH wrapper, end to end: docs/wrapper.md's snippet makes the scripts (gcloud and gsutil:
 // gcost before, the real tool, gcost after) in $GCOST_HOME/wrapper/bin, and every test runs real
 // shell lines (/bin/sh) with them first on PATH and the fake gcloud behind them, as Claude's Bash
 // does after the SessionStart hook. Stdin is a pipe, never a terminal, as in an agent's shell.
 
-// readmeBlock returns the README's sh code block that starts with first.
-func readmeBlock(t *testing.T, first string) string {
+// docBlock returns docs/wrapper.md's sh code block that starts with first.
+func docBlock(t *testing.T, first string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "README.md"))
+	b, err := os.ReadFile(filepath.Join("..", "docs", "wrapper.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	i := strings.Index(string(b), "```sh\n"+first)
 	if i < 0 {
-		t.Fatalf("no README block starting %q", first)
+		t.Fatalf("no docs/wrapper.md block starting %q", first)
 	}
 	block := string(b)[i+6:]
 	return block[:strings.Index(block, "```")]
 }
 
-// writeScripts runs the README's snippet, with only its folder changed, and checks that the
-// gcloud script it makes is the one the README shows.
+// writeScripts runs the doc's snippet, with only its folder changed, and checks that the
+// gcloud script it makes is the one the doc shows.
 func writeScripts(t *testing.T, e *env, dir string) {
 	t.Helper()
-	snippet := readmeBlock(t, `D="$HOME/Library/Application Support/gcost/wrapper/bin"`)
+	snippet := docBlock(t, `D="$HOME/Library/Application Support/gcost/wrapper/bin"`)
 	first, rest, _ := strings.Cut(snippet, "\n")
 	_ = first
 	cmd := exec.Command("/bin/sh", "-c", "D='"+dir+"'\n"+rest)
 	cmd.Env = append(e.environ(), "PATH="+bin+":/usr/bin:/bin")
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) > 0 {
-		t.Fatalf("README snippet: %v %s", err, out)
+		t.Fatalf("docs/wrapper.md snippet: %v %s", err, out)
 	}
-	shown := readmeBlock(t, "#!/bin/sh\nreal='/opt/homebrew/bin/gcloud'")
+	shown := docBlock(t, "#!/bin/sh\nreal='/opt/homebrew/bin/gcloud'")
 	shown = strings.Replace(shown, "/opt/homebrew/bin/gcloud", filepath.Join(bin, "gcloud"), 1)
 	if got, _ := os.ReadFile(filepath.Join(dir, "gcloud")); string(got) != shown {
-		t.Fatalf("the snippet's script isn't the README's:\n%s\n---\n%s", got, shown)
+		t.Fatalf("the snippet's script isn't the doc's:\n%s\n---\n%s", got, shown)
 	}
 }
 

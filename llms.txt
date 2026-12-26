@@ -11,7 +11,7 @@ gcost sits in front of `gcloud`, `gsutil` and `bq`. For example, with Cloud Stor
 - BigQuery: `bq query` is priced from a free `bq query --dry_run` (on demand, $6.25/TiB in `us`, 10 MB minimum per table; an upper bound on reservations); a query on stdin, a failed dry run or an unpriced location asks. `bq ls/show/head/rm` are free; `load`, `cp`, `extract`, `insert`, `update`, `shell` and reservations ask. Through the wrapper, the hook, `gcost estimate bq ...` and MCP.
 - Other gcloud commands: reads pass; VMs, disks, addresses, GKE clusters/node pools and Cloud SQL are priced per hour from their flags (us-central1 rates; other regions, custom types and GPUs ask); `gcloud builds submit --tag/--pack` is priced once at its whole timeout (default 60 minutes on e2-standard-2: $0.36; the 2,500 free build-minutes a month aren't assumed), while a build from `--config`/cloudbuild.yaml, `--worker-pool`, `builds triggers run/retry/approve` and `run deploy --source` ask; anything else that creates/starts/resizes/deploys asks; the rest runs with a note. Created resources keep counting against the budget by the hour until a delete through gcost succeeds (`gcost spend` lists them; `gcost gone NAME` if deleted elsewhere).
 - PATH wrapper: sh scripts named gcloud, gsutil and bq (gcost before, the real tool, gcost after) in gcost's wrapper/bin folder; with `gcost hook --session-start` (SessionStart) they come first on PATH in Claude Code's Bash only. Each call is priced as it runs, with its real arguments and files; when it needs the person and there's no terminal it runs nothing and exits 6, and the person approves once with `gcost approve <id>` in their own terminal.
-- Cloud billing lag, measured once (25 Dec 2026): Monitoring request counts under 5 minutes, the kill switch check 6.5 minutes, Google's budget figures first moved after 7 h 47 min. See the README, "How late cloud billing is".
+- Cloud billing lag, measured once (25 Dec 2026): Monitoring request counts under 5 minutes, the kill switch check 6.5 minutes, Google's budget figures first moved after 7 h 47 min. See docs/billing-delay.md. Setting up the fast alerts and kill switch: docs/alerts.md.
 - Spending: every command gcost runs or allows gets a hold in a local ledger, which counts until it's confirmed (ran or failed, both count), cancelled, or expires after 15 minutes; `--no-hold` estimates are not recorded. `gcost spend [--json]` shows the totals. Only the person can raise a limit.
 - JSON: `gcost estimate --json ...` returns `confidence`, `min`, `expected`, `max`, `lines`, `assumptions`, `unknowns`, `missingPermissions` (exact IAM names), and `hold_id`.
 - Exit codes: 4 means over --max-cost or the budget and nothing ran; 3 not confirmed; 5 not estimated with --max-cost.
@@ -27,6 +27,11 @@ gcost sits in front of `gcloud`, `gsutil` and `bq`. For example, with Cloud Stor
 ## Pages
 
 - README: https://github.com/dcreey/gcost#readme
+- What it can price: https://github.com/dcreey/gcost/blob/main/docs/commands.md
+- Budgets and approvals: https://github.com/dcreey/gcost/blob/main/docs/budgets.md
+- The wrapper: https://github.com/dcreey/gcost/blob/main/docs/wrapper.md
+- Fast alerts and the kill switch: https://github.com/dcreey/gcost/blob/main/docs/alerts.md
+- Accuracy: https://github.com/dcreey/gcost/blob/main/docs/accuracy.md
 - Design and phases: https://github.com/dcreey/gcost/blob/main/docs/plan.md
 - Project page: https://usefulailab.org/projects/gcost
 

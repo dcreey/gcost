@@ -1,10 +1,12 @@
-# Billing kill switch
+# Billing kill switch: full details
+
+New here? Start with [Fast spending alerts, and a kill switch](../docs/alerts.md), the short setup guide.
 
 A small Cloud Run service that **unlinks billing** from a Google Cloud project that runs away, so it stops costing money. It follows Google's documented pattern, [Disable billing usage with notifications](https://docs.cloud.google.com/billing/docs/how-to/disable-billing-with-notifications), and adds a usage check every 15 minutes.
 
 **It's a backstop, not a cap.** Google's cost data runs hours behind real spend, sometimes more than a day. Anything spent before the switch fires is still billed, and so is anything spent while billing data catches up. Set the budgets below what you can afford to lose.
 
-How late Google's cost figures are, measured: [How late cloud billing is](../README.md#how-late-cloud-billing-is) in gcost's README. In that test the usage check saw the upload after 6.5 minutes, and the budget messages first moved after 7 h 47 min.
+How late Google's cost figures are, measured: [How late Google's billing figures are](../docs/billing-delay.md). In that test the usage check saw the upload after 6.5 minutes, and the budget messages first moved after 7 h 47 min.
 
 ## What it does
 
