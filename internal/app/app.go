@@ -324,7 +324,7 @@ func Charge(b *estimate.Bill) (expected, worst float64, note string) {
 	}
 	u := ledger.UnknownCost()
 	if b.Worst > u {
-		return b.Worst, b.Worst, "gcost can't estimate this command; it counts at its worst case, " + estimate.Money(b.Worst)
+		return b.Worst, b.Worst, "gcost can't estimate all of this command; it counts at the worst case of what it priced, " + estimate.Money(b.Worst)
 	}
 	if b.Worst > 0 {
 		// Only part of it is priced (a build's minutes, not what its steps do): at least the

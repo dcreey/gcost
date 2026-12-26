@@ -36,6 +36,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dcreey/gcost/internal/app"
 	"github.com/dcreey/gcost/internal/estimate"
@@ -101,7 +102,8 @@ type item struct {
 	key      string // how the ledger names it (canonical command, plus the bill's key)
 	skip     bool   // free or unpriced: nothing to hold
 	running  *ledger.Running
-	bill     string // the bill shown with costAsk
+	lasts    time.Duration // how long it may run (a build's timeout)
+	bill     string        // the bill shown with costAsk
 }
 
 // Run is the PreToolUse hook. It always exits 0: a broken hook must not block work.
@@ -241,7 +243,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 				}
 				tx.Add(ledger.Entry{Source: ledger.Hook, State: ledger.Held, Command: it.key,
 					Bucket: app.BucketsIn(it.words), Expected: it.expected, Worst: it.worst, Runs: it.runs,
-					Session: in.SessionID, Call: key, ToolUse: in.ToolUseID, Note: it.note, Running: it.running})
+					Session: in.SessionID, Call: key, ToolUse: in.ToolUseID, Note: it.note, Running: it.running, HoldFor: it.lasts})
 			}
 			return nil
 		})
@@ -326,7 +328,7 @@ func price(f parse.Found, limit float64, cwd string) (it item, asks, bills []str
 			it.skip = true
 			return it, nil, nil
 		}
-		it.key, it.running = app.Key(words, b), app.Running(b)
+		it.key, it.running, it.lasts = app.Key(words, b), app.Running(b), b.Lasts
 		e, w, note := app.Charge(b)
 		it.expected, it.worst, it.note = e*float64(n), w*float64(n), note
 		it.gate = it.expected

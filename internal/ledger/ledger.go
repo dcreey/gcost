@@ -69,7 +69,10 @@ type Entry struct {
 	ToolUse  string     `json:"toolUse,omitempty"` // Claude Code's tool_use_id, when it sends one
 	Note     string     `json:"note,omitempty"`
 	Expires  *time.Time `json:"expires,omitempty"` // when a hold lapses
-	OverOK   bool       `json:"overOK,omitempty"`  // the person approved going over the budget for this hold
+	// HoldFor lengthens a new hold beyond GCOST_HOLD_TTL (a command that may run long). Not stored:
+	// Expires is.
+	HoldFor time.Duration `json:"-"`
+	OverOK  bool          `json:"overOK,omitempty"` // the person approved going over the budget for this hold
 	// Files is how many local files the command was priced with (requests and approved holds):
 	// an approval lapses if the command would now upload more.
 	Files int64 `json:"files,omitempty"`
@@ -341,7 +344,7 @@ func (t *Tx) Add(e Entry) Entry {
 		e.Time = t.now
 	}
 	if e.State == Held && e.Expires == nil {
-		exp := e.Time.Add(HoldTTL())
+		exp := e.Time.Add(HoldTTL() + e.HoldFor)
 		e.Expires = &exp
 	}
 	if e.Source == "" {

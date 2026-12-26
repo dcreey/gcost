@@ -68,6 +68,7 @@ func TestBuildFlags(t *testing.T) {
 		"gcloud builds submit --tag gcr.io/p/i --timeout=10m .":                          0.06,
 		"gcloud builds submit --tag gcr.io/p/i --timeout 1h30m .":                        0.54,
 		"gcloud builds submit --tag gcr.io/p/i --timeout=PT2H .":                         0.72,
+		"gcloud builds submit --tag gcr.io/p/i --timeout=5m --timeout=24h .":             8.64, // the last one counts, as in gcloud
 		"gcloud builds submit --tag gcr.io/p/i --machine-type=e2-highcpu-8 .":            60 * 0.0156,
 		"gcloud builds submit --tag gcr.io/p/i --machine-type=E2_HIGHCPU_32 .":           60 * 0.0624,
 		"gcloud builds submit --tag gcr.io/p/i --machine-type e2-medium --timeout=20m .": 20 * 0.003,
@@ -203,6 +204,9 @@ images: ['gcr.io/p/i']
 	// A cd gcost couldn't follow, or a config named by a variable: can't find it.
 	if b := buildBill(t, Overrides{DirUnknown: "$D"}, Where{}, "gcloud builds submit ."); !strings.Contains(b.Reason, "can't follow") {
 		t.Errorf("%q", b.Reason)
+	}
+	if b := buildBill(t, Overrides{Unexpanded: true}, Where{}, "gcloud builds submit --tag=gcr.io/p/i $BUILD_ARGS ."); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "$BUILD_ARGS") {
+		t.Errorf("%s %q", b.Kind, b.Reason)
 	}
 	if b := buildBill(t, Overrides{Unexpanded: true}, Where{}, "gcloud builds submit --config=$CFG ."); !strings.Contains(b.Reason, "can't see which build config") {
 		t.Errorf("%q", b.Reason)

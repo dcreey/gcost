@@ -1,6 +1,7 @@
 package estimate
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -61,6 +62,14 @@ func (e *Estimator) build(g gcloudArgs, rt *rates.Table, w Where, b *Bill) {
 		ask("gcost doesn't know the flag in `" + g.unclear[0] + "`, so it can't tell what this builds")
 		return
 	}
+	if e.Ov.Unexpanded {
+		for _, w := range g.pos {
+			if strings.ContainsAny(w, "$`") {
+				ask("gcost can't see what `" + w + "` expands to: it may add flags that change the machine or the timeout")
+				return
+			}
+		}
+	}
 	n := 0
 	for _, f := range []string{"tag", "t", "pack", "config"} {
 		if g.has(f) {
@@ -72,14 +81,14 @@ func (e *Estimator) build(g gcloudArgs, rt *rates.Table, w Where, b *Bill) {
 		return
 	}
 	c := buildConf{}
-	config := ""
+	config, sum := "", ""
 	if !g.has("tag") && !g.has("t") && !g.has("pack") {
 		config = g.flag("config")
 		if config == "" {
 			config = "cloudbuild.yaml"
 		}
 		var why string
-		c, why = e.readBuildConfig(config)
+		c, sum, why = e.readBuildConfig(config)
 		if why != "" {
 			ask(why)
 			return
@@ -139,6 +148,12 @@ func (e *Estimator) build(g gcloudArgs, rt *rates.Table, w Where, b *Bill) {
 		ask("gcost has no Cloud Build price for machine type `" + machine + "` (from " + from + ") in data/rates.json")
 		return
 	}
+	// An approval covers this build only: same config file and contents, machine, timeout and disk.
+	b.Key = fmt.Sprintf("build %s %s %.0fGB", machine, timeout, disk)
+	if config != "" {
+		b.Key += " config " + sum
+	}
+	b.Lasts = timeout
 	mins := timeout.Minutes()
 	b.add(Line{What: fmt.Sprintf("Cloud Build, %s, whole timeout", machine),
 		Count: mins, WorstCount: mins, Unit: "build-minutes", UnitPrice: r.Price, Source: r.Source})
@@ -240,38 +255,41 @@ type buildConf struct {
 
 // readBuildConfig reads the local build config gcloud would send: the build's timeout, machine
 // type, disk and pool. why says what gcost can't read; then the command asks.
-func (e *Estimator) readBuildConfig(path string) (buildConf, string) {
+func (e *Estimator) readBuildConfig(path string) (c buildConf, sum, why string) {
 	if strings.Contains(path, "://") {
-		return buildConf{}, "the build's steps come from `" + path + "`, which isn't a local file gcost can read"
+		return buildConf{}, "", "the build's steps come from `" + path + "`, which isn't a local file gcost can read"
 	}
 	if e.Ov.Unexpanded && strings.ContainsAny(path, "$`") {
-		return buildConf{}, "gcost can't see which build config `" + path + "` is"
+		return buildConf{}, "", "gcost can't see which build config `" + path + "` is"
 	}
 	if !filepath.IsAbs(path) {
 		if e.Ov.DirUnknown != "" {
-			return buildConf{}, "gcost can't follow `cd " + e.Ov.DirUnknown + "`, so it can't find the build config `" + path + "`"
+			return buildConf{}, "", "gcost can't follow `cd " + e.Ov.DirUnknown + "`, so it can't find the build config `" + path + "`"
 		}
 		path = filepath.Join(e.Ov.Dir, path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return buildConf{}, "gcloud reads the build's steps from `" + path + "` (--config, else cloudbuild.yaml in the current directory), and gcost can't read it"
+		return buildConf{}, "", "gcloud reads the build's steps from `" + path + "` (--config, else cloudbuild.yaml in the current directory), and gcost can't read it"
 	}
-	var c buildConf
 	if strings.HasSuffix(strings.ToLower(path), ".json") {
 		c, err = buildJSON(data)
 	} else {
 		c, err = buildYAML(data)
 	}
 	if err != nil {
-		return buildConf{}, "gcost can't read the timeout and machine type in `" + path + "` (" + err.Error() + ")"
+		return buildConf{}, "", "gcost can't read the timeout and machine type in `" + path + "` (" + err.Error() + ")"
 	}
 	for _, v := range []string{c.timeout, c.machine, c.disk} {
 		if strings.Contains(v, "$") {
-			return buildConf{}, "`" + path + "` sets its timeout, machine type or disk from a substitution (" + v + "), which gcost can't resolve"
+			return buildConf{}, "", "`" + path + "` sets its timeout, machine type or disk from a substitution (" + v + "), which gcost can't resolve"
 		}
 	}
-	return c, ""
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	h := sha256.Sum256(data)
+	return c, fmt.Sprintf("%s sha256:%x", path, h[:6]), ""
 }
 
 func buildJSON(data []byte) (buildConf, error) {

@@ -285,7 +285,7 @@ type Hold struct {
 // cost is unknown), it first asks the person (elicitation), naming the hold; their yes is tied to that
 // hold, not to an amount. gate is what the budget is checked against: expected, or worst when the
 // expected total can't be trusted.
-func (s *session) hold(command, bucket string, expected, worst, gate float64, note, unknown string, run *ledger.Running) (*Hold, error) {
+func (s *session) hold(command, bucket string, expected, worst, gate float64, note, unknown string, run *ledger.Running, lasts time.Duration) (*Hold, error) {
 	limits, err := ledger.LimitsFromEnv()
 	if err != nil {
 		return nil, err
@@ -304,7 +304,7 @@ func (s *session) hold(command, bucket string, expected, worst, gate float64, no
 		h.Over = append(h.Over, o.String())
 	}
 	h.Unconfirmed = ledger.UnconfirmedCount(entries, now, "", ledger.MCP)
-	e := ledger.Entry{ID: ledger.NewHoldID(entries), Source: ledger.MCP, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Note: note, Running: run}
+	e := ledger.Entry{ID: ledger.NewHoldID(entries), Source: ledger.MCP, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Note: note, Running: run, HoldFor: lasts}
 	if len(h.Over) > 0 && ledger.OverBudgetMode() == "deny" {
 		h.Message = "This would go over the person's budget (" + strings.Join(h.Over, "; ") + "), and GCOST_OVER_BUDGET=deny: no hold placed, and it will be refused. Tell the person; only they can raise the limit."
 		return h, nil
@@ -519,7 +519,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 				}
 			}
 			cmd := append([]string{"gcloud"}, app.GcloudArgs(words[0], true)...)
-			h, err := s.hold(app.Key(words[0], b), app.BucketsIn(cmd), e, w, gate, note, unknown, app.Running(b))
+			h, err := s.hold(app.Key(words[0], b), app.BucketsIn(cmd), e, w, gate, note, unknown, app.Running(b), b.Lasts)
 			if err != nil {
 				text += "\ngcost can't place a hold or check the budget: " + err.Error() + "\n"
 			} else {

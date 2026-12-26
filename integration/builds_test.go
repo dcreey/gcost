@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/dcreey/gcost/internal/ledger"
 )
 
 // Cloud Build, end to end with the fake gcloud: no real build starts.
@@ -51,6 +54,28 @@ func TestBuildThroughWrapper(t *testing.T) {
 	if code, _, errs := e.sh("gcloud builds submit --project=P .", ""); code != 6 || !strings.Contains(errs, "can deploy or create billed things") || !strings.Contains(errs, "$0.06") {
 		t.Fatalf("config: %d %s", code, errs)
 	}
+	// Approved once, that build runs; the same words with a changed config ask again.
+	_, _, errs = e.sh("gcloud builds submit --project=P .", "")
+	m := requestID.FindStringSubmatch(errs)
+	if m == nil {
+		t.Fatalf("no request id: %s", errs)
+	}
+	if c, out := e.approveAtTerminal(m[1], "y"); c != 0 {
+		t.Fatalf("approve: %d %s", c, out)
+	}
+	// Different steps, same timeout and machine (same price): still asks.
+	os.WriteFile(filepath.Join(e.work, "cloudbuild.yaml"), []byte("steps:\n- name: gcr.io/cloud-builders/gcloud\n  args: [compute, instances, create, vm]\ntimeout: 600s\n"), 0o644)
+	if code, _, errs := e.sh("gcloud builds submit --project=P .", ""); code != 6 || !strings.Contains(errs, "$0.06") {
+		t.Fatalf("changed steps ran on the old approval: %d %s", code, errs)
+	}
+	os.WriteFile(filepath.Join(e.work, "cloudbuild.yaml"), []byte("steps:\n- name: gcr.io/cloud-builders/gcloud\n  args: [compute, instances, create, vm]\ntimeout: 86400s\n"), 0o644)
+	if code, _, errs := e.sh("gcloud builds submit --project=P .", ""); code != 6 || !strings.Contains(errs, "$8.64") {
+		t.Fatalf("changed config ran on the old approval: %d %s", code, errs)
+	}
+	os.WriteFile(filepath.Join(e.work, "cloudbuild.yaml"), []byte("steps:\n- name: gcr.io/cloud-builders/gcloud\n  args: [run, deploy, svc]\ntimeout: 600s\n"), 0o644)
+	if code, _, errs := e.sh("gcloud builds submit --project=P .", ""); code != 0 {
+		t.Fatalf("approved config build: %d %s", code, errs)
+	}
 	for _, c := range []string{"gcloud builds triggers run t --branch=main", "gcloud builds retry 1234-abcd", "gcloud run deploy svc --source ."} {
 		if code, _, _ := e.sh(c, ""); code != 6 {
 			t.Errorf("%s: %d", c, code)
@@ -67,6 +92,13 @@ func TestBuildHookAndMCP(t *testing.T) {
 	if len(es) != 1 || es[0].Expected < 0.3599 || es[0].Expected > 0.3601 {
 		t.Fatalf("%+v", es)
 	}
+	// The hold lasts the build's timeout plus GCOST_HOLD_TTL, so a long build counts until it ends.
+	if es[0].Expires == nil || es[0].Expires.Sub(es[0].Time) != 75*time.Minute {
+		t.Fatalf("hold: %+v", es[0])
+	}
+	if d, r := e.hook(false, "s", "t5", "gcloud builds submit --tag=gcr.io/p/i $BUILD_ARGS .", nil); d != "ask" || !strings.Contains(r, "$BUILD_ARGS") {
+		t.Fatalf("unexpanded: %q %s", d, r)
+	}
 	if d, r := e.hook(false, "s", "t2", strings.Replace(packBuild, " --quiet", " --timeout=24h --quiet", 1), nil); d != "ask" || !strings.Contains(r, "$8.64") {
 		t.Fatalf("24h: %q %s", d, r)
 	}
@@ -78,6 +110,11 @@ func TestBuildHookAndMCP(t *testing.T) {
 		t.Fatalf("approve: %q", d)
 	}
 	sc := mcpEstimate(t, e, packBuild, "")
+	for _, x := range e.entries() {
+		if x.Source == ledger.MCP && (x.Expires == nil || x.Expires.Sub(x.Time) != 75*time.Minute) {
+			t.Fatalf("MCP hold: %+v", x)
+		}
+	}
 	if sc["kind"] != "estimated" || sc["expected"].(float64) < 0.3599 || sc["expected"].(float64) > 0.3601 {
 		t.Fatalf("%v", sc)
 	}

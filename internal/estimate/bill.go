@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/dcreey/gcost/internal/facts"
 	"github.com/dcreey/gcost/internal/pricing"
@@ -75,6 +76,9 @@ type Bill struct {
 	// Key is what an approval or hold must also match beyond the command's words: for a query, the
 	// project, location and (from a file) the query text's hash.
 	Key string `json:"key,omitempty"`
+	// Lasts is how long the command may run, when that's long (a build's timeout): its hold
+	// lasts that much longer than GCOST_HOLD_TTL, so it counts until the command ends.
+	Lasts time.Duration `json:"-"`
 	// Resource: what keeps running (and billing) after the command, or what a delete ends.
 	Resource *Resource `json:"resource,omitempty"`
 	Running  string    `json:"running,omitempty"` // "$X/hour, about $Y/month while it runs"
