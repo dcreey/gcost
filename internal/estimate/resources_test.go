@@ -260,7 +260,7 @@ func TestRunAndDeployGroups(t *testing.T) {
 		"gcloud run jobs deploy j --image=x":                        "ask",
 		"gcloud run worker-pools deploy w --image=x":                "ask",
 		"gcloud run compose up":                                     "ask",
-		"gcloud builds submit .":                                    "ask",
+		"gcloud builds submit .":                                    "priced",
 		"gcloud deploy releases create r --delivery-pipeline=x":     "ask",
 		"gcloud deploy apply --file=pipeline.yaml":                  "ask",
 	} {

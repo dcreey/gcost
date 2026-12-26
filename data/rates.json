@@ -29,6 +29,63 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "build.disk",
+   "region": "global",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/build/pricing (build disk beyond the first 100 GB, which is free; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "build.e2-highcpu-32",
+   "region": "global",
+   "unit": "min",
+   "price": 0.0624,
+   "source": "cloud.google.com/build/pricing (default pool, per build-minute; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "build.e2-highcpu-8",
+   "region": "global",
+   "unit": "min",
+   "price": 0.0156,
+   "source": "cloud.google.com/build/pricing (default pool, per build-minute; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "build.e2-medium",
+   "region": "global",
+   "unit": "min",
+   "price": 0.003,
+   "source": "cloud.google.com/build/pricing (default pool, per build-minute; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "build.e2-standard-2",
+   "region": "global",
+   "unit": "min",
+   "price": 0.006,
+   "free": 2500,
+   "source": "cloud.google.com/build/pricing (default pool, per build-minute; 2,500 free build-minutes a month per billing account, e2-standard-2 in the default pool only, no regions named, \"subject to change\"; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "build.n1-highcpu-32",
+   "region": "global",
+   "unit": "min",
+   "price": 0.0624,
+   "source": "cloud.google.com/build/pricing (default pool, per build-minute; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
+   "key": "build.n1-highcpu-8",
+   "region": "global",
+   "unit": "min",
+   "price": 0.0156,
+   "source": "cloud.google.com/build/pricing (default pool, per build-minute; read 2026-12-25)",
+   "effective": "2026-12-25"
+  },
+  {
    "key": "gce.c3.core",
    "region": "us-central1",
    "unit": "h",

@@ -292,8 +292,15 @@ func estimateResource(argv []string, f Flags) (*estimate.Bill, *parse.Command, e
 	if err != nil {
 		return nil, nil, err
 	}
-	core, compute := facts.ReadGcloudSection("core"), facts.ReadGcloudSection("compute")
-	return e.Resource(argv, rt, estimate.Where{Project: core["project"], Zone: compute["zone"], Region: compute["region"]}), nil, nil
+	core, compute, builds := facts.ReadGcloudSection("core"), facts.ReadGcloudSection("compute"), facts.ReadGcloudSection("builds")
+	// gcloud's CLOUDSDK_BUILDS_* variables override its properties files.
+	for _, k := range []string{"timeout", "region"} {
+		if v := os.Getenv("CLOUDSDK_BUILDS_" + strings.ToUpper(k)); v != "" {
+			builds[k] = v
+		}
+	}
+	return e.Resource(argv, rt, estimate.Where{Project: core["project"], Zone: compute["zone"], Region: compute["region"],
+		BuildTimeout: builds["timeout"], BuildRegion: builds["region"]}), nil, nil
 }
 
 // Running is what the ledger records as left running, or ended, by the command (nil if neither).
@@ -305,7 +312,7 @@ func Running(b *estimate.Bill) *ledger.Running {
 }
 
 // Charge is what a command counts as in the ledger: its expected and worst cost. A command gcost
-// can't price counts at its worst case if it has one, otherwise GCOST_UNKNOWN_COST (default
+// can't price counts at its worst case if it has one and that is higher, otherwise GCOST_UNKNOWN_COST (default
 // $0.10), and the note says so. So does one with inputs gcost can't see (Unresolved): its
 // expected cost is unknown.
 func Charge(b *estimate.Bill) (expected, worst float64, note string) {
@@ -315,10 +322,15 @@ func Charge(b *estimate.Bill) (expected, worst float64, note string) {
 	if b.Kind != "not-estimated" {
 		return b.Expected, b.Worst, ""
 	}
-	if b.Worst > 0 {
+	u := ledger.UnknownCost()
+	if b.Worst > u {
 		return b.Worst, b.Worst, "gcost can't estimate this command; it counts at its worst case, " + estimate.Money(b.Worst)
 	}
-	u := ledger.UnknownCost()
+	if b.Worst > 0 {
+		// Only part of it is priced (a build's minutes, not what its steps do): at least the
+		// cost of a command gcost can't estimate.
+		return u, u, "gcost can't estimate all of this command; it counts as " + estimate.Money(u) + " (GCOST_UNKNOWN_COST), above the part it priced, " + estimate.Money(b.Worst)
+	}
 	return u, u, "gcost can't estimate this command; it counts as " + estimate.Money(u) + " (GCOST_UNKNOWN_COST)"
 }
 

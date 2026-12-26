@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/dcreey/gcost/internal/estimate"
 )
 
 func TestParseFlags(t *testing.T) {
@@ -45,5 +47,17 @@ func TestLoadPricesPrefersNewerUserCopy(t *testing.T) {
 	os.WriteFile(path, []byte(`not json`), 0o644)
 	if _, src, _ = LoadPrices(); src != "embedded" {
 		t.Error("a broken user copy must fall back to the embedded prices")
+	}
+}
+
+// A command gcost can price only part of (a config build's minutes, not its steps) counts at
+// least GCOST_UNKNOWN_COST.
+func TestChargeFloorsPartialPrice(t *testing.T) {
+	t.Setenv("GCOST_UNKNOWN_COST", "0.10")
+	if e, w, _ := Charge(&estimate.Bill{Kind: "not-estimated", Worst: 0.006}); e != 0.10 || w != 0.10 {
+		t.Fatalf("%v %v", e, w)
+	}
+	if e, _, _ := Charge(&estimate.Bill{Kind: "not-estimated", Worst: 0.36}); e != 0.36 {
+		t.Fatalf("%v", e)
 	}
 }

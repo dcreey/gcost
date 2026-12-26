@@ -36,7 +36,8 @@ var (
 		"compute instance-groups managed create", "compute instance-groups managed resize", "container clusters resize",
 		"container node-pools resize", "sql instances patch", "run deploy", "run services update", "functions deploy",
 		"redis instances create", "filestore instances create", "alloydb clusters create", "alloydb instances create",
-		"spanner instances create", "bigtable instances create", "dataproc clusters create", "ai endpoints deploy-model"}
+		"spanner instances create", "bigtable instances create", "dataproc clusters create", "ai endpoints deploy-model",
+		"builds retry", "builds approve", "builds triggers run"}
 	// Deletes that end a running resource gcost recorded, by the kind it was recorded as.
 	endKinds = map[string]string{"compute instances delete": "instance", "compute disks delete": "disk",
 		"compute addresses delete": "address", "container clusters delete": "cluster", "sql instances delete": "sql",
@@ -53,10 +54,10 @@ func set(s string) map[string]bool {
 
 // otherVerbs end the command words too (the next word is a name).
 var otherVerbs = set("publish pull ack seek call reset move rename copy export cancel rollback sign verify attach-disk " +
-	"detach-disk invoke trigger send-command acknowledge")
+	"detach-disk invoke trigger send-command acknowledge retry approve")
 
 // gcloud flags that take no value (others with no = take the next word).
-var gcloudBools = set("quiet q async no-address preemptible enable-autoscaling no-enable-autoscaling enable-ip-alias " +
+var gcloudBools = set("quiet q async suppress-logs no-address preemptible enable-autoscaling no-enable-autoscaling enable-ip-alias " +
 	"no-enable-ip-alias no-boot-disk-auto-delete boot-disk-auto-delete can-ip-forward shielded-secure-boot " +
 	"shielded-vtpm shielded-integrity-monitoring no-shielded-secure-boot enable-display-device no-restart-on-failure " +
 	"restart-on-failure no-service-account no-scopes deletion-protection no-deletion-protection enable-bin-log " +
@@ -139,7 +140,11 @@ func valueFlag(name string) bool {
 		"network-tier", "address", "maintenance-policy", "subnetwork", "addresses", "purpose", "ip-version",
 		"workload-pool", "node-version", "image-type", "max-surge-upgrade", "max-unavailable-upgrade", "filter",
 		"limit", "page-size", "sort-by", "uri", "flatten", "trace-token", "min-instances", "max-instances",
-		"source", "runtime", "trigger-http", "entry-point", "port", "timeout", "concurrency", "set-env-vars":
+		"source", "runtime", "trigger-http", "entry-point", "port", "timeout", "concurrency", "set-env-vars",
+		// gcloud builds submit
+		"tag", "t", "pack", "config", "substitutions", "worker-pool", "worker-release", "default-buckets-behavior",
+		"gcs-log-dir", "gcs-source-staging-dir", "ignore-file", "polling-interval", "git-source-dir",
+		"git-source-revision", "revision", "dir", "vcpu-count":
 		return true
 	}
 	return false
@@ -215,6 +220,9 @@ func resourceKind(g gcloudArgs) (string, string) {
 	if stopWords[last] {
 		return "free", "it stops or removes something"
 	}
+	if p == "builds submit" {
+		return "priced", "" // build decides whether to ask: it reads the build config
+	}
 	if pricer(p) != nil {
 		var flags []string
 		for f := range g.flags {
@@ -233,6 +241,14 @@ func resourceKind(g gcloudArgs) (string, string) {
 			return "ask", "it reads flags from a file gcost doesn't interpret"
 		}
 		return "priced", ""
+	}
+	switch {
+	case p == "run deploy" && (g.has("source") || !g.has("image")):
+		return "ask", "`gcloud run deploy` from source builds it with Cloud Build and then deploys a Cloud Run service; gcost has no prices for the service, so it doesn't price the build either"
+	case p == "builds retry" || p == "builds triggers run":
+		return "ask", "`gcloud " + p + "` starts a build whose steps and machine gcost can't see"
+	case p == "builds approve":
+		return "ask", "`gcloud builds approve` lets a waiting build run, with steps and a machine gcost can't see"
 	}
 	for _, a := range askKinds {
 		if p == a {
@@ -256,7 +272,8 @@ type Resource struct {
 }
 
 // Where gcloud would run the command, from its flags or configuration.
-type Where struct{ Project, Zone, Region string }
+// Where is gcloud's configured project, zone and region, and its builds/timeout and builds/region.
+type Where struct{ Project, Zone, Region, BuildTimeout, BuildRegion string }
 
 type priceCtx struct {
 	g       gcloudArgs
@@ -331,6 +348,15 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 	}
 	kind, why := resourceKind(g)
 	p := strings.Join(g.path, " ")
+	if p == "builds submit" {
+		w.Region = g.flag("region")
+		if w.Region == "" {
+			w.Region = w.BuildRegion
+		}
+		e.build(g, rt, w, b)
+		b.finish()
+		return b
+	}
 	switch kind {
 	case "free":
 		b.Kind, b.Reason = "free", why

@@ -160,7 +160,8 @@ var tool = map[string]any{
 	"name": ToolName,
 	"description": "Estimate what a Google Cloud command (gcloud, gsutil or bq) will cost before running it, not only storage commands: " +
 		"storage copies, syncs, listings and deletes, BigQuery queries (from a free dry run), and commands that create billed " +
-		"resources (VMs, disks, GKE, Cloud SQL: $/hour while they run). Returns a line-item bill, expected and worst-case totals, " +
+		"resources (VMs, disks, GKE, Cloud SQL: $/hour while they run), and Cloud Build image builds (gcloud builds submit --tag or " +
+		"--pack, priced at the whole timeout; builds from a config still need the person). Returns a line-item bill, expected and worst-case totals, " +
 		"a confidence level, and what it can't know. " +
 		"Never runs the command and never lists a bucket. Ask the person before running anything whose estimate is above $1. " +
 		"It places a hold for the cost (`hold_id`), which counts toward the person's budget at once: run the command, then call " + ConfirmName +
