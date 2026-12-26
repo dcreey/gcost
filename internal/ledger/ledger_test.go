@@ -531,13 +531,25 @@ func TestLongLedgerReadsOnlyTheRecentWindow(t *testing.T) {
 	}
 	w.Flush()
 	f.Close()
-	all, err := l.ReadAll()
+	// Timed against reading the whole file on the same machine, best of 3 each, so a slow CI
+	// runner doesn't fail it but reading everything does.
+	best := func(read func() ([]Entry, error)) (es []Entry, d time.Duration, err error) {
+		for i := 0; i < 3; i++ {
+			t1 := time.Now()
+			if es, err = read(); err != nil {
+				return nil, 0, err
+			}
+			if took := time.Since(t1); i == 0 || took < d {
+				d = took
+			}
+		}
+		return es, d, nil
+	}
+	all, whole, err := best(l.ReadAll)
 	if err != nil || len(all) != n {
 		t.Fatalf("ReadAll: %d %v", len(all), err)
 	}
-	t1 := time.Now()
-	recent, err := l.Read()
-	took := time.Since(t1)
+	recent, took, err := best(l.Read)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,10 +566,10 @@ func TestLongLedgerReadsOnlyTheRecentWindow(t *testing.T) {
 			t.Errorf("%s: whole ledger %+v, recent window %+v", lim, a, r)
 		}
 	}
-	if took > 200*time.Millisecond {
-		t.Errorf("reading the recent window of a %d-entry ledger took %v", n, took)
+	if took > whole/4 {
+		t.Errorf("reading the recent window of a %d-entry ledger took %v; the whole file takes %v", n, took, whole)
 	}
-	t.Logf("%d entries, %d KB: Read returned %d in %v", n, func() int64 { st, _ := os.Stat(l.Path); return st.Size() >> 10 }(), len(recent), took)
+	t.Logf("%d entries, %d KB: Read returned %d in %v (the whole file: %v)", n, func() int64 { st, _ := os.Stat(l.Path); return st.Size() >> 10 }(), len(recent), took, whole)
 }
 
 // An id reused long after its first entry (new ids are checked only against the recent window)
