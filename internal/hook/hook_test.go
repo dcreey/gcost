@@ -100,7 +100,7 @@ func TestHook(t *testing.T) {
 	if out := runHook(t, "gcloud storage buckets describe gs://big"); out != "" {
 		t.Errorf("trivial command: %q", out)
 	}
-	if out := runHook(t, "gcloud storage buckets relocate gs://big --location=us"); !strings.Contains(out, "ask") {
+	if out := runHook(t, "gcloud storage batch-operations jobs create j --bucket=big --put-metadata=a=b"); !strings.Contains(out, "ask") {
 		t.Errorf("unestimated command must ask: %q", out)
 	}
 	t.Setenv("GCOST_MAX", "100")

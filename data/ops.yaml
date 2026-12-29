@@ -56,6 +56,7 @@
   "listPageSize": 1000,
   "minimumDays": {"STANDARD": 0, "NEARLINE": 30, "COLDLINE": 90, "ARCHIVE": 365, "DURABLE_REDUCED_AVAILABILITY": 0},
   "softDeleteDefaultDays": 7,
+  "bucketRelocationPerGiB": 0.04,
 
   "worstCase": {
     "_about": "gcost's own assumptions for the worst-case column, not Google's. Failed requests (4xx, 5xx) are not billed, but a request that succeeded and timed out on the client is retried and billed twice; gcloud retries up to 23 times.",
@@ -81,7 +82,9 @@
     {"id": "replication", "text": "Every write to a dual- or multi-region bucket pays inter-region replication per GiB ($0.02 in North America and Europe, $0.08 in Asia; turbo replication more).", "source": "pricing", "checked": "2026-12-24"},
     {"id": "free-tier", "text": "Always Free, per month, summed over us-west1, us-central1 and us-east1: 5 GB-months of Standard storage, 5,000 Class A and 50,000 Class B operations, 100 GB of egress from North America. gcost never subtracts it: it can't see what this month has already used.", "source": "pricing", "checked": "2026-12-24"},
     {"id": "monitoring", "text": "Cloud Storage publishes storage/v2/total_count and total_bytes per bucket (by class and live, noncurrent or soft-deleted), and api/request_count by method. Reading them costs nothing up to 1 million time series a month, then $0.50 per million.", "source": "monitoring-metrics", "checked": "2026-12-24"},
-    {"id": "catalog", "text": "Prices come from the Cloud Billing Catalog API, which is free to call.", "source": "catalog-api", "checked": "2026-12-24"}
+    {"id": "catalog", "text": "Prices come from the Cloud Billing Catalog API, which is free to call.", "source": "catalog-api", "checked": "2026-12-24"},
+    {"id": "bucket-relocation", "text": "Bucket relocation requires Storage Intelligence ($2.50 per million objects/month after 30-day trial) and charges $0.04 per GiB moved, inter-region data transfer (waived when source and configurable dual-region overlap), destination replication for dual/multi-region, 1 Class A operation per object moved (plus resync ops for objects updated mid-move), and temporary storage in both locations while moving. Retrieval and early-delete fees are not assessed.", "source": "pricing", "checked": "2026-12-29"},
+    {"id": "batch-operations", "text": "Storage Batch Operations requires Storage Intelligence ($2.50 per million objects/month after 30-day trial). Every transformation except deletion incurs both 1 Class A and 1 Class B operation per object (unless already in desired state); deletions incur no operation charges (soft-delete and early-delete storage still apply). Jobs including --dry-run may list buckets (1 Class A per 1,000 objects).", "source": "pricing", "checked": "2026-12-29"}
   ],
 
   "commands": {
@@ -97,6 +100,7 @@
     "cat":           "1 objects.get of a named object's metadata, then per object 1 objects.get; retrieval fee; internet egress",
     "objects update":"--storage-class: 1 objects.rewrite per object at the new class, retrieval at the old class, early delete of the old copy if young, a new minimum duration; other changes: 1 objects.patch per object",
     "buckets update":"1 buckets.patch; --default-storage-class changes only new objects",
+    "buckets relocate":"$0.04/GiB relocation fee, 1 Class A op per object moved, inter-region data transfer, destination replication if dual/multi-region, temporary dual-location storage, plus Storage Intelligence; no retrieval or early-delete fees",
     "restore":       "1 objects.restore per object at the Standard rate, plus 1 Class A Standard per 1,000 objects for bulk restores"
   }
 }

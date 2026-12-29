@@ -54,18 +54,23 @@ func TestFlags(t *testing.T) {
 
 func TestKinds(t *testing.T) {
 	cases := map[string]Kind{
-		"gcloud storage objects update gs://b/o --storage-class=COLDLINE":          Estimated,
-		"gcloud storage buckets update gs://b --default-storage-class=STANDARD":    Estimated,
-		"gcloud storage buckets describe gs://b":                                   Trivial,
-		"gcloud storage buckets create gs://b --location=us-central1":              Trivial,
-		"gcloud storage buckets add-iam-policy-binding gs://b --member=x --role=y": Trivial,
-		"gcloud storage sign-url gs://b/o":                                         Trivial,
-		"gcloud storage buckets relocate gs://b --location=us":                     NotEstimated,
-		"gcloud storage batch-operations jobs create j":                            NotEstimated,
-		"gcloud storage diagnose gs://b":                                           NotEstimated,
-		"gcloud storage frobnicate":                                                NotEstimated,
-		"gcloud compute instances list":                                            NotStorage,
-		"gcloud storage cp --help":                                                 Trivial,
+		"gcloud storage objects update gs://b/o --storage-class=COLDLINE":             Estimated,
+		"gcloud storage buckets update gs://b --default-storage-class=STANDARD":       Estimated,
+		"gcloud storage buckets describe gs://b":                                      Trivial,
+		"gcloud storage buckets create gs://b --location=us-central1":                 Trivial,
+		"gcloud storage buckets add-iam-policy-binding gs://b --member=x --role=y":    Trivial,
+		"gcloud storage sign-url gs://b/o":                                            Trivial,
+		"gcloud storage buckets relocate gs://b --location=us":                        Estimated,
+		"gcloud storage batch-operations jobs create j --bucket=b --put-metadata=a=b": NotEstimated,
+		"gcloud storage batch-operations jobs list":                                   Trivial,
+		"gcloud storage batch-operations jobs describe j":                             Trivial,
+		"gcloud storage batch-operations jobs cancel j":                               Trivial,
+		"gcloud storage batch-operations jobs delete j":                               Trivial,
+		"gcloud storage batch-operations bucket-operations list --job=j":              Trivial,
+		"gcloud storage diagnose gs://b":                                              NotEstimated,
+		"gcloud storage frobnicate":                                                   NotEstimated,
+		"gcloud compute instances list":                                               NotStorage,
+		"gcloud storage cp --help":                                                    Trivial,
 	}
 	for line, want := range cases {
 		if c := p(t, line); c.Kind != want {

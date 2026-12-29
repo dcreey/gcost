@@ -642,6 +642,157 @@ func (e *Estimator) bucketsUpdate(c *parse.Command) {
 	}
 }
 
+func (e *Estimator) bucketsRelocate(c *parse.Command) {
+	if c.Has("finalize") {
+		e.notEstimated("finalizing an in-progress bucket relocation writes a temporary lock and incurs extra Class A resync operations for objects modified since relocation started, which gcost can't count")
+		e.b.warn("Finalization locks bucket writes briefly and bills Class A operations for every object whose metadata or data changed while relocation was running.")
+		return
+	}
+	var bucketURL string
+	for _, u := range c.Args {
+		if parse.IsCloud(u) {
+			bucketURL = u
+			break
+		}
+	}
+	if bucketURL == "" {
+		e.notEstimated("buckets relocate needs a gs:// bucket URL")
+		return
+	}
+	sbk := e.bucket(bucketOf(bucketURL))
+	if c.Has("dry-run") {
+		e.b.add(Line{What: "Bucket relocation dry run (validates compatibility, moves no data)", Count: 1, Unit: "operations", Note: "free; validates without moving objects", Rule: "bucket-relocation", Source: e.O.URL("bucket-relocation")})
+		e.b.assume("--dry-run checks relocation compatibility without moving any objects.")
+		return
+	}
+	dstName := c.Flag("location")
+	if dstName == "" {
+		dstName = "us"
+		e.b.assume("No --location given: `gcloud storage buckets relocate` defaults to the `us` multi-region.")
+	}
+	dstType := ""
+	placement := c.Flag("placement")
+	if placement != "" {
+		dstType = "dual-region"
+	}
+	dstLoc := pricing.ParseLocation(dstName, dstType)
+	dbk := *sbk
+	dbk.Location = dstLoc
+	dbk.LocationKnown = true
+
+	known := e.counts(sbk)
+	var n, worstN, bytes, worstB float64
+	if known {
+		n, worstN = float64(sbk.Objects), float64(sbk.Objects)
+		if sbk.Bytes >= 0 {
+			bytes, worstB = float64(sbk.Bytes), float64(sbk.Bytes)
+		} else {
+			worstB = float64(e.Ov.AssumeMaxBytes)
+		}
+	} else {
+		worstN, worstB = float64(e.Ov.AssumeMaxObjects), float64(e.Ov.AssumeMaxBytes)
+	}
+
+	if e.O.BucketRelocationPerGiB > 0 {
+		reloc := pricing.Rate{
+			Description: "Cloud Storage bucket relocation fee ($0.04/GiB moved)",
+			Unit:        "GiBy",
+			Price:       e.O.BucketRelocationPerGiB,
+		}
+		e.dataLine(Line{What: "Bucket relocation fee ($0.04/GiB)", Rule: "bucket-relocation"}, reloc, nil, gib(bytes), gib(worstB))
+	}
+	e.opLine(Line{What: "Relocate objects (1 Class A per object moved)", Rule: "bucket-relocation"},
+		"storage.objects.rewrite", &dbk, sbk.Class, n, worstN, true)
+
+	// Inter-region data transfer is waived when source and a configurable dual-region overlap.
+	overlap := false
+	if placement != "" && sbk.Location.Type == "region" {
+		for _, r := range strings.Split(placement, ",") {
+			if strings.EqualFold(strings.TrimSpace(r), sbk.Location.Name) {
+				overlap = true
+				break
+			}
+		}
+	}
+	if overlap {
+		e.b.assume(fmt.Sprintf("No inter-region data transfer fee: source region %s overlaps with --placement=%s.", sbk.Location.Name, placement))
+	} else {
+		tr, err := e.P.Transfer(sbk.Location, dbk.Location)
+		e.dataLine(Line{What: "Transfer " + sbk.Location.Name + " to " + dbk.Location.Name, Rule: "egress-inter-region"}, tr, err, gib(bytes), gib(worstB))
+	}
+
+	rep, err := e.P.Replication(dbk.Location, dbk.Turbo)
+	e.dataLine(Line{What: "Replication into " + dbk.Location.Type + " " + dbk.Location.Name, Rule: "replication"}, rep, err, gib(bytes), gib(worstB))
+	e.monthly(&dbk, sbk.Class, bytes)
+
+	e.b.warn("During bucket relocation, data storage is billed in BOTH the source and destination locations until the move completes.")
+	if sbk.Class == "NEARLINE" || sbk.Class == "COLDLINE" || sbk.Class == "ARCHIVE" {
+		e.b.warn(fmt.Sprintf("Relocating a %s bucket bills 1 Class A operation per object at the %s rate (up to 10-20x Standard), though cold-class retrieval and early-delete fees are NOT assessed.",
+			strings.ToLower(sbk.Class), strings.ToLower(sbk.Class)))
+	}
+	e.b.NotEstimated = append(e.b.NotEstimated,
+		"Storage Intelligence subscription ($2.50 per million objects/month after 30-day trial, required for bucket relocation)",
+		"Temporary dual-location storage while relocation runs, and extra Class A resync operations for objects modified during relocation")
+	e.b.assume("Per Google Cloud Storage bucket relocation pricing, cold-class data retrieval fees and early-delete charges are NOT assessed during relocation (unlike copying and deleting objects with mv).")
+}
+
+// batchOperations populates structured warnings and exact pricing caveats on a not-estimated bill
+// for `gcloud storage batch-operations jobs create` (and other unpriced batch-operations commands).
+func (e *Estimator) batchOperations(b *Bill, c *parse.Command) {
+	var scope []string
+	if v := c.Flag("bucket"); v != "" {
+		scope = append(scope, "bucket "+v)
+	}
+	if v := c.Flag("bucket-list"); v != "" {
+		scope = append(scope, "buckets "+v)
+	}
+	if v := c.Flag("manifest-location"); v != "" {
+		scope = append(scope, "manifest "+v)
+	}
+	if v := c.Flag("included-object-prefixes"); v != "" {
+		scope = append(scope, "prefixes "+v)
+	}
+	if len(scope) > 0 {
+		b.Reason = "Storage Batch Operations over " + strings.Join(scope, ", ") + "; gcost can't count the matching objects or price Storage Intelligence"
+	}
+
+	b.warn("Storage Batch Operations requires Storage Intelligence ($2.50 per million objects/month after the 30-day trial, with a 30-day early termination fee).")
+	if c.Has("dry-run") {
+		b.warn("--dry-run validates the batch job without transforming objects, but Google states dry-run jobs may still list bucket contents (1 Class A operation per 1,000 objects at the bucket's class).")
+	} else {
+		b.warn("Batch jobs may list bucket contents (1 Class A operation per 1,000 objects at the bucket's default class; Archive listing costs 10x Standard).")
+	}
+
+	var actions []string
+	if c.Has("delete-object") {
+		actions = append(actions, "delete-object")
+		b.warn("--delete-object: deletions incur no operation charges, but soft-delete storage and early-delete fees (30/90/365 days for Nearline/Coldline/Archive) still apply.")
+	}
+	transforms := []string{"put-metadata", "rewrite-object", "put-object-hold", "update-object-custom-contexts", "clear-object-custom-contexts"}
+	var activeTransforms []string
+	for _, flag := range transforms {
+		if c.Flag(flag) != "" {
+			activeTransforms = append(activeTransforms, "--"+flag)
+		}
+	}
+	if c.Has("clear-all-object-custom-contexts") {
+		activeTransforms = append(activeTransforms, "--clear-all-object-custom-contexts")
+	}
+	if len(activeTransforms) > 0 {
+		actions = append(actions, activeTransforms...)
+		b.warn(fmt.Sprintf("%s: every transformed object incurs BOTH 1 Class A AND 1 Class B operation at the object's storage class (unless already in the desired end state).", strings.Join(activeTransforms, ", ")))
+		if c.Flag("rewrite-object") != "" {
+			b.warn("--rewrite-object on Nearline/Coldline/Archive objects can also trigger retrieval fees, early-delete charges, and a new minimum storage duration.")
+		}
+	}
+	if len(actions) == 0 && !c.Has("dry-run") {
+		b.warn("Every non-delete batch transformation incurs BOTH 1 Class A AND 1 Class B operation per object at the object's storage class (deletes are free as ops, but soft-delete and early-delete still apply).")
+	}
+	b.NotEstimated = append(b.NotEstimated,
+		"Storage Intelligence subscription ($2.50 per million objects/month)",
+		"Per-object Class A/B operations and bucket listing pages for the batch job (see https://cloud.google.com/storage/pricing)")
+}
+
 func (e *Estimator) restore(c *parse.Command) {
 	for _, u := range c.Args {
 		if !parse.IsCloud(u) {

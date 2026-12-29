@@ -47,7 +47,7 @@ gcost estimate bq query 'SELECT ...'      # only show the price, never run it
 gcost spend                               # what your commands have cost so far
 ```
 
-The examples use storage and BigQuery. gcost also prices creating machines, disks, clusters and databases, and building images. If it doesn't know what something costs, it says so.
+The examples use storage and BigQuery. gcost also prices creating machines (including GPUs), disks, clusters, databases (Cloud SQL, Memorystore for Redis, Cloud Spanner), and building images across major US, Europe and Asia regions. If it doesn't know what something costs, it says so.
 
 [Everything it can price →](docs/commands.md)
 

@@ -167,7 +167,7 @@ func TestMaxCostAbortsWithItsOwnCode(t *testing.T) {
 }
 
 func TestNotEstimatedNeedsYes(t *testing.T) {
-	code, _, errs := runCLI("--max-cost", "5", "--offline", "storage", "buckets", "relocate", "gs://b", "--location=us")
+	code, _, errs := runCLI("--max-cost", "5", "--offline", "storage", "batch-operations", "jobs", "create", "j", "--bucket=b", "--put-metadata=a=b")
 	if code != exitNotEstimated || !strings.Contains(errs, "NOT ESTIMATED") {
 		t.Fatalf("code %d: %s", code, errs)
 	}
@@ -342,7 +342,7 @@ func TestDeclinedPromptIsRecordedButNotSpent(t *testing.T) {
 func TestUnknownCostIsCounted(t *testing.T) {
 	fakeGcloud(t, 0)
 	t.Setenv("GCOST_UNKNOWN_COST", "")
-	code, _, errs := runCLI("--yes", "--offline", "storage", "buckets", "relocate", "gs://b", "--location=us")
+	code, _, errs := runCLI("--yes", "--offline", "storage", "batch-operations", "jobs", "create", "j", "--bucket=b", "--put-metadata=a=b")
 	if code != 0 || !strings.Contains(errs, "counts as $0.1000 (GCOST_UNKNOWN_COST)") {
 		t.Fatalf("%d %s", code, errs)
 	}

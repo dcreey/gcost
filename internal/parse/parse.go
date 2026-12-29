@@ -46,32 +46,37 @@ func (c *Command) String() string {
 var estimated = map[string]bool{
 	"cp": true, "mv": true, "rsync": true, "ls": true, "du": true, "rm": true, "cat": true, "restore": true,
 	"objects update": true, "objects list": true, "objects compose": true, "objects rewrite": true,
-	"buckets update": true, "buckets list": true,
+	"buckets update": true, "buckets list": true, "buckets relocate": true,
 }
 
 var trivial = map[string]string{
-	"buckets create":                    "creates one bucket (1 Class A operation)",
-	"buckets describe":                  "reads one bucket's metadata (1 Class B operation)",
-	"buckets delete":                    "deletes an empty bucket (free)",
-	"buckets get-iam-policy":            "1 Class B operation",
-	"buckets set-iam-policy":            "1 Class A operation",
-	"buckets add-iam-policy-binding":    "a get and a set (1 Class B, 1 Class A)",
-	"buckets remove-iam-policy-binding": "a get and a set (1 Class B, 1 Class A)",
-	"buckets notifications":             "a few notification operations",
-	"objects describe":                  "reads one object's metadata (1 Class B operation)",
-	"objects get-iam-policy":            "1 Class B operation",
-	"objects set-iam-policy":            "1 Class A operation",
-	"hmac":                              "HMAC key management (a few operations)",
-	"sign-url":                          "signs a URL locally (no operations)",
-	"service-agent":                     "reads the project's service agent (1 operation)",
-	"folders":                           "folder management (a few operations; listing folders is Class A)",
-	"managed-folders":                   "managed folder management (a few operations)",
-	"hash":                              "hashes local files (free; a cloud URL reads metadata, 1 Class B each)",
+	"buckets create":                              "creates one bucket (1 Class A operation)",
+	"buckets describe":                            "reads one bucket's metadata (1 Class B operation)",
+	"buckets delete":                              "deletes an empty bucket (free)",
+	"buckets get-iam-policy":                      "1 Class B operation",
+	"buckets set-iam-policy":                      "1 Class A operation",
+	"buckets add-iam-policy-binding":              "a get and a set (1 Class B, 1 Class A)",
+	"buckets remove-iam-policy-binding":           "a get and a set (1 Class B, 1 Class A)",
+	"buckets notifications":                       "a few notification operations",
+	"objects describe":                            "reads one object's metadata (1 Class B operation)",
+	"objects get-iam-policy":                      "1 Class B operation",
+	"objects set-iam-policy":                      "1 Class A operation",
+	"hmac":                                        "HMAC key management (a few operations)",
+	"sign-url":                                    "signs a URL locally (no operations)",
+	"service-agent":                               "reads the project's service agent (1 operation)",
+	"folders":                                     "folder management (a few operations; listing folders is Class A)",
+	"managed-folders":                             "managed folder management (a few operations)",
+	"hash":                                        "hashes local files (free; a cloud URL reads metadata, 1 Class B each)",
+	"batch-operations jobs list":                  "lists batch operation jobs (metadata only)",
+	"batch-operations jobs describe":              "reads one batch operation job's status (metadata only)",
+	"batch-operations jobs cancel":                "cancels a running batch operation job (control-plane only)",
+	"batch-operations jobs delete":                "deletes a batch operation job record (control-plane only)",
+	"batch-operations bucket-operations list":     "lists per-bucket batch operations (metadata only)",
+	"batch-operations bucket-operations describe": "reads one per-bucket batch operation's status (metadata only)",
 }
 
 var notEstimated = map[string]string{
-	"buckets relocate":        "moves every object in the bucket to a new location; can cost a lot and gcost doesn't price it yet",
-	"batch-operations":        "runs a job over many objects; gcost doesn't price batch jobs",
+	"batch-operations":        "runs a managed batch job over many objects; gcost can't count the matching objects or price Storage Intelligence",
 	"diagnose":                "uploads and downloads test objects; gcost doesn't price it",
 	"insights":                "Storage Insights (inventory reports are billed per object listed)",
 	"intelligence-configs":    "Storage Intelligence is billed per bucket and object; gcost doesn't price it",
@@ -94,6 +99,7 @@ var boolFlags = map[string]bool{
 	"preserve-acl": true, "override-unlocked-retention": true, "enable-autoclass": true, "versioning": true,
 	"requester-pays": true, "uniform-bucket-level-access": true, "public-access-prevention": true,
 	"default-event-based-hold": true, "lock-retention-period": true, "raw": true,
+	"finalize": true, "delete-object": true, "clear-all-object-custom-contexts": true,
 }
 
 // Long flags known to take a value. A long flag in neither list is unclear when a plain word
@@ -109,7 +115,10 @@ func init() {
 		exclude-name-pattern-file retention-period default-storage-class placement soft-delete-duration
 		recovery-point-objective rpo lifecycle-file cors-file labels-file update-labels remove-labels
 		web-main-page-suffix web-error-page log-bucket log-object-prefix default-encryption-key retain-until
-		retention-mode metadata-file destination source-generation daisy-chain-file storage-class-sync`) {
+		retention-mode metadata-file destination source-generation daisy-chain-file storage-class-sync
+		destination-kms-key-name operation ttl bucket bucket-list manifest-location included-object-prefixes
+		put-metadata rewrite-object put-object-hold update-object-custom-contexts clear-object-custom-contexts
+		log-actions log-action-states description target-project insights-dataset-config bucket-filters`) {
 		valueFlags[f] = true
 	}
 }
@@ -191,6 +200,13 @@ cmd:
 			if i < len(argv) && !strings.HasPrefix(argv[i], "-") {
 				i++ // sub-subcommand
 			}
+		}
+	} else if c.Name == "batch-operations" && i < len(argv) && !strings.HasPrefix(argv[i], "-") {
+		c.Name += " " + argv[i]
+		i++
+		if i < len(argv) && !strings.HasPrefix(argv[i], "-") {
+			c.Name += " " + argv[i]
+			i++
 		}
 	}
 	shorts := shortFlags[c.Name]

@@ -101,8 +101,8 @@ func TestBQUnknowns(t *testing.T) {
 		t.Fatalf("0 bytes: %s %v", b.Kind, b.Expected)
 	}
 	// A location gcost has no price for: asks.
-	f = &facts.Fake{DryRuns: map[string]*facts.DryRun{"SELECT * FROM t": {Bytes: 5e9, Tables: 1, Location: "asia-northeast1"}}}
-	if b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", "SELECT * FROM t"}, bqTable(t)); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "asia-northeast1") {
+	f = &facts.Fake{DryRuns: map[string]*facts.DryRun{"SELECT * FROM t": {Bytes: 5e9, Tables: 1, Statement: "SELECT", Location: "me-central2"}}}
+	if b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", "SELECT * FROM t"}, bqTable(t)); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "me-central2") {
 		t.Fatalf("%s %s", b.Kind, b.Reason)
 	}
 	// A shell variable in the query (the hook sees the line before the shell expands it).
@@ -112,6 +112,29 @@ func TestBQUnknowns(t *testing.T) {
 	// A scheduled query: asks.
 	if b := bq(t, &facts.Fake{}, "bq query --schedule=every_24_hours SELECT"); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "scheduled") {
 		t.Fatalf("%s %s", b.Kind, b.Reason)
+	}
+}
+
+// Multi-region BigQuery on-demand pricing: EU, Europe, and Asia regions use their region-specific
+// rates from data/rates.json, while unpriced regions ask.
+func TestBQMultiRegion(t *testing.T) {
+	q := "SELECT * FROM ds.t"
+	for loc, perTiB := range map[string]float64{
+		"EU":              6.25,
+		"europe-west1":    7.50,
+		"asia-northeast1": 7.50,
+		"asia-southeast1": 8.4375,
+	} {
+		f := &facts.Fake{DryRuns: map[string]*facts.DryRun{q: {Bytes: 1 << 40, Tables: 1, Statement: "SELECT", Project: "p", Location: loc}}}
+		b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", "--location=" + loc, q}, bqTable(t))
+		if b.Kind != "estimated" || math.Abs(b.Expected-perTiB) > 1e-9 {
+			t.Errorf("%s: kind=%s expected=%v want=%v (%s)", loc, b.Kind, b.Expected, perTiB, b.Reason)
+		}
+	}
+	// bq load cites the requested location's active logical storage rate.
+	b := (&Estimator{}).BigQuery(strings.Fields("bq load --location=europe-west1 ds.t ./a.csv"), bqTable(t))
+	if b.Kind != "not-estimated" || !strings.Contains(b.Reason, "europe-west1") {
+		t.Errorf("load in europe-west1: %s %s", b.Kind, b.Reason)
 	}
 }
 

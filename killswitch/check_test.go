@@ -96,10 +96,16 @@ func TestMonitoringErrorsTriggerNothing(t *testing.T) {
 }
 
 func TestMachineHour(t *testing.T) {
+	euCore, ok1 := regional("gce.e2.core", "europe-west1")
+	euRAM, ok2 := regional("gce.e2.ram", "europe-west1")
+	if !ok1 || !ok2 {
+		t.Fatal("missing europe-west1 e2 rates")
+	}
 	for mt, want := range map[string]float64{
-		// us-central1: the table's own rates; elsewhere (or no zone): × the margin.
+		// us-central1 and europe-west1: the table's own verified rates; unpriced region (or no zone): us-central1 × margin.
 		"e2-standard-4 us-central1":                             4*0.021811 + 16*0.002923,
-		"e2-standard-4 europe-west1":                            (4*0.021811 + 16*0.002923) * 1.4,
+		"e2-standard-4 europe-west1":                            4*euCore + 16*euRAM,
+		"e2-standard-4 southamerica-east1":                      (4*0.021811 + 16*0.002923) * 1.4,
 		"n1-standard-2 ":                                        (2*0.031611 + 7.5*0.004237) * 1.4,
 		"n2-custom-8-32768 us-central1":                         (8*0.031611 + 32*0.004237) * 1.4, // custom: always the margin
 		"zones/us-central1-a/machineTypes/e2-micro us-central1": 0.008376,

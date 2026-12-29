@@ -225,7 +225,7 @@ func Estimate(argv []string, f Flags, src facts.Source) (*estimate.Bill, *parse.
 	e := estimate.New(p, o, src, f.Ov)
 	e.Now = ledger.Clock() // GCOST_NOW in the integration tests, else the time now
 	b := e.Estimate(cmd)
-	if cache != nil && (cmd.Name == "buckets update" || cmd.Name == "buckets create" || cmd.Name == "buckets delete") {
+	if cache != nil && (cmd.Name == "buckets update" || cmd.Name == "buckets create" || cmd.Name == "buckets delete" || cmd.Name == "buckets relocate") {
 		// The bucket is about to change: don't price the next command from its old settings.
 		for _, bk := range strings.Split(BucketsIn(cmd.Args), ",") {
 			if bk != "" {
@@ -292,15 +292,18 @@ func estimateResource(argv []string, f Flags) (*estimate.Bill, *parse.Command, e
 	if err != nil {
 		return nil, nil, err
 	}
-	core, compute, builds := facts.ReadGcloudSection("core"), facts.ReadGcloudSection("compute"), facts.ReadGcloudSection("builds")
+	core, compute, builds, redis := facts.ReadGcloudSection("core"), facts.ReadGcloudSection("compute"), facts.ReadGcloudSection("builds"), facts.ReadGcloudSection("redis")
 	// gcloud's CLOUDSDK_BUILDS_* variables override its properties files.
 	for _, k := range []string{"timeout", "region"} {
 		if v := os.Getenv("CLOUDSDK_BUILDS_" + strings.ToUpper(k)); v != "" {
 			builds[k] = v
 		}
 	}
+	if v := os.Getenv("CLOUDSDK_REDIS_REGION"); v != "" {
+		redis["region"] = v
+	}
 	return e.Resource(argv, rt, estimate.Where{Project: core["project"], Zone: compute["zone"], Region: compute["region"],
-		BuildTimeout: builds["timeout"], BuildRegion: builds["region"]}), nil, nil
+		BuildTimeout: builds["timeout"], BuildRegion: builds["region"], RedisRegion: redis["region"]}), nil, nil
 }
 
 // Running is what the ledger records as left running, or ended, by the command (nil if neither).

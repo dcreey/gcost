@@ -41,9 +41,13 @@ func TestResourceKinds(t *testing.T) {
 		"gcloud container clusters get-credentials c": "free", "gcloud compute ssh vm": "free", "gcloud services enable x": "free",
 		"gcloud compute instances stop vm": "free", "gcloud beta compute instances list": "free",
 		"gcloud compute instances create vm --machine-type=n2-standard-8": "priced", "gcloud alpha compute disks create d --size=10GB": "priced",
-		"gcloud sql instances create db --tier=db-custom-1-3840": "priced", "gcloud container clusters create-auto c": "priced",
-		"gcloud compute instances delete vm": "ends", "gcloud sql instances delete db": "ends",
-		"gcloud compute instances start vm": "ask", "gcloud run deploy svc --image x": "ask", "gcloud redis instances create r": "ask",
+		"gcloud compute instance-templates create t --machine-type=n1-standard-4": "priced",
+		"gcloud sql instances create db --tier=db-custom-1-3840":                  "priced", "gcloud container clusters create-auto c": "priced",
+		"gcloud redis instances create r --size=5 --region=us-central1":              "priced",
+		"gcloud spanner instances create sp --config=regional-us-central1 --nodes=1": "priced",
+		"gcloud compute instances delete vm":                                         "ends", "gcloud sql instances delete db": "ends",
+		"gcloud redis instances delete r": "ends", "gcloud spanner instances delete sp": "ends",
+		"gcloud compute instances start vm": "ask", "gcloud run deploy svc --image x": "ask",
 		"gcloud compute routers create r": "ask", "gcloud functions deploy f": "ask", "gcloud dataproc clusters create d": "ask",
 		"gcloud compute instances create vm --weird-flag value": "ask", "gcloud compute instances create --flags-file=f.yaml": "ask",
 		"gcloud pubsub topics publish t --message hi": "unpriced", "gcloud compute instances add-tags vm --tags x": "unpriced",
@@ -124,9 +128,17 @@ func TestVMArithmetic(t *testing.T) {
 			t.Errorf("%q: %s", l, b.Kind)
 		}
 	}
-	// A region gcost has no rates for asks.
-	if b := res(t, rt, "gcloud compute instances create a --zone=europe-west4-a --machine-type=n2-standard-2"); b.Kind != "not-estimated" {
-		t.Errorf("europe: %s", b.Kind)
+	// A verified European region (europe-west4) is priced at its own region-specific rate.
+	eu := res(t, rt, "gcloud compute instances create a --zone=europe-west4-a --machine-type=n2-standard-2 --no-address")
+	euCore, _ := rt.Get("gce.n2.core", "europe-west4")
+	euRAM, _ := rt.Get("gce.n2.ram", "europe-west4")
+	euDisk, _ := rt.Get("gce.pd-ssd", "europe-west4")
+	if eu.Kind != "estimated" || math.Abs(eu.Resource.Rate-(2*euCore.Price+8*euRAM.Price+10*euDisk.Price)) > 1e-9 {
+		t.Errorf("europe-west4: %s %+v %s", eu.Kind, eu.Resource, eu.Reason)
+	}
+	// A region gcost has no rates for still asks (never guesses $0 or us-central1).
+	if b := res(t, rt, "gcloud compute instances create a --zone=me-central2-a --machine-type=n2-standard-2"); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "me-central2") {
+		t.Errorf("unpriced region: %s %s", b.Kind, b.Reason)
 	}
 	// Custom types use the custom rates.
 	b = res(t, rt, "gcloud compute instances create a --zone=us-central1-a --machine-type=n2-custom-2-4096 --boot-disk-type=pd-standard --no-address")
@@ -266,6 +278,191 @@ func TestRunAndDeployGroups(t *testing.T) {
 	} {
 		if k := ResourceKind(strings.Fields(l)); k != want {
 			t.Errorf("%s: %s, want %s", l, k, want)
+		}
+	}
+}
+
+// Multi-region rate resolution across US, Europe, and Asia via --zone, --region, and --location,
+// and fail-closed asking when a region isn't in data/rates.json.
+func TestMultiRegionResources(t *testing.T) {
+	rt := bqTable(t)
+	// Same VM in us-central1 vs europe-west2 vs asia-northeast1 must use distinct regional rates.
+	us := res(t, rt, "gcloud compute instances create v --zone=us-central1-a --machine-type=e2-standard-4 --no-address")
+	uk := res(t, rt, "gcloud compute instances create v --zone=europe-west2-b --machine-type=e2-standard-4 --no-address")
+	jp := res(t, rt, "gcloud compute instances create v --zone=asia-northeast1-a --machine-type=e2-standard-4 --no-address")
+	for name, b := range map[string]*Bill{"us": us, "uk": uk, "jp": jp} {
+		if b.Kind != "estimated" {
+			t.Fatalf("%s: %s %s", name, b.Kind, b.Reason)
+		}
+	}
+	if uk.Resource.Rate <= us.Resource.Rate || jp.Resource.Rate <= us.Resource.Rate {
+		t.Errorf("expected regional differentiation: us=%v uk=%v jp=%v", us.Resource.Rate, uk.Resource.Rate, jp.Resource.Rate)
+	}
+	// Cloud SQL in europe-west1 and asia-southeast1.
+	sqlEU := res(t, rt, "gcloud sql instances create db --region=europe-west1 --tier=db-custom-2-7680")
+	sqlSG := res(t, rt, "gcloud sql instances create db --region=asia-southeast1 --tier=db-custom-2-7680")
+	if sqlEU.Kind != "estimated" || sqlSG.Kind != "estimated" || sqlSG.Resource.Rate <= sqlEU.Resource.Rate {
+		t.Errorf("sql multi-region: eu=%s/%v sg=%s/%v", sqlEU.Kind, sqlEU.Resource, sqlSG.Kind, sqlSG.Resource)
+	}
+	// Disk in asia-northeast1 via --zone.
+	diskJP := res(t, rt, "gcloud compute disks create d --zone=asia-northeast1-a --size=100GB --type=pd-balanced")
+	rJP, _ := rt.Get("gce.pd-balanced", "asia-northeast1")
+	if diskJP.Kind != "estimated" || math.Abs(diskJP.Resource.Rate-100*rJP.Price) > 1e-9 {
+		t.Errorf("disk jp: %s %v", diskJP.Kind, diskJP.Resource)
+	}
+	// Unpriced region fails closed for every service.
+	for _, cmd := range []string{
+		"gcloud compute disks create d --zone=southamerica-west1-a --size=100GB",
+		"gcloud sql instances create db --region=me-central2 --tier=db-custom-2-7680",
+		"gcloud redis instances create r --region=me-central2 --size=5",
+		"gcloud spanner instances create sp --config=regional-me-central2 --nodes=1",
+	} {
+		if b := res(t, rt, cmd); b.Kind != "not-estimated" {
+			t.Errorf("unpriced region %q: got %s", cmd, b.Kind)
+		}
+	}
+}
+
+// Compute Engine & GKE GPU accelerators (--accelerator=type=...,count=...) and instance templates.
+func TestGPUAccelerators(t *testing.T) {
+	rt := bqTable(t)
+	// 1 VM with 2 × NVIDIA T4 in us-central1 ($0.35/hr each).
+	b := res(t, rt, "gcloud compute instances create gpu-vm --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-t4,count=2 --no-address")
+	baseVM := 4*rate(t, rt, "gce.n1.core") + 15*rate(t, rt, "gce.n1.ram") + 10*rate(t, rt, "gce.pd-ssd")
+	want := baseVM + 2*0.35
+	if b.Kind != "estimated" || math.Abs(b.Resource.Rate-want) > 1e-9 {
+		t.Fatalf("T4 VM: kind=%s rate=%v want=%v reason=%s", b.Kind, b.Resource, want, b.Reason)
+	}
+	// Default count=1, full acceleratorType URL, and regional price in asia-northeast1 ($0.37/hr).
+	bJP := res(t, rt, "gcloud compute instances create gpu-jp --zone=asia-northeast1-a --machine-type=n1-standard-4 --accelerator=type=zones/asia-northeast1-a/acceleratorTypes/nvidia-tesla-t4 --no-address")
+	jpCore, _ := rt.Get("gce.n1.core", "asia-northeast1")
+	jpRAM, _ := rt.Get("gce.n1.ram", "asia-northeast1")
+	jpDisk, _ := rt.Get("gce.pd-ssd", "asia-northeast1")
+	wantJP := 4*jpCore.Price + 15*jpRAM.Price + 10*jpDisk.Price + 0.37
+	if bJP.Kind != "estimated" || math.Abs(bJP.Resource.Rate-wantJP) > 1e-9 {
+		t.Fatalf("T4 JP: kind=%s rate=%v want=%v reason=%s", bJP.Kind, bJP.Resource, wantJP, bJP.Reason)
+	}
+	// V100 in us-central1 ($2.48/hr), multiplied by 2 VMs.
+	bV100 := res(t, rt, "gcloud compute instances create g1 g2 --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-v100,count=1 --no-address")
+	if bV100.Kind != "estimated" || math.Abs(bV100.Resource.Rate-2*(baseVM+2.48)) > 1e-9 {
+		t.Fatalf("V100 2 VMs: kind=%s rate=%v reason=%s", bV100.Kind, bV100.Resource, bV100.Reason)
+	}
+	// GKE GPU node pool with autoscaling: GPU count scales with both expected and max nodes.
+	np := res(t, rt, "gcloud container node-pools create gpus --cluster=c1 --region=us-central1 --num-nodes=1 --enable-autoscaling --max-nodes=3 --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-t4,count=2")
+	nodeNoGPU := 4*rate(t, rt, "gce.n1.core") + 15*rate(t, rt, "gce.n1.ram") + 100*rate(t, rt, "gce.pd-balanced")
+	if np.Kind != "estimated" || math.Abs(np.Resource.Rate-3*(nodeNoGPU+2*0.35)) > 1e-9 || math.Abs(np.Resource.WorstRate-9*(nodeNoGPU+2*0.35)) > 1e-9 {
+		t.Fatalf("GKE GPU pool: kind=%s res=%+v reason=%s", np.Kind, np.Resource, np.Reason)
+	}
+	// Instance template: free to create (Expected=0, Resource=nil), shows per-VM rate including GPU.
+	tmpl := res(t, rt, "gcloud compute instance-templates create gpu-tmpl --region=us-central1 --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-t4,count=1 --no-address")
+	if tmpl.Kind != "estimated" || tmpl.Expected != 0 || tmpl.Resource != nil || !strings.Contains(tmpl.Running, Money(baseVM+0.35)+"/hour") {
+		t.Fatalf("instance template: kind=%s exp=%v res=%+v running=%q", tmpl.Kind, tmpl.Expected, tmpl.Resource, tmpl.Running)
+	}
+	// Fail-closed: unpriced GPU model (L4), V100 in a region without V100 (europe-west2), bad flag.
+	for _, cmd := range []string{
+		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-l4,count=1",
+		"gcloud compute instances create a --zone=europe-west2-a --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-v100,count=1",
+		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=count=2",
+		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-t4,count=1.5",
+		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-t4,mystery=1",
+	} {
+		if bf := res(t, rt, cmd); bf.Kind != "not-estimated" {
+			t.Errorf("GPU fail-closed %q: got %s", cmd, bf.Kind)
+		}
+	}
+}
+
+// Memorystore for Redis: basic & standard tiers, M1..M5 capacity tiers, multi-region, and delete key match.
+func TestRedisInstances(t *testing.T) {
+	rt := bqTable(t)
+	cases := []struct {
+		cmd  string
+		want float64 // $/hour
+	}{
+		{"gcloud redis instances create r1 --region=us-central1", 1 * 0.049},                                // default: basic 1 GiB (M1)
+		{"gcloud redis instances create r2 --region=us-central1 --size=4 --tier=basic", 4 * 0.049},          // M1 (1-4 GiB)
+		{"gcloud redis instances create r3 --region=us-central1 --size=8 --tier=standard", 8 * 0.054},       // M2 (5-10 GiB)
+		{"gcloud redis instances create r4 --region=us-central1 --size=20 --tier=standard", 20 * 0.046},     // M3 (11-35 GiB)
+		{"gcloud redis instances create r5 --region=us-central1 --size=50 --tier=basic", 50 * 0.019},        // M4 (36-100 GiB)
+		{"gcloud redis instances create r6 --region=us-central1 --size=150 --tier=standard", 150 * 0.030},   // M5 (>100 GiB)
+		{"gcloud redis instances create r7 --region=europe-west1 --size=2 --tier=basic", 2 * 0.051},         // Europe rate
+		{"gcloud redis instances create r8 --region=asia-northeast1 --size=20 --tier=standard", 20 * 0.063}, // Tokyo rate
+	}
+	for _, tc := range cases {
+		b := res(t, rt, tc.cmd)
+		if b.Kind != "estimated" || math.Abs(b.Resource.Rate-tc.want) > 1e-9 {
+			t.Errorf("%s: kind=%s rate=%v want=%v reason=%s", tc.cmd, b.Kind, b.Resource, tc.want, b.Reason)
+		}
+	}
+	// Configured redis/region works and delete key matches create key.
+	e := &Estimator{}
+	w := Where{Project: "p", RedisRegion: "europe-west1"}
+	cr := e.Resource(strings.Fields("gcloud redis instances create cache1 --size=5 --tier=standard"), rt, w)
+	dl := e.Resource(strings.Fields("gcloud redis instances delete cache1"), rt, w)
+	if cr.Kind != "estimated" || dl.Kind != "estimated" || cr.Resource.Names[0] != "redis|p|europe-west1|cache1" || cr.Resource.Names[0] != dl.Resource.Ends[0] {
+		t.Fatalf("redis keys: create=%+v delete=%+v", cr.Resource, dl.Resource)
+	}
+	// Fail-closed: no region, read replicas, bad tier, bad size.
+	for _, cmd := range []string{
+		"gcloud redis instances create r --size=5",
+		"gcloud redis instances create r --region=us-central1 --size=10 --tier=standard --replica-count=2",
+		"gcloud redis instances create r --region=us-central1 --size=10 --tier=standard --read-replicas-mode=read-replicas-enabled",
+		"gcloud redis instances create r --region=us-central1 --size=5 --tier=enterprise",
+		"gcloud redis instances create r --region=us-central1 --size=500",
+	} {
+		if bf := (&Estimator{}).Resource(strings.Fields(cmd), rt, Where{Project: "p"}); bf.Kind != "not-estimated" {
+			t.Errorf("redis fail-closed %q: got %s", cmd, bf.Kind)
+		}
+	}
+}
+
+// Cloud Spanner: regional & multi-region configs, --nodes, --processing-units, editions, autoscaling,
+// free trial, and delete key matching.
+func TestSpannerInstances(t *testing.T) {
+	rt := bqTable(t)
+	cases := []struct {
+		cmd       string
+		want      float64 // expected $/hour
+		wantWorst float64 // worst $/hour
+	}{
+		{"gcloud spanner instances create s1 --config=regional-us-central1 --nodes=2", 2 * 0.90, 2 * 0.90},
+		{"gcloud spanner instances create s2 --config=projects/p/instanceConfigs/regional-us-central1 --processing-units=500 --edition=ENTERPRISE", 0.5 * 1.23, 0.5 * 1.23},
+		{"gcloud spanner instances create s3 --config=regional-asia-northeast1 --processing-units=100 --edition=STANDARD", 0.1 * 1.17, 0.1 * 1.17},
+		{"gcloud spanner instances create s4 --config=regional-europe-west2 --nodes=1 --edition=ENTERPRISE_PLUS", 2.052, 2.052},
+		{"gcloud spanner instances create s5 --config=nam3 --nodes=1", 2.964, 2.964},
+		{"gcloud spanner instances create s6 --config=eur3 --processing-units=2000", 2 * 3.1065, 2 * 3.1065},
+		{"gcloud spanner instances create s7 --config=asia1 --nodes=1", 3.705, 3.705},
+		{"gcloud spanner instances create s8 --config=regional-us-central1 --autoscaling-min-nodes=1 --autoscaling-max-nodes=4", 0.90, 4 * 0.90},
+		{"gcloud spanner instances create s9 --config=regional-us-central1 --autoscaling-min-processing-units=200 --autoscaling-max-processing-units=1000 --edition=ENTERPRISE", 0.2 * 1.23, 1.0 * 1.23},
+	}
+	for _, tc := range cases {
+		b := res(t, rt, tc.cmd)
+		if b.Kind != "estimated" || math.Abs(b.Resource.Rate-tc.want) > 1e-6 || math.Abs(b.Resource.WorstRate-tc.wantWorst) > 1e-6 {
+			t.Errorf("%s: kind=%s res=%+v want=(%v,%v) reason=%s", tc.cmd, b.Kind, b.Resource, tc.want, tc.wantWorst, b.Reason)
+		}
+	}
+	// Free trial instance: $0, not recorded as running; warns if free-to-provisioned.
+	ft := res(t, rt, "gcloud spanner instances create free-sp --config=regional-us-central1 --instance-type=free-instance --expire-behavior=free-to-provisioned")
+	if ft.Kind != "estimated" || ft.Expected != 0 || ft.Resource != nil || !has(ft.Warnings, "free-to-provisioned") {
+		t.Fatalf("free trial spanner: kind=%s exp=%v res=%+v warnings=%v", ft.Kind, ft.Expected, ft.Resource, ft.Warnings)
+	}
+	// Delete key matches create key (project-unique, no region required on delete).
+	cr := res(t, rt, "gcloud spanner instances create prod-db --config=regional-europe-west1 --nodes=1")
+	dl := res(t, rt, "gcloud spanner instances delete prod-db")
+	if cr.Resource.Names[0] != "spanner|p|-|prod-db" || cr.Resource.Names[0] != dl.Resource.Ends[0] {
+		t.Fatalf("spanner keys: create=%+v delete=%+v", cr.Resource, dl.Resource)
+	}
+	// Fail-closed: missing config, missing capacity, both nodes & PUs, unpriced config, unknown edition.
+	for _, cmd := range []string{
+		"gcloud spanner instances create s --nodes=1",
+		"gcloud spanner instances create s --config=regional-us-central1",
+		"gcloud spanner instances create s --config=regional-us-central1 --nodes=1 --processing-units=1000",
+		"gcloud spanner instances create s --config=regional-me-central2 --nodes=1",
+		"gcloud spanner instances create s --config=nam99 --nodes=1",
+		"gcloud spanner instances create s --config=regional-us-central1 --nodes=1 --edition=ULTRA",
+	} {
+		if bf := res(t, rt, cmd); bf.Kind != "not-estimated" {
+			t.Errorf("spanner fail-closed %q: got %s", cmd, bf.Kind)
 		}
 	}
 }

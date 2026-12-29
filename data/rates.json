@@ -1,6 +1,78 @@
 {
- "note": "Typed in from public Google pricing pages, read 2026-12-25, until the owner runs go run ./tools/fetchprices -rates (the free Cloud Billing Catalog API). Only prices read on a page are here; anything else has no row, and gcost asks.",
+ "note": "Read from public Google Cloud pricing pages (cloud.google.com, checked 2026-12-25 and 2026-12-29) across major US, Europe, and Asia regions, until the owner runs go run ./tools/fetchprices -rates (the free Cloud Billing Catalog API). Only verified published prices are here; anything else has no row, and gcost asks.",
  "rates": [
+  {
+   "key": "bq.analysis",
+   "region": "asia-east1",
+   "unit": "TiBy",
+   "price": 7.1875,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "asia-northeast1",
+   "unit": "TiBy",
+   "price": 7.5,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "asia-southeast1",
+   "unit": "TiBy",
+   "price": 8.4375,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "eu",
+   "unit": "TiBy",
+   "price": 6.25,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, eu; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "europe-west1",
+   "unit": "TiBy",
+   "price": 7.5,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "europe-west2",
+   "unit": "TiBy",
+   "price": 7.8125,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "europe-west3",
+   "unit": "TiBy",
+   "price": 8.125,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "europe-west4",
+   "unit": "TiBy",
+   "price": 7.5,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
   {
    "key": "bq.analysis",
    "region": "us",
@@ -9,6 +81,114 @@
    "free": 1,
    "source": "cloud.google.com/bigquery/pricing (on-demand compute; read 2026-12-25)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "bq.analysis",
+   "region": "us-central1",
+   "unit": "TiBy",
+   "price": 6.25,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "us-east1",
+   "unit": "TiBy",
+   "price": 6.25,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "us-east4",
+   "unit": "TiBy",
+   "price": 6.25,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.analysis",
+   "region": "us-west1",
+   "unit": "TiBy",
+   "price": 6.25,
+   "source": "cloud.google.com/bigquery/pricing (on-demand compute, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 1
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 2.7397e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 2.7397e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "eu",
+   "unit": "GiBy.h",
+   "price": 2.7397e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, eu; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 2.7397e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 2.7397e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
   },
   {
    "key": "bq.storage.active-logical",
@@ -20,6 +200,114 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "bq.storage.active-logical",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.active-logical",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 3.1507e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 1.3699e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 1.3699e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "eu",
+   "unit": "GiBy.h",
+   "price": 1.3699e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, eu; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 1.3699e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 1.3699e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
    "key": "bq.storage.long-term-logical",
    "region": "us",
    "unit": "GiBy.h",
@@ -27,6 +315,42 @@
    "free": 7300,
    "source": "cloud.google.com/bigquery/pricing (storage; read 2026-12-25)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
+  },
+  {
+   "key": "bq.storage.long-term-logical",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 2.1918e-05,
+   "source": "cloud.google.com/bigquery/pricing (storage, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29",
+   "free": 7300
   },
   {
    "key": "build.disk",
@@ -87,11 +411,147 @@
   },
   {
    "key": "gce.c3.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.040121,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.044498,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.042748,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.038153,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.039501,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.040887,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.036382,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
    "region": "us-central1",
    "unit": "h",
    "price": 0.033982,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.03465,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.03465,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.03465,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.00456,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.005057,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.004858,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.004336,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.004489,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.004647,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.004135,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.c3.ram",
@@ -102,12 +562,172 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.c3.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.003938,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.003938,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.003938,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.034231,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.037965,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.036472,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.032552,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.033702,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.034884,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.031041,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.c3d.core",
    "region": "us-central1",
    "unit": "h",
    "price": 0.029563,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.029563,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.029563,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.029563,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.004584,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.005084,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.004884,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.004359,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.004513,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.004672,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.004157,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.c3d.ram",
@@ -118,12 +738,172 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.c3d.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.003959,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.003959,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c3d.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.003959,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c3d on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.040158,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.044502,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.042744,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.038191,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.039475,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.040885,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.036374,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.c4.core",
    "region": "us-central1",
    "unit": "h",
    "price": 0.03593,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.034682,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.034682,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.034682,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.004555,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.005057,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.004859,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.004331,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.004493,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.004647,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.004136,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.c4.ram",
@@ -134,6 +914,86 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.c4.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.003934,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.003934,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.c4.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.003934,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (c4 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.025255,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.028026,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.026909,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.023993,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.028104,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.028104,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.024013,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.e2.core",
    "region": "us-central1",
    "unit": "h",
@@ -142,12 +1002,340 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.e2.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.021812,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.024567,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.021812,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.003385,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.003739,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.003606,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.003216,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.003766,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.003766,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.003218,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.e2.ram",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.002923,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.002924,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.003292,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.e2.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.002924,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p100",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 1.6,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P100, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p100",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 1.6,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P100, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p100",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 1.6,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P100, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p100",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 1.46,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P100, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p100",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 1.46,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P100, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p100",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 1.46,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P100, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p4",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.65,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P4, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p4",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.65,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P4, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p4",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 0.6,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P4, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p4",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.6,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P4, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p4",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.6,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P4, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-p4",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.6,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA P4, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.35,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.37,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.37,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.35,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.41,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.41,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.35,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 0.35,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.35,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.37,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-t4",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.35,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA T4, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-v100",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 2.48,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA V100, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-v100",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 2.55,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA V100, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-v100",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 2.48,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA V100, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-v100",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 2.48,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA V100, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.gpu.nvidia-tesla-v100",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 2.48,
+   "source": "cloud.google.com/products/compute/pricing/accelerator-optimized (NVIDIA V100, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.ip.in-use",
@@ -167,11 +1355,147 @@
   },
   {
    "key": "gce.local-ssd",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.000109589,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.000142466,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.000120548,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.000109589,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.000131507,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.000131507,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.000120548,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.000109589,
    "source": "cloud.google.com/compute/disks-image-pricing (read 2026-12-25; the first region in the page's table, assumed us-central1: its label wasn't legible to gcost's reader)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.000109589,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.000120548,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.local-ssd",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.000109589,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.036602,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.040618,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.038999,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.034773,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.04073,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.04073,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.034802,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.n1.core",
@@ -182,12 +1506,172 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.n1.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.031611,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.035605,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.031611,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.004906,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.005419,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.005226,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.004661,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.005458,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.005458,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.004664,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.n1.ram",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.004237,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.004237,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.004771,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n1.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.004237,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n1 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.036602,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.040618,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.038999,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.034773,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.04073,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.04073,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.034802,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.n2.core",
@@ -198,12 +1682,172 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.n2.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.031611,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.035605,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.031611,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.004906,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.005419,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.005226,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.004661,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.005458,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.005458,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.004664,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.n2.ram",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.004237,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.004237,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.004771,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.004237,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2 on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.031844,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.035338,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.033929,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.030253,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.035435,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.035435,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.030278,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.n2d.core",
@@ -214,12 +1858,172 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.n2d.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.027502,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.030976,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.027502,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.004268,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.004715,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.004547,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.004055,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.004748,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.004748,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.004058,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.n2d.ram",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.003686,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.003686,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.004151,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.n2d.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.003686,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (n2d on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.000136986,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.000178082,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.000150685,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.000136986,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.000164384,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.000164384,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.000150685,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.pd-balanced",
@@ -230,12 +2034,172 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "gce.pd-balanced",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.000136986,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.000150685,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-balanced",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.000136986,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.00030274,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.000256164,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.000279452,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.000279452,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.000256164,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.pd-ssd",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.000232877,
    "source": "cloud.google.com/compute/disks-image-pricing (read 2026-12-25; the first region in the page's table, assumed us-central1: its label wasn't legible to gcost's reader)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.000256164,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-ssd",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 5.4795e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 7.1233e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 6.0274e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 5.4795e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 6.5753e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 6.5753e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 6.0274e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.pd-standard",
@@ -246,12 +2210,172 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "gce.pd-standard",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 5.4795e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 6.0274e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.pd-standard",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 5.4795e-05,
+   "source": "cloud.google.com/compute/disks-image-pricing (us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.038796,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.042983,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.041333,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.036858,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.043168,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.043168,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.036886,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.shared.e2-medium",
    "region": "us-central1",
    "unit": "h",
    "price": 0.033503,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.033506,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.037735,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-medium",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.033506,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-medium shared-core, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.009699,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.010746,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.010333,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.009214,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.010792,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.010792,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.009222,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.shared.e2-micro",
@@ -262,12 +2386,172 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.shared.e2-micro",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.008376,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.009434,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-micro",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.008376,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-micro shared-core, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.019398,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.021491,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.020667,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.018429,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.021584,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.021584,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.018443,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.shared.e2-small",
    "region": "us-central1",
    "unit": "h",
    "price": 0.016751,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.016753,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.018868,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.e2-small",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.016753,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (e2-small shared-core, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.009,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.0092,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.0092,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.0086,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.0096,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.0096,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.0084,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.shared.f1-micro",
@@ -278,12 +2562,172 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.shared.f1-micro",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.0076,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.0086,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.f1-micro",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.0076,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (f1-micro shared-core, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.03,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.0322,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.0311,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.0285,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.0324,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.0324,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.0283,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.shared.g1-small",
    "region": "us-central1",
    "unit": "h",
    "price": 0.0257,
    "source": "cloud.google.com/compute/vm-instance-pricing, us-central1 on demand (recorded in killswitch/rates.go, 2026-12-24)",
    "effective": "2026-12-24"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.0257,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.0289,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.shared.g1-small",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.0257,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (g1-small shared-core, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.031844,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.035338,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.033929,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.030253,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.035435,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.035435,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.030278,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "gce.t2d.core",
@@ -294,6 +2738,86 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.t2d.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.027502,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.030976,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.027502,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.004268,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.004715,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.004547,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.004055,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.004748,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.004748,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.004058,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gce.t2d.ram",
    "region": "us-central1",
    "unit": "GiBy.h",
@@ -302,12 +2826,916 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "gce.t2d.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.003686,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.004151,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "gce.t2d.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.003686,
+   "source": "cloud.google.com/products/compute/pricing/general-purpose (t2d on-demand, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "gke.cluster-fee",
    "region": "global",
    "unit": "h",
    "price": 0.1,
    "source": "cloud.google.com/kubernetes-engine/pricing (cluster management fee; read 2026-12-25)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.064,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.065,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.065,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.051,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.053,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.053,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.051,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.049,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.049,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.049,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m1",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.049,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M1, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.039,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.04,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.04,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.032,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.034,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.034,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.032,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.027,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.027,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.027,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m2",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.027,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M2, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.032,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.032,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.032,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.026,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.027,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.027,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.026,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.023,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.023,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.023,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m3",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.023,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M3, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.024,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.024,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.024,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.022,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.023,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.023,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.022,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.019,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.019,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.019,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m4",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.019,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M4, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.019,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.019,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.019,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.017,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.018,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.018,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.017,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.016,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.016,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.016,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.basic.m5",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.016,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (basic M5, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.081,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.114,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.114,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.086,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.09,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.09,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.086,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.064,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.064,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.064,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m1",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.064,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M1, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.056,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.075,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.075,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.061,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.064,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.064,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.061,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.054,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.054,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.054,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m2",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.054,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M2, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.046,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.063,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.063,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.05,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.052,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.052,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.05,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.046,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.046,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.046,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m3",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.046,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M3, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.039,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.047,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.047,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.043,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.045,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.045,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.043,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.035,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.035,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.035,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m4",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.035,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M4, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.031,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.037,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.037,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.035,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.036,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.036,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.035,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "us-central1",
+   "unit": "GiBy.h",
+   "price": 0.03,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.03,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.03,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "redis.standard.m5",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.03,
+   "source": "cloud.google.com/memorystore/docs/redis/pricing (standard M5, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "run.cpu-second",
@@ -334,12 +3762,460 @@
    "effective": "2026-12-24"
   },
   {
+   "key": "spanner.node.enterprise",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 1.23,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 1.599,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 1.40712,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 1.23,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 1.476,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 1.476,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 1.4145,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 1.23,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 1.23,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 1.353,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 1.23,
+   "source": "cloud.google.com/spanner/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 1.71,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 2.223,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 1.95624,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "asia1",
+   "unit": "h",
+   "price": 3.705,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, asia1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "eur3",
+   "unit": "h",
+   "price": 3.1065,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, eur3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "eur5",
+   "unit": "h",
+   "price": 3.1635,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, eur5; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 1.71,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 2.052,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 2.052,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 1.9665,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "nam-eur-asia1",
+   "unit": "h",
+   "price": 5.13,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, nam-eur-asia1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "nam3",
+   "unit": "h",
+   "price": 2.964,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, nam3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "nam6",
+   "unit": "h",
+   "price": 4.104,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, nam6; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 1.71,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 1.71,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 1.881,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.enterprise-plus",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 1.71,
+   "source": "cloud.google.com/spanner/pricing (Enterprise Plus edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.9,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 1.17,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 1.0296,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.9,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 1.08,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 1.08,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 1.035,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "us-central1",
+   "unit": "h",
+   "price": 0.9,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, us-central1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.9,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.99,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "spanner.node.standard",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.9,
+   "source": "cloud.google.com/spanner/pricing (Standard edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.0413,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.0537,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.0578,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.0413,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.0496,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.0496,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.0454,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "sql.enterprise.core",
    "region": "us-central1",
    "unit": "h",
    "price": 0.0413,
    "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.0413,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.0442,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.0413,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "asia-east1",
+   "unit": "h",
+   "price": 0.0826,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "asia-northeast1",
+   "unit": "h",
+   "price": 0.1074,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "asia-southeast1",
+   "unit": "h",
+   "price": 0.1156,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "europe-west1",
+   "unit": "h",
+   "price": 0.0826,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "europe-west2",
+   "unit": "h",
+   "price": 0.0991,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "europe-west3",
+   "unit": "h",
+   "price": 0.0991,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "europe-west4",
+   "unit": "h",
+   "price": 0.0909,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "sql.enterprise.core.ha",
@@ -350,12 +4226,172 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "sql.enterprise.core.ha",
+   "region": "us-east1",
+   "unit": "h",
+   "price": 0.0826,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "us-east4",
+   "unit": "h",
+   "price": 0.0884,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.core.ha",
+   "region": "us-west1",
+   "unit": "h",
+   "price": 0.0826,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.007,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.0091,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.0098,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.007,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.0084,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.0084,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.0077,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "sql.enterprise.ram",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.007,
    "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.007,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.0075,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.007,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.014,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.0182,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.0196,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.014,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.0168,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.0168,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.0154,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "sql.enterprise.ram.ha",
@@ -366,12 +4402,172 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "sql.enterprise.ram.ha",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.014,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.015,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.enterprise.ram.ha",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.014,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.000123288,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.000160274,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.000172603,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.000123288,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.000147945,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.000147945,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.000135616,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "sql.hdd",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.000123288,
    "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.000123288,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.000131918,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.000123288,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.000246575,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.000320548,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.000345205,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.000246575,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.00029589,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.00029589,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.000271233,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
   },
   {
    "key": "sql.hdd.ha",
@@ -382,6 +4578,86 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "sql.hdd.ha",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.000246575,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.000263836,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.hdd.ha",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.000246575,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.00030274,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.000326027,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.000279452,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.000279452,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.000256164,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "sql.ssd",
    "region": "us-central1",
    "unit": "GiBy.h",
@@ -390,12 +4666,116 @@
    "effective": "2026-12-25"
   },
   {
+   "key": "sql.ssd",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.000249178,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.000232877,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "asia-east1",
+   "unit": "GiBy.h",
+   "price": 0.000465753,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "asia-northeast1",
+   "unit": "GiBy.h",
+   "price": 0.000605479,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-northeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "asia-southeast1",
+   "unit": "GiBy.h",
+   "price": 0.000652055,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, asia-southeast1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "europe-west1",
+   "unit": "GiBy.h",
+   "price": 0.000465753,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "europe-west2",
+   "unit": "GiBy.h",
+   "price": 0.000558904,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west2; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "europe-west3",
+   "unit": "GiBy.h",
+   "price": 0.000558904,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west3; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "europe-west4",
+   "unit": "GiBy.h",
+   "price": 0.000512329,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, europe-west4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
    "key": "sql.ssd.ha",
    "region": "us-central1",
    "unit": "GiBy.h",
    "price": 0.000465753,
    "source": "cloud.google.com/sql/pricing (Enterprise edition, Iowa us-central1; read 2026-12-25)",
    "effective": "2026-12-25"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "us-east1",
+   "unit": "GiBy.h",
+   "price": 0.000465753,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east1; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "us-east4",
+   "unit": "GiBy.h",
+   "price": 0.000498356,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-east4; read 2026-12-29)",
+   "effective": "2026-12-29"
+  },
+  {
+   "key": "sql.ssd.ha",
+   "region": "us-west1",
+   "unit": "GiBy.h",
+   "price": 0.000465753,
+   "source": "cloud.google.com/sql/pricing (Enterprise edition, us-west1; read 2026-12-29)",
+   "effective": "2026-12-29"
   }
  ]
 }

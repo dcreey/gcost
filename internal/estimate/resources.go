@@ -35,13 +35,13 @@ var (
 	askKinds = []string{"compute instances start", "compute instances resume", "compute instances set-machine-type",
 		"compute instance-groups managed create", "compute instance-groups managed resize", "container clusters resize",
 		"container node-pools resize", "sql instances patch", "run deploy", "run services update", "functions deploy",
-		"redis instances create", "filestore instances create", "alloydb clusters create", "alloydb instances create",
-		"spanner instances create", "bigtable instances create", "dataproc clusters create", "ai endpoints deploy-model",
+		"filestore instances create", "alloydb clusters create", "alloydb instances create",
+		"bigtable instances create", "dataproc clusters create", "ai endpoints deploy-model",
 		"builds retry", "builds approve", "builds triggers run"}
 	// Deletes that end a running resource gcost recorded, by the kind it was recorded as.
 	endKinds = map[string]string{"compute instances delete": "instance", "compute disks delete": "disk",
 		"compute addresses delete": "address", "container clusters delete": "cluster", "sql instances delete": "sql",
-		"container node-pools delete": "node-pool"}
+		"container node-pools delete": "node-pool", "redis instances delete": "redis", "spanner instances delete": "spanner"}
 )
 
 func set(s string) map[string]bool {
@@ -63,7 +63,8 @@ var gcloudBools = set("quiet q async suppress-logs no-address preemptible enable
 	"restart-on-failure no-service-account no-scopes deletion-protection no-deletion-protection enable-bin-log " +
 	"no-assign-ip assign-ip require-ssl enable-point-in-time-recovery allow-unauthenticated no-allow-unauthenticated " +
 	"global enable-private-nodes no-enable-basic-auth enable-shielded-nodes keep-disks verbosity-none help h " +
-	"log-http user-output-enabled no-user-output-enabled enable-stackdriver-kubernetes regional")
+	"log-http user-output-enabled no-user-output-enabled enable-stackdriver-kubernetes regional " +
+	"enable-auth no-enable-auth spot")
 
 // gcloudArgs is a gcloud command split up: its command words, flags by name, and arguments.
 type gcloudArgs struct {
@@ -144,7 +145,19 @@ func valueFlag(name string) bool {
 		// gcloud builds submit
 		"tag", "t", "pack", "config", "substitutions", "worker-pool", "worker-release", "default-buckets-behavior",
 		"gcs-log-dir", "gcs-source-staging-dir", "ignore-file", "polling-interval", "git-source-dir",
-		"git-source-revision", "revision", "dir", "vcpu-count":
+		"git-source-revision", "revision", "dir", "vcpu-count",
+		// gcloud redis instances create
+		"display-name", "redis-version", "reserved-ip-range", "connect-mode", "alternative-zone",
+		"transit-encryption-mode", "maintenance-window-day", "maintenance-window-hour", "redis-config",
+		"persistence-mode", "rdb-snapshot-period", "rdb-snapshot-start-time", "customer-managed-key",
+		"secondary-ip-range", "read-replicas-mode", "replica-count",
+		// gcloud spanner instances create
+		"nodes", "processing-units", "instance-type", "default-backup-schedule-type", "expire-behavior",
+		"autoscaling-min-nodes", "autoscaling-max-nodes", "autoscaling-min-processing-units",
+		"autoscaling-max-processing-units", "autoscaling-high-priority-cpu-target", "autoscaling-storage-target",
+		"autoscaling-total-cpu-target",
+		// gcloud compute instance-templates create
+		"instance-template-region":
 		return true
 	}
 	return false
@@ -183,6 +196,17 @@ var pricedFlags = map[string]map[string]bool{
 	"sql instances create": set("tier cpu memory availability-type storage-size storage-type edition database-version " +
 		"root-password storage-auto-increase no-storage-auto-increase backup backup-start-time enable-bin-log " +
 		"require-ssl assign-ip no-assign-ip enable-point-in-time-recovery maintenance-window-day maintenance-window-hour"),
+	"compute instance-templates create": set("machine-type custom-cpu custom-memory custom-vm-type boot-disk-size boot-disk-type " +
+		"local-ssd accelerator provisioning-model preemptible no-address create-disk disk instance-termination-action address " +
+		"instance-template-region"),
+	"redis instances create": set("size tier replica-count read-replicas-mode display-name redis-version reserved-ip-range " +
+		"connect-mode alternative-zone transit-encryption-mode enable-auth no-enable-auth maintenance-window-day " +
+		"maintenance-window-hour redis-config persistence-mode rdb-snapshot-period rdb-snapshot-start-time " +
+		"customer-managed-key secondary-ip-range"),
+	"spanner instances create": set("config nodes processing-units edition instance-type default-backup-schedule-type " +
+		"expire-behavior autoscaling-min-nodes autoscaling-max-nodes autoscaling-min-processing-units " +
+		"autoscaling-max-processing-units autoscaling-high-priority-cpu-target autoscaling-storage-target " +
+		"autoscaling-total-cpu-target"),
 }
 
 func init() {
@@ -271,19 +295,20 @@ type Resource struct {
 	Ends      []string `json:"ends,omitempty"` // a delete: the resources it ends
 }
 
-// Where gcloud would run the command, from its flags or configuration.
-// Where is gcloud's configured project, zone and region, and its builds/timeout and builds/region.
-type Where struct{ Project, Zone, Region, BuildTimeout, BuildRegion string }
+// Where is gcloud's configured project, zone and region, and its builds/timeout, builds/region
+// and redis/region.
+type Where struct{ Project, Zone, Region, BuildTimeout, BuildRegion, RedisRegion string }
 
 type priceCtx struct {
-	g       gcloudArgs
-	rt      *rates.Table
-	w       Where
-	b       *Bill
-	rate    float64 // $/hour expected
-	worst   float64 // $/hour worst
-	missing []string
-	unknown []string
+	g          gcloudArgs
+	rt         *rates.Table
+	w          Where
+	b          *Bill
+	rate       float64 // $/hour expected
+	worst      float64 // $/hour worst
+	missing    []string
+	unknown    []string
+	notRunning bool // true for free/metadata creations (e.g. instance templates, free trial Spanner)
 }
 
 func (c *priceCtx) charge(what, key, region string, qty, worstQty float64, unit string) {
@@ -314,6 +339,8 @@ func pricer(path string) pricerFunc {
 	switch path {
 	case "compute instances create", "compute instances bulk create":
 		return priceInstances
+	case "compute instance-templates create":
+		return priceInstanceTemplate
 	case "compute disks create":
 		return priceDisks
 	case "compute addresses create":
@@ -324,6 +351,10 @@ func pricer(path string) pricerFunc {
 		return priceNodePool
 	case "sql instances create":
 		return priceSQL
+	case "redis instances create":
+		return priceRedis
+	case "spanner instances create":
+		return priceSpanner
 	}
 	return nil
 }
@@ -340,8 +371,12 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 	}
 	if v := g.flag("region"); v != "" {
 		w.Region = v
-	} else if w.Zone != "" && g.flag("zone") != "" {
+	} else if v := g.flag("instance-template-region"); v != "" {
+		w.Region = v
+	} else if g.flag("zone") != "" {
 		w.Region = regionOf(w.Zone)
+	} else if v := g.flag("location"); v != "" {
+		w.Region = regionOf(v)
 	}
 	if w.Region == "" && w.Zone != "" {
 		w.Region = regionOf(w.Zone)
@@ -372,8 +407,17 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 		for _, n := range g.pos {
 			var key string
 			switch kind := endKinds[p]; kind {
-			case "sql":
+			case "sql", "spanner":
 				key = resourceKey(kind, w.Project, "-", n) // names are unique in a project
+			case "redis":
+				reg := g.flag("region")
+				if reg == "" {
+					reg = w.RedisRegion
+				}
+				if reg == "" {
+					reg = w.Region
+				}
+				key = resourceKey(kind, w.Project, strings.ToLower(reg), n)
 			case "address":
 				key = resourceKey(kind, w.Project, addressLoc(g, w), n)
 			case "cluster":
@@ -412,6 +456,9 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 			break
 		}
 		b.Kind = "estimated"
+		if c.notRunning {
+			break
+		}
 		b.Resource = &Resource{Rate: c.rate, WorstRate: c.worst, Names: names}
 		for i := range b.Lines {
 			b.Lines[i].Count *= h
@@ -659,10 +706,8 @@ func priceInstances(c *priceCtx) []string {
 	if g.has("create-disk") {
 		c.unknown = append(c.unknown, "the extra disks in --create-disk")
 	}
-	if g.has("accelerator") {
-		c.missing = append(c.missing, "GPUs ("+g.flag("accelerator")+")")
-	}
 	c.vm("VM", machine, n, n, size, dtype)
+	c.accelerators("VM", n, n)
 	if k := len(g.flags["local-ssd"]); k > 0 {
 		c.charge(fmt.Sprintf("Local SSD: %g × %d × 375 GiB", n, k), "gce.local-ssd", c.w.Region, n*float64(k)*375, 0, "GiB")
 	}
@@ -676,6 +721,93 @@ func priceInstances(c *priceCtx) []string {
 		ns[i] = resourceKey("instance", c.w.Project, c.w.Zone, x)
 	}
 	return ns
+}
+
+// accelerators parses every --accelerator flag (type=...,count=... or GKE's accelerator-type/count)
+// and charges n*count (worst worstN*count) GPUs in c.w.Region. Unrecognized keys, missing types,
+// or GPU types with no rate in data/rates.json fail closed (ask).
+func (c *priceCtx) accelerators(label string, n, worstN float64) {
+	for _, spec := range c.g.flags["accelerator"] {
+		var gpuType string
+		count := 1.0
+		countSet := false
+		for _, part := range strings.Split(spec, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			if !ok {
+				c.unknown = append(c.unknown, "the accelerator flag `"+spec+"`")
+				return
+			}
+			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+			switch k {
+			case "type", "accelerator-type":
+				if i := strings.LastIndex(v, "/"); i >= 0 {
+					v = v[i+1:]
+				}
+				gpuType = strings.ToLower(v)
+			case "count", "accelerator-count":
+				cnt, err := strconv.ParseFloat(v, 64)
+				if err != nil || cnt <= 0 || math.Trunc(cnt) != cnt {
+					c.unknown = append(c.unknown, "the GPU count in `--accelerator="+spec+"`")
+					return
+				}
+				count = cnt
+				countSet = true
+			case "gpu-driver-version", "gpu-sharing-strategy", "max-shared-clients-per-gpu", "gpu-partition-size":
+				// Non-pricing GKE driver/sharing options; the physical GPU count still sets the price.
+			default:
+				c.unknown = append(c.unknown, "the option `"+k+"` in `--accelerator="+spec+"`")
+				return
+			}
+		}
+		if gpuType == "" {
+			c.unknown = append(c.unknown, "the GPU type in `--accelerator="+spec+"`")
+			return
+		}
+		if !countSet {
+			c.b.assume("GPU count not given in `--accelerator`: assumed 1 GPU per VM.")
+		}
+		c.charge(fmt.Sprintf("%s: %g × %s GPU", label, n*count, gpuType), "gce.gpu."+gpuType, c.w.Region, n*count, worstN*count, "GPU")
+	}
+}
+
+// priceInstanceTemplate prices `gcloud compute instance-templates create`. Creating a template
+// itself is free (metadata only, no running VM), so gcost does not record a running charge; it
+// still computes the per-VM hourly rate (including GPUs) when a region is known and displays it.
+func priceInstanceTemplate(c *priceCtx) []string {
+	c.notRunning = true
+	c.b.add(Line{What: "Create Compute Engine instance template (metadata only)", Count: float64(len(names(c))), Unit: "templates", Note: "free; VMs launched from the template are billed while they run"})
+	region := c.w.Region
+	if region == "" {
+		c.b.assume("Creating an instance template is free. No region was specified (global template), so per-VM rates depend on the zone where VMs are launched.")
+		return nil
+	}
+	// Estimate one VM launched from this template to show the per-VM hourly/monthly rate.
+	subBill := &Bill{}
+	subG := c.g
+	subG.pos = []string{"vm"}
+	sub := &priceCtx{g: subG, rt: c.rt, w: c.w, b: subBill}
+	sub.w.Zone = region + "-a"
+	priceInstances(sub)
+	switch {
+	case len(sub.missing) == 0 && len(sub.unknown) == 0 && sub.rate > 0:
+		c.b.Running = fmt.Sprintf("$0/hour for the template; each VM launched from it costs %s/hour, about %s/month in %s",
+			Money(sub.rate), Money(sub.rate*730), region)
+		c.b.assume(fmt.Sprintf("Creating an instance template is free; each VM created from it in %s is estimated at %s/hour (%s/month).",
+			region, Money(sub.rate), Money(sub.rate*730)))
+	case len(sub.missing) > 0 || len(sub.unknown) > 0:
+		var parts []string
+		if len(sub.missing) > 0 {
+			parts = append(parts, "no price in data/rates.json for "+strings.Join(sub.missing, ", "))
+		}
+		parts = append(parts, sub.unknown...)
+		c.b.warn("Creating the instance template is free, but gcost can't price VMs launched from it: " + strings.Join(parts, "; ") + ".")
+		c.b.Missing = append(c.b.Missing, sub.missing...)
+	}
+	return nil
 }
 
 func priceDisks(c *priceCtx) []string {
@@ -749,9 +881,6 @@ func (c *priceCtx) nodeVMs(label string) {
 	if v := g.flag("disk-size"); v != "" {
 		size = c.size("--disk-size", v)
 	}
-	if g.has("accelerator") {
-		c.missing = append(c.missing, "GPUs ("+g.flag("accelerator")+")")
-	}
 	c.paidImage()
 	if g.has("spot") || g.has("preemptible") {
 		c.b.assume("Spot or preemptible nodes: priced at the on-demand rate, an upper bound.")
@@ -761,6 +890,7 @@ func (c *priceCtx) nodeVMs(label string) {
 		dtype = "pd-balanced"
 	}
 	c.vm(label, machine, n, most, size, dtype)
+	c.accelerators(label, n, most)
 }
 
 func priceCluster(c *priceCtx) []string {
@@ -845,6 +975,169 @@ func priceSQL(c *priceCtx) []string {
 	c.b.assume("Backups, network egress and read replicas are billed separately and aren't counted.")
 	for i, x := range ns {
 		ns[i] = resourceKey("sql", c.w.Project, "-", x) // names are unique in a project
+	}
+	return ns
+}
+
+// priceRedis prices `gcloud redis instances create` (Memorystore for Redis) by service tier
+// (basic or standard), capacity tier (M1..M5 determined by --size in GiB), and region.
+func priceRedis(c *priceCtx) []string {
+	g := c.g
+	ns := names(c)
+	region := g.flag("region")
+	if region == "" {
+		region = c.w.RedisRegion
+	}
+	if region == "" {
+		region = c.w.Region
+	}
+	region = strings.ToLower(region)
+	if region == "" {
+		c.unknown = append(c.unknown, "the region (no --region, and gcloud has no redis/region or compute/region set)")
+		return ns
+	}
+	tier := strings.ToLower(g.flag("tier"))
+	if tier == "" {
+		tier = "basic"
+		c.b.assume("Redis tier not given: assumed `basic`, gcloud's default (`standard` adds HA failover and costs more).")
+	} else if tier != "basic" && tier != "standard" {
+		c.unknown = append(c.unknown, "the Redis tier (`"+g.flag("tier")+"`; expected `basic` or `standard`)")
+		return ns
+	}
+	size := 1.0
+	if v := g.flag("size"); v != "" {
+		size = c.size("--size", v)
+		if size <= 0 || size > 300 || math.Trunc(size) != size {
+			c.unknown = append(c.unknown, "the Redis size (`"+v+"`; expected 1 to 300 GiB)")
+			return ns
+		}
+	} else {
+		c.b.assume("Redis size not given: assumed 1 GiB, gcloud's default.")
+	}
+	if v := g.flag("replica-count"); v != "" && v != "0" {
+		c.missing = append(c.missing, "Memorystore for Redis read replicas (`--replica-count="+v+"`)")
+		return ns
+	}
+	if strings.EqualFold(g.flag("read-replicas-mode"), "read-replicas-enabled") {
+		c.missing = append(c.missing, "Memorystore for Redis read replicas")
+		return ns
+	}
+	capTier := redisCapacityTier(size)
+	n := float64(len(ns))
+	c.charge(fmt.Sprintf("Memorystore for Redis (%s %s): %g × %g GiB", tier, strings.ToUpper(capTier), n, size),
+		fmt.Sprintf("redis.%s.%s", tier, capTier), region, n*size, 0, "GiB")
+	c.b.assume("Network egress and RDB persistence storage/snapshots, if enabled, are billed separately.")
+	for i, x := range ns {
+		ns[i] = resourceKey("redis", c.w.Project, region, x)
+	}
+	return ns
+}
+
+// redisCapacityTier maps provisioned GiB to Memorystore's M1..M5 capacity tiers
+// (cloud.google.com/memorystore/docs/redis/pricing).
+func redisCapacityTier(gib float64) string {
+	switch {
+	case gib <= 4:
+		return "m1"
+	case gib <= 10:
+		return "m2"
+	case gib <= 35:
+		return "m3"
+	case gib <= 100:
+		return "m4"
+	default:
+		return "m5"
+	}
+}
+
+// priceSpanner prices `gcloud spanner instances create` from --config (regional or multi-region),
+// --nodes / --processing-units (or autoscaling bounds), and --edition.
+func priceSpanner(c *priceCtx) []string {
+	g := c.g
+	ns := names(c)
+	if strings.EqualFold(g.flag("instance-type"), "free-instance") {
+		c.notRunning = true
+		c.b.add(Line{What: "Cloud Spanner free trial instance (90-day trial)", Count: float64(len(ns)), Unit: "instances", Note: "free during 90-day trial"})
+		if strings.EqualFold(g.flag("expire-behavior"), "free-to-provisioned") {
+			c.b.warn("--expire-behavior=free-to-provisioned automatically upgrades this free trial instance to a billed provisioned instance after 90 days.")
+		}
+		return nil
+	}
+	cfg := strings.TrimSpace(g.flag("config"))
+	if cfg == "" {
+		c.unknown = append(c.unknown, "the Spanner instance configuration (no --config)")
+		return ns
+	}
+	if i := strings.LastIndex(cfg, "/"); i >= 0 {
+		cfg = cfg[i+1:]
+	}
+	cfg = strings.ToLower(cfg)
+	loc := cfg
+	isRegional := false
+	if strings.HasPrefix(cfg, "regional-") {
+		loc = strings.TrimPrefix(cfg, "regional-")
+		isRegional = true
+	}
+	ed := strings.ToLower(strings.ReplaceAll(g.flag("edition"), "_", "-"))
+	switch ed {
+	case "", "edition-unspecified":
+		if isRegional {
+			ed = "standard"
+			c.b.assume("Spanner edition not given: assumed Standard edition (`enterprise` and `enterprise-plus` cost more).")
+		} else {
+			ed = "enterprise-plus"
+			c.b.assume("Multi-region Spanner configuration: priced at Enterprise Plus edition.")
+		}
+	case "standard", "enterprise", "enterprise-plus":
+	default:
+		c.unknown = append(c.unknown, "the Spanner edition (`"+g.flag("edition")+"`)")
+		return ns
+	}
+	if g.has("nodes") && g.has("processing-units") {
+		c.unknown = append(c.unknown, "both --nodes and --processing-units were given (pick one)")
+		return ns
+	}
+	var nodes, worstNodes float64
+	switch {
+	case g.has("nodes"):
+		nodes = c.number("--nodes", g.flag("nodes"))
+		worstNodes = nodes
+	case g.has("processing-units"):
+		pu := c.number("--processing-units", g.flag("processing-units"))
+		nodes = pu / 1000.0
+		worstNodes = nodes
+	case g.has("autoscaling-min-nodes") || g.has("autoscaling-max-nodes"):
+		nodes = c.number("--autoscaling-min-nodes", g.flag("autoscaling-min-nodes"))
+		worstNodes = c.number("--autoscaling-max-nodes", g.flag("autoscaling-max-nodes"))
+		if worstNodes < nodes {
+			worstNodes = nodes
+		}
+		c.b.assume("Spanner autoscaling: expected total uses --autoscaling-min-nodes, worst case uses --autoscaling-max-nodes.")
+	case g.has("autoscaling-min-processing-units") || g.has("autoscaling-max-processing-units"):
+		nodes = c.number("--autoscaling-min-processing-units", g.flag("autoscaling-min-processing-units")) / 1000.0
+		worstNodes = c.number("--autoscaling-max-processing-units", g.flag("autoscaling-max-processing-units")) / 1000.0
+		if worstNodes < nodes {
+			worstNodes = nodes
+		}
+		c.b.assume("Spanner autoscaling: expected total uses --autoscaling-min-processing-units, worst case uses --autoscaling-max-processing-units.")
+	default:
+		c.unknown = append(c.unknown, "the Spanner compute capacity (no --nodes, --processing-units, or autoscaling bounds)")
+		return ns
+	}
+	if len(c.unknown) > 0 {
+		return ns
+	}
+	if nodes <= 0 {
+		c.unknown = append(c.unknown, "the Spanner compute capacity must be positive")
+		return ns
+	}
+	n := float64(len(ns))
+	c.charge(fmt.Sprintf("Cloud Spanner %s (%s): %g node(s)", ed, cfg, n*nodes),
+		"spanner.node."+ed, loc, n*nodes, n*worstNodes, "node")
+	c.b.assume("Cloud Spanner database storage (SSD/HDD per GiB-hour), backups, and network egress are billed separately as data is stored.")
+	c.b.assume("Cloud Spanner bills a 1-hour minimum for newly provisioned compute capacity.")
+	for i, x := range ns {
+		ns[i] = resourceKey("spanner", c.w.Project, "-", x) // Spanner instance IDs are unique per project
 	}
 	return ns
 }

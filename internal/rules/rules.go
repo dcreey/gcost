@@ -38,14 +38,15 @@ type GcloudDefaults struct {
 
 // Ops is the whole file.
 type Ops struct {
-	Checked               string            `json:"checked"`
-	Sources               map[string]string `json:"sources"`
-	Methods               map[string]Method `json:"methods"`
-	Gcloud                GcloudDefaults    `json:"gcloud"`
-	ListPageSize          int64             `json:"listPageSize"`
-	MinimumDays           map[string]int    `json:"minimumDays"`
-	SoftDeleteDefaultDays int               `json:"softDeleteDefaultDays"`
-	WorstCase             struct {
+	Checked                string            `json:"checked"`
+	Sources                map[string]string `json:"sources"`
+	Methods                map[string]Method `json:"methods"`
+	Gcloud                 GcloudDefaults    `json:"gcloud"`
+	ListPageSize           int64             `json:"listPageSize"`
+	MinimumDays            map[string]int    `json:"minimumDays"`
+	SoftDeleteDefaultDays  int               `json:"softDeleteDefaultDays"`
+	BucketRelocationPerGiB float64           `json:"bucketRelocationPerGiB"`
+	WorstCase              struct {
 		RetryFraction float64 `json:"retryFraction"`
 	} `json:"worstCase"`
 	Rules []Rule `json:"rules"`

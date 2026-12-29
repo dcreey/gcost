@@ -64,12 +64,25 @@ func main() {
 // fetchRates rebuilds data/rates.json from every service internal/rates needs. A key no SKU
 // matches is left out (gcost then asks about commands that need it) and listed.
 func fetchRates(out, tok string) int {
+	client := &http.Client{Timeout: 60 * time.Second}
+	n, missing, err := fetchRatesFrom(client, "", out, tok, rates.Services)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fetchprices:", err)
+		return 1
+	}
+	fmt.Printf("%s: %d rates; no SKU matched (left out, gcost asks): %v\n", out, n, missing)
+	return 0
+}
+
+// fetchRatesFrom fetches the given services from base ("" for the live Cloud Billing Catalog API),
+// merges with any existing table at out (preserving page-verified keys with no matched SKU), and
+// writes the result atomically to out.
+func fetchRatesFrom(client *http.Client, base, out, tok string, services map[string]string) (int, []string, error) {
 	files := map[string]*catalog.File{}
-	for name, id := range rates.Services {
-		f, err := catalog.FetchService(&http.Client{Timeout: 60 * time.Second}, "", tok, id, 1)
+	for name, id := range services {
+		f, err := catalog.FetchService(client, base, tok, id, 1)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "fetchprices:", name, err)
-			return 1
+			return 0, nil, fmt.Errorf("%s: %w", name, err)
 		}
 		files[name] = f
 	}
@@ -79,11 +92,16 @@ func fetchRates(out, tok string) int {
 			t.Add(rates.Keep(prev, missing))
 		}
 	}
-	b, _ := json.MarshalIndent(t, "", " ")
-	if err := os.WriteFile(out, append(b, '\n'), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "fetchprices:", err)
-		return 1
+	b, err := json.MarshalIndent(t, "", " ")
+	if err != nil {
+		return 0, nil, err
 	}
-	fmt.Printf("%s: %d rates; no SKU matched (left out, gcost asks): %v\n", out, len(t.Rates), missing)
-	return 0
+	tmp := out + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return 0, nil, err
+	}
+	if err := os.Rename(tmp, out); err != nil {
+		return 0, nil, err
+	}
+	return len(t.Rates), missing, nil
 }

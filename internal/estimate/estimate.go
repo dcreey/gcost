@@ -141,8 +141,15 @@ var allClasses = []string{"STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"}
 func (e *Estimator) Estimate(c *parse.Command) *Bill {
 	base := e.newBill(c)
 	switch c.Kind {
-	case parse.NotStorage, parse.Trivial, parse.NotEstimated:
+	case parse.NotStorage, parse.Trivial:
 		base.Kind, base.Reason = string(c.Kind), c.Reason
+		base.finish()
+		return base
+	case parse.NotEstimated:
+		base.Kind, base.Reason = string(c.Kind), c.Reason
+		if strings.HasPrefix(c.Name, "batch-operations") {
+			e.batchOperations(base, c)
+		}
 		base.finish()
 		return base
 	}
@@ -233,6 +240,8 @@ func (e *Estimator) run(c *parse.Command) *Bill {
 		e.compose(c)
 	case "buckets update":
 		e.bucketsUpdate(c)
+	case "buckets relocate":
+		e.bucketsRelocate(c)
 	case "restore":
 		e.restore(c)
 	default:

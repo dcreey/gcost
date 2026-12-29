@@ -91,12 +91,13 @@ These are worth it, because one command can cost dollars:
 | `cat` | like a download | |
 | `restore` | Class A Standard per object, plus 1 per 1,000 for bulk | |
 
-These aren't worth estimating, because they're a handful of operations and well under a cent. gcost runs them with a note: `buckets create/describe/delete`, IAM get/set/bindings, labels and settings, `objects describe`, `hmac`, `sign-url` (local), `service-agent`, `folders`, `managed-folders`, `hash`, `--help`. `buckets update` is priced (one patch) and notes what its settings do later.
+| `buckets relocate` | $0.04/GiB relocation fee, 1 Class A op per object moved, inter-region transfer (waived on custom dual-region overlap), destination replication; temporary dual-location storage + Storage Intelligence noted | no cold retrieval or early-delete fees |
+
+These aren't worth estimating, because they're a handful of operations and well under a cent. gcost runs them with a note: `buckets create/describe/delete`, IAM get/set/bindings, labels and settings, `objects describe`, `hmac`, `sign-url` (local), `service-agent`, `folders`, `managed-folders`, `hash`, read-only `batch-operations` (`jobs list/describe/cancel/delete`), `--help`. `buckets update` is priced (one patch) and notes what its settings do later.
 
 gcost doesn't estimate these yet. It says so and asks:
 
-- `buckets relocate`, which moves everything and can be expensive
-- `batch-operations`
+- `batch-operations jobs create` (prints structured warnings covering Storage Intelligence, Class A listing pages even on `--dry-run`, and per-object Class A + Class B or early-delete caveats)
 - `diagnose`, which writes test objects
 - Storage Insights and Intelligence
 - Anywhere Cache
@@ -169,11 +170,10 @@ A **big gap** is a worst case more than 5× the expected total, or more than $1 
    - First release.
    - Project page on usefulailab.org.
 3. **Later:**
-   - Price `buckets relocate` and `batch-operations`.
    - Count a prefix from a local manifest file (`--manifest`) instead of the whole bucket.
    - Estimate `gsutil` commands too.
    - Read the user's billing export (BigQuery is metered, so this would be opt-in only) to show free-tier use so far.
-4. **BigQuery (done, v0.2):** `bq query` priced from a free dry run (on demand, `us` only so far), the other `bq` commands sorted into free, ask and unpriced; `data/rates.json` and `internal/rates` hold prices beyond Cloud Storage, with a generator (`go run ./tools/fetchprices -rates`) tested on a saved sample. gcost's own cloud calls go through one allow-list (`internal/realbin/allow.go`).
-5. **Billed resources (done, v0.2):** every other gcloud command is classed free, priced, ask or unpriced (`internal/estimate/resources.go`, one table); created resources are recorded as running in the ledger and counted by the hour until a successful delete (`internal/ledger/running.go`). Custom types, other families and regions wait for the first real `fetchprices -rates` run.
+4. **BigQuery (done, v0.2):** `bq query` priced from a free dry run (on demand across `us`, `eu`, and major US/Europe/Asia regions), the other `bq` commands sorted into free, ask and unpriced; `data/rates.json` and `internal/rates` hold prices beyond Cloud Storage, with a generator (`go run ./tools/fetchprices -rates`) tested on saved multi-service fixtures. gcost's own cloud calls go through one allow-list (`internal/realbin/allow.go`).
+5. **Billed resources & multi-region pricing (done):** every other gcloud command is classed free, priced, ask or unpriced (`internal/estimate/resources.go`, one table), with multi-region rates across 11 major US/Europe/Asia regions (+ Spanner multi-regions), Compute Engine / GKE GPU accelerators (`--accelerator`), instance templates, Memorystore for Redis, Cloud Spanner, and `buckets relocate` / structured `batch-operations` warnings; created resources are recorded as running in the ledger and counted by the hour until a successful delete (`internal/ledger/running.go`). Custom VM types, other families/GPUs (N4, L4, A100, H100) and additional regions wait for the owner's live `fetchprices -rates` run.
 6. **Kill switch on gcost's rates (done):** the check prices from `data/rates.json`, adds attached persistent disks and Cloud SQL storage, groups VM uptime by machine type through its metadata label, and logs usage it has no rate for as unpriced (never $0, never a trigger). Not covered: GKE's fee, IPs, detached disks, GPUs and the services gcost only asks about (killswitch/README.md).
 7. **Maybe:** Pub/Sub, Firestore exports.

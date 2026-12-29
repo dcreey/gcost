@@ -122,3 +122,31 @@ func TestResourceApprovedThenDeletedOverBudget(t *testing.T) {
 		t.Fatalf("still running:\n%s", out)
 	}
 }
+
+// Memorystore for Redis and Cloud Spanner creates are priced, tracked as running in spend, and
+// ended when deleted through the wrapper.
+func TestRedisAndSpannerRunningLifecycle(t *testing.T) {
+	e, _ := wrapEnv(t)
+	e.vars["GCOST_BUDGET"] = "200/day"
+	e.vars["GCOST_MAX"] = "100"
+	e.vars["CLOUDSDK_CORE_PROJECT"] = "p"
+
+	if code, _, errs := e.sh("gcloud redis instances create cache1 --region=europe-west1 --size=5 --tier=standard", ""); code != 0 || !strings.Contains(errs, "/hour") {
+		t.Fatalf("redis create: %d %s", code, errs)
+	}
+	if code, _, errs := e.sh("gcloud spanner instances create sp1 --config=regional-us-central1 --processing-units=500", ""); code != 0 || !strings.Contains(errs, "/hour") {
+		t.Fatalf("spanner create: %d %s", code, errs)
+	}
+	if _, out, _ := e.gcost("", "spend"); !strings.Contains(out, "redis|p|europe-west1|cache1") || !strings.Contains(out, "spanner|p|-|sp1") {
+		t.Fatalf("spend missing running redis/spanner:\n%s", out)
+	}
+	if code, _, errs := e.sh("gcloud redis instances delete cache1 --region=europe-west1", ""); code != 0 || !strings.Contains(errs, "saves ") {
+		t.Fatalf("redis delete: %d %s", code, errs)
+	}
+	if code, _, errs := e.sh("gcloud spanner instances delete sp1", ""); code != 0 || !strings.Contains(errs, "saves ") {
+		t.Fatalf("spanner delete: %d %s", code, errs)
+	}
+	if _, out, _ := e.gcost("", "spend"); strings.Contains(out, "\nRunning") || strings.Contains(out, "redis|p|europe-west1|cache1") || strings.Contains(out, "spanner|p|-|sp1") {
+		t.Fatalf("still running after deletes:\n%s", out)
+	}
+}

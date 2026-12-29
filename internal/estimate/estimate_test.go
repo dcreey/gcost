@@ -344,8 +344,124 @@ func TestKindsPassThrough(t *testing.T) {
 	if b := bill(t, e, "gcloud storage buckets describe gs://x"); b.Kind != "trivial" {
 		t.Error(b.Kind)
 	}
-	if b := bill(t, e, "gcloud storage buckets relocate gs://x --location=us"); b.Kind != "not-estimated" || !strings.Contains(b.Text(), "NOT ESTIMATED") {
+	if b := bill(t, e, "gcloud storage batch-operations jobs create j --bucket=x --put-metadata=a=b"); b.Kind != "not-estimated" || !strings.Contains(b.Text(), "NOT ESTIMATED") {
 		t.Error(b.Kind)
+	}
+}
+
+func TestBucketsRelocate(t *testing.T) {
+	// Regional Standard bucket in us-central1 relocated to europe-west1:
+	// $0.04/GiB relocation fee + Class A rewrite ops + NA->EU transfer ($0.05/GiB), no replication.
+	src := archiveBucket()
+	src.Class = "STANDARD"
+	f := &facts.Fake{
+		Buckets: map[string]*facts.Bucket{"lab-photos": src},
+		Count:   map[string][3]int64{"lab-photos": {10_000, 100 << 30, 0}},
+		AsOf:    "2026-12-24T11:00:00Z",
+	}
+	b := bill(t, est(t, f, DefaultOverrides()), "gcloud storage buckets relocate gs://lab-photos --location=europe-west1")
+	if b.Kind != "estimated" || b.Confidence != High {
+		t.Fatalf("relocate: kind=%s conf=%s reason=%s\n%s", b.Kind, b.Confidence, b.Reason, b.Text())
+	}
+	near(t, "relocation fee", line(t, b, "Bucket relocation fee").Cost, 100*0.04)
+	near(t, "rewrite ops", line(t, b, "Relocate objects").Cost, 10_000*0.000005)
+	near(t, "NA->EU transfer", line(t, b, "Transfer us-central1 to europe-west1").Cost, 100*0.05)
+	if !has(b.Warnings, "BOTH the source and destination locations") {
+		t.Errorf("missing dual-location storage warning: %v", b.Warnings)
+	}
+	if !has(b.NotEstimated, "Storage Intelligence") {
+		t.Errorf("missing Storage Intelligence note: %v", b.NotEstimated)
+	}
+	if !has(b.Assumptions, "retrieval fees and early-delete charges are NOT assessed") {
+		t.Errorf("missing no-retrieval/no-early-delete note: %v", b.Assumptions)
+	}
+
+	// Archive bucket relocated to multi-region US: Archive multi-region Class A + replication + cold warning.
+	fArch := &facts.Fake{
+		Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()},
+		Count:   map[string][3]int64{"lab-photos": {10_000, 10 << 30, 0}},
+		AsOf:    "2026-12-24T11:00:00Z",
+	}
+	bArch := bill(t, est(t, fArch, DefaultOverrides()), "gcloud storage buckets relocate gs://lab-photos --location=us")
+	near(t, "archive multi-region Class A", line(t, bArch, "Relocate objects").UnitPrice, 0.0001)
+	line(t, bArch, "Replication into multi-region us")
+	if !has(bArch.Warnings, "Relocating a archive bucket") {
+		t.Errorf("missing archive warning: %v", bArch.Warnings)
+	}
+
+	// Custom dual-region with overlapping source region skips inter-region transfer.
+	bDual := bill(t, est(t, f, DefaultOverrides()), "gcloud storage buckets relocate gs://lab-photos --location=us --placement=us-central1,us-east1")
+	for _, l := range bDual.Lines {
+		if strings.HasPrefix(l.What, "Transfer ") {
+			t.Errorf("overlapping custom dual-region must not charge transfer: %+v", l)
+		}
+	}
+	if !has(bDual.Assumptions, "overlaps with --placement") {
+		t.Errorf("missing overlap assumption: %v", bDual.Assumptions)
+	}
+
+	// Unknown object counts (Monitoring denied): Low confidence with wide worst-case range.
+	fDenied := &facts.Fake{
+		Buckets:   map[string]*facts.Bucket{"lab-photos": src},
+		CountsErr: facts.ErrDenied("monitoring.timeSeries.list"),
+	}
+	bLow := bill(t, est(t, fDenied, DefaultOverrides()), "gcloud storage buckets relocate gs://lab-photos --location=europe-west1")
+	if bLow.Kind != "estimated" || bLow.Confidence != Low || !bLow.BigGap || bLow.Worst < 40 {
+		t.Errorf("unknown counts relocate: kind=%s conf=%s gap=%v worst=%v", bLow.Kind, bLow.Confidence, bLow.BigGap, bLow.Worst)
+	}
+
+	// --dry-run validates without moving data.
+	bDry := bill(t, est(t, f, DefaultOverrides()), "gcloud storage buckets relocate gs://lab-photos --location=europe-west1 --dry-run")
+	if bDry.Kind != "estimated" || bDry.Expected > 0.001 {
+		t.Errorf("dry-run relocate: kind=%s expected=%v", bDry.Kind, bDry.Expected)
+	}
+
+	// --finalize asks with resync warning.
+	bFin := bill(t, est(t, f, DefaultOverrides()), "gcloud storage buckets relocate --finalize --operation=projects/p/locations/global/operations/op1")
+	if bFin.Kind != "not-estimated" || !has(bFin.Warnings, "Finalization") {
+		t.Errorf("finalize relocate: kind=%s warnings=%v", bFin.Kind, bFin.Warnings)
+	}
+}
+
+func TestBatchOperations(t *testing.T) {
+	e := est(t, &facts.Fake{}, DefaultOverrides())
+
+	// Metadata update job: not-estimated with Storage Intelligence, listing, and Class A + Class B caveats.
+	b := bill(t, e, "gcloud storage batch-operations jobs create job1 --bucket=my-bkt --put-metadata=Cache-Control=no-cache")
+	if b.Kind != "not-estimated" || !strings.Contains(b.Reason, "bucket my-bkt") {
+		t.Fatalf("batch put-metadata: kind=%s reason=%s", b.Kind, b.Reason)
+	}
+	if !has(b.Warnings, "Storage Intelligence") || !has(b.Warnings, "1 Class A AND 1 Class B") || !has(b.Warnings, "list bucket contents") {
+		t.Errorf("missing batch warnings: %v", b.Warnings)
+	}
+
+	// Delete job: warns about soft-delete and early-delete.
+	bDel := bill(t, e, "gcloud storage batch-operations jobs create job2 --bucket=my-bkt --delete-object")
+	if bDel.Kind != "not-estimated" || !has(bDel.Warnings, "--delete-object") || !has(bDel.Warnings, "early-delete") {
+		t.Errorf("batch delete warnings: %v", bDel.Warnings)
+	}
+
+	// Rewrite job: warns about retrieval & early-delete for cold classes.
+	bRew := bill(t, e, "gcloud storage batch-operations jobs create job3 --bucket=my-bkt --rewrite-object=kms-key=k")
+	if bRew.Kind != "not-estimated" || !has(bRew.Warnings, "--rewrite-object") {
+		t.Errorf("batch rewrite warnings: %v", bRew.Warnings)
+	}
+
+	// Dry-run job: still asks and explicitly warns dry runs can incur listing Class A ops.
+	bDry := bill(t, e, "gcloud storage batch-operations jobs create job4 --bucket=my-bkt --put-metadata=a=b --dry-run")
+	if bDry.Kind != "not-estimated" || !has(bDry.Warnings, "dry-run jobs may still list") {
+		t.Errorf("batch dry-run warnings: %v", bDry.Warnings)
+	}
+
+	// Read-only / cancel subcommands are trivial.
+	for _, cmd := range []string{
+		"gcloud storage batch-operations jobs list",
+		"gcloud storage batch-operations jobs describe job1",
+		"gcloud storage batch-operations jobs cancel job1",
+	} {
+		if bt := bill(t, e, cmd); bt.Kind != "trivial" {
+			t.Errorf("%s: kind=%s, want trivial", cmd, bt.Kind)
+		}
 	}
 }
 

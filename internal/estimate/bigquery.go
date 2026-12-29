@@ -190,7 +190,13 @@ func bqAskReason(a bqArgs, rt *rates.Table) string {
 	switch a.cmd {
 	case "load", "cp", "partition":
 		r := "it adds data to BigQuery, which is stored at a monthly rate on data gcost can't size"
-		if s, ok := rt.Get("bq.storage.active-logical", "us"); ok {
+		loc := a.vals["location"]
+		if loc == "" {
+			loc = "us"
+		}
+		if s, ok := rt.Get("bq.storage.active-logical", loc); ok {
+			r += fmt.Sprintf(" (in %s, about %s per GiB a month while active)", loc, price(s.Price*730))
+		} else if s, ok := rt.Get("bq.storage.active-logical", "us"); ok {
 			r += fmt.Sprintf(" (in the US, about %s per GiB a month while active)", price(s.Price*730))
 		}
 		return r
