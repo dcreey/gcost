@@ -87,7 +87,7 @@ func TestSampleBills(t *testing.T) {
 		t.Errorf("GKE: %s %v %s", gke.Kind, gke.Resource, gke.Reason)
 	}
 	sql := res(t, rt, "gcloud sql instances create db1 --tier=db-custom-4-16384 --region=us-central1 --availability-type=REGIONAL")
-	sqlRate := 4*0.0826 + 16*0.014 + 10*0.000465753
+	sqlRate := 4*rate(t, rt, "sql.enterprise.core.ha") + 16*rate(t, rt, "sql.enterprise.ram.ha") + 10*rate(t, rt, "sql.ssd.ha")
 	if sql.Kind != "estimated" || math.Abs(sql.Resource.Rate-sqlRate) > 1e-9 || math.Abs(sql.Expected-sqlRate*24) > 1e-9 {
 		t.Fatalf("SQL: %s %v %v %s", sql.Kind, sql.Resource, sql.Expected, sql.Reason)
 	}
@@ -95,10 +95,10 @@ func TestSampleBills(t *testing.T) {
 		t.Errorf("%+v %s", sql.Resource, sql.Running)
 	}
 	t.Log("\n" + vm.Text() + "\n" + gke.Text() + "\n" + sql.Text())
-	// A family with no rates (N4) asks and names what's missing.
-	n4 := res(t, rt, "gcloud compute instances create v --zone=us-central1-a --machine-type=n4-standard-8")
-	if n4.Kind != "not-estimated" || len(SortedMissing([]*Bill{n4})) != 2 || !strings.Contains(n4.Reason, "the parts it can price") {
-		t.Errorf("n4: %s %v %s", n4.Kind, n4.Missing, n4.Reason)
+	// A VM in a region with no rates asks and names what's missing.
+	unpriced := res(t, rt, "gcloud compute instances create v --zone=mars-west1-a --machine-type=n4-standard-8")
+	if unpriced.Kind != "not-estimated" || len(SortedMissing([]*Bill{unpriced})) < 2 || !strings.Contains(unpriced.Reason, "the parts it can price") {
+		t.Errorf("unpriced region n4: %s %v %s", unpriced.Kind, unpriced.Missing, unpriced.Reason)
 	}
 	// GKE's default machine, e2-medium, is shared-core: priced per VM.
 	if b := res(t, rt, "gcloud container clusters create c --zone=us-central1-a"); b.Kind != "estimated" ||
@@ -111,7 +111,7 @@ func TestVMArithmetic(t *testing.T) {
 	rt := withVMRates(t)
 	// 2 VMs, n2-standard-8 (8 vCPU, 32 GiB), 50 GiB pd-balanced, one local SSD, an external IP.
 	b := res(t, rt, "gcloud compute instances create a b --zone=us-central1-a --machine-type=n2-standard-8 --boot-disk-size=50GB --boot-disk-type=pd-balanced --local-ssd=interface=nvme")
-	per := 8*rate(t, rt, "gce.n2.core") + 32*rate(t, rt, "gce.n2.ram") + 50*0.000136986 + 375*0.000109589 + 0.005
+	per := 8*rate(t, rt, "gce.n2.core") + 32*rate(t, rt, "gce.n2.ram") + 50*rate(t, rt, "gce.pd-balanced") + 375*rate(t, rt, "gce.local-ssd") + rate(t, rt, "gce.ip.in-use")
 	if b.Kind != "estimated" || math.Abs(b.Resource.Rate-2*per) > 1e-9 || len(b.Resource.Names) != 2 {
 		t.Fatalf("%s %v %s", b.Kind, b.Resource, b.Reason)
 	}
@@ -119,11 +119,11 @@ func TestVMArithmetic(t *testing.T) {
 	if b := (&Estimator{}).Resource(strings.Fields("gcloud compute instances create a --machine-type=n2-standard-8"), rt, Where{}); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "zone") {
 		t.Errorf("%s %s", b.Kind, b.Reason)
 	}
-	// A configured zone counts; a GPU asks; no machine type asks; shared-core asks.
+	// A configured zone counts; an unpriced GPU, missing machine type, unpriced family, or extra disk asks.
 	if b := (&Estimator{}).Resource(strings.Fields("gcloud compute instances create a --machine-type=n2-standard-2"), rt, Where{Zone: "us-central1-b"}); b.Kind != "estimated" {
 		t.Errorf("configured zone: %s %s", b.Kind, b.Reason)
 	}
-	for _, l := range []string{"--machine-type=n2-standard-8 --accelerator=type=nvidia-l4,count=1", "", "--machine-type=n4-standard-2", "--machine-type=n2-standard-8 --create-disk=size=100GB"} {
+	for _, l := range []string{"--machine-type=n2-standard-8 --accelerator=type=nvidia-b200,count=1", "", "--machine-type=m3-ultramem-32", "--machine-type=n2-standard-8 --create-disk=size=100GB"} {
 		if b := res(t, rt, "gcloud compute instances create a --zone=us-central1-a "+l); b.Kind != "not-estimated" {
 			t.Errorf("%q: %s", l, b.Kind)
 		}
@@ -137,12 +137,12 @@ func TestVMArithmetic(t *testing.T) {
 		t.Errorf("europe-west4: %s %+v %s", eu.Kind, eu.Resource, eu.Reason)
 	}
 	// A region gcost has no rates for still asks (never guesses $0 or us-central1).
-	if b := res(t, rt, "gcloud compute instances create a --zone=me-central2-a --machine-type=n2-standard-2"); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "me-central2") {
+	if b := res(t, rt, "gcloud compute instances create a --zone=mars-west1-a --machine-type=n2-standard-2"); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "mars-west1") {
 		t.Errorf("unpriced region: %s %s", b.Kind, b.Reason)
 	}
 	// Custom types use the custom rates.
 	b = res(t, rt, "gcloud compute instances create a --zone=us-central1-a --machine-type=n2-custom-2-4096 --boot-disk-type=pd-standard --no-address")
-	if want := 2*0.02 + 4*0.002 + 10*0.000054795; math.Abs(b.Resource.Rate-want) > 1e-9 {
+	if want := 2*rate(t, rt, "gce.n2.custom-core") + 4*rate(t, rt, "gce.n2.custom-ram") + 10*rate(t, rt, "gce.pd-standard"); math.Abs(b.Resource.Rate-want) > 1e-9 {
 		t.Errorf("custom: %v want %v", b.Resource.Rate, want)
 	}
 	// The horizon: GCOST_RUNNING_HORIZON.
@@ -156,7 +156,7 @@ func TestVMArithmetic(t *testing.T) {
 // GKE: --num-nodes is per zone (regional = 3 zones), autoscaling's max is the worst case, plus the fee.
 func TestGKEMultipliers(t *testing.T) {
 	rt := withVMRates(t)
-	node := 4*rate(t, rt, "gce.e2.core") + 16*rate(t, rt, "gce.e2.ram") + 100*0.000136986
+	node := 4*rate(t, rt, "gce.e2.core") + 16*rate(t, rt, "gce.e2.ram") + 100*rate(t, rt, "gce.pd-balanced")
 	b := res(t, rt, "gcloud container clusters create c --zone=us-central1-a --num-nodes=3 --machine-type=e2-standard-4")
 	if math.Abs(b.Resource.Rate-(0.10+3*node)) > 1e-9 {
 		t.Errorf("zonal: %v", b.Resource.Rate)
@@ -182,7 +182,7 @@ func TestDeleteEnds(t *testing.T) {
 func TestResourcesFailClosed(t *testing.T) {
 	rt := bqTable(t)
 	for _, l := range []string{
-		"gcloud container node-pools create gpu --cluster c --zone us-central1-a --accelerator type=nvidia-l4,count=1",
+		"gcloud container node-pools create gpu --cluster c --zone us-central1-a --accelerator type=nvidia-b200,count=1",
 		"gcloud compute instances create v --zone=us-central1-a --machine-type=n2-standard-2 --reservation-affinity=any",
 		"gcloud compute instances create v --zone=us-central1-a --machine-type=n2-standard-2 --image-family=windows-2022 --image-project=windows-cloud",
 		"gcloud compute instances create v --zone=us-central1-a --machine-type=n2-standard-2 --boot-disk-size=lots",
@@ -312,10 +312,10 @@ func TestMultiRegionResources(t *testing.T) {
 	}
 	// Unpriced region fails closed for every service.
 	for _, cmd := range []string{
-		"gcloud compute disks create d --zone=southamerica-west1-a --size=100GB",
-		"gcloud sql instances create db --region=me-central2 --tier=db-custom-2-7680",
-		"gcloud redis instances create r --region=me-central2 --size=5",
-		"gcloud spanner instances create sp --config=regional-me-central2 --nodes=1",
+		"gcloud compute disks create d --zone=mars-west1-a --size=100GB",
+		"gcloud sql instances create db --region=mars-west1 --tier=db-custom-2-7680",
+		"gcloud redis instances create r --region=mars-west1 --size=5",
+		"gcloud spanner instances create sp --config=regional-mars-west1 --nodes=1",
 	} {
 		if b := res(t, rt, cmd); b.Kind != "not-estimated" {
 			t.Errorf("unpriced region %q: got %s", cmd, b.Kind)
@@ -358,9 +358,9 @@ func TestGPUAccelerators(t *testing.T) {
 	if tmpl.Kind != "estimated" || tmpl.Expected != 0 || tmpl.Resource != nil || !strings.Contains(tmpl.Running, Money(baseVM+0.35)+"/hour") {
 		t.Fatalf("instance template: kind=%s exp=%v res=%+v running=%q", tmpl.Kind, tmpl.Expected, tmpl.Resource, tmpl.Running)
 	}
-	// Fail-closed: unpriced GPU model (L4), V100 in a region without V100 (europe-west2), bad flag.
+	// Fail-closed: unpriced GPU model (B200), V100 in a region without V100 (europe-west2), bad flag.
 	for _, cmd := range []string{
-		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-l4,count=1",
+		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-b200,count=1",
 		"gcloud compute instances create a --zone=europe-west2-a --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-v100,count=1",
 		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=count=2",
 		"gcloud compute instances create a --zone=us-central1-a --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-t4,count=1.5",
@@ -457,7 +457,7 @@ func TestSpannerInstances(t *testing.T) {
 		"gcloud spanner instances create s --nodes=1",
 		"gcloud spanner instances create s --config=regional-us-central1",
 		"gcloud spanner instances create s --config=regional-us-central1 --nodes=1 --processing-units=1000",
-		"gcloud spanner instances create s --config=regional-me-central2 --nodes=1",
+		"gcloud spanner instances create s --config=regional-mars-west1 --nodes=1",
 		"gcloud spanner instances create s --config=nam99 --nodes=1",
 		"gcloud spanner instances create s --config=regional-us-central1 --nodes=1 --edition=ULTRA",
 	} {

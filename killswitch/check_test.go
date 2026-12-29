@@ -96,18 +96,24 @@ func TestMonitoringErrorsTriggerNothing(t *testing.T) {
 }
 
 func TestMachineHour(t *testing.T) {
+	usCore, _ := regional("gce.e2.core", "us-central1")
+	usRAM, _ := regional("gce.e2.ram", "us-central1")
 	euCore, ok1 := regional("gce.e2.core", "europe-west1")
 	euRAM, ok2 := regional("gce.e2.ram", "europe-west1")
+	n1Core, _ := regional("gce.n1.core", "us-central1")
+	n1RAM, _ := regional("gce.n1.ram", "us-central1")
+	n2Core, _ := regional("gce.n2.core", "us-central1")
+	n2RAM, _ := regional("gce.n2.ram", "us-central1")
 	if !ok1 || !ok2 {
 		t.Fatal("missing europe-west1 e2 rates")
 	}
 	for mt, want := range map[string]float64{
 		// us-central1 and europe-west1: the table's own verified rates; unpriced region (or no zone): us-central1 × margin.
-		"e2-standard-4 us-central1":                             4*0.021811 + 16*0.002923,
+		"e2-standard-4 us-central1":                             4*usCore + 16*usRAM,
 		"e2-standard-4 europe-west1":                            4*euCore + 16*euRAM,
-		"e2-standard-4 southamerica-east1":                      (4*0.021811 + 16*0.002923) * 1.4,
-		"n1-standard-2 ":                                        (2*0.031611 + 7.5*0.004237) * 1.4,
-		"n2-custom-8-32768 us-central1":                         (8*0.031611 + 32*0.004237) * 1.4, // custom: always the margin
+		"e2-standard-4 mars-west1":                              (4*usCore + 16*usRAM) * regionMargin,
+		"n1-standard-2 ":                                        (2*n1Core + 7.5*n1RAM) * regionMargin,
+		"n2-custom-8-32768 us-central1":                         (8*n2Core + 32*n2RAM) * regionMargin, // custom: always the margin
 		"zones/us-central1-a/machineTypes/e2-micro us-central1": 0.008376,
 	} {
 		name, region, _ := strings.Cut(mt, " ")
@@ -115,7 +121,7 @@ func TestMachineHour(t *testing.T) {
 			t.Errorf("%s: %v, want %v", mt, got, want)
 		}
 	}
-	for _, mt := range []string{"a2-highgpu-1g", "strange", "n4-standard-2", ""} {
+	for _, mt := range []string{"a2-highgpu-1g", "strange", "m3-ultramem-32", ""} {
 		if _, ok := machineHour(mt, "us-central1"); ok {
 			t.Errorf("%s: priced a machine type with no rate", mt)
 		}

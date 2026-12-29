@@ -101,8 +101,8 @@ func TestBQUnknowns(t *testing.T) {
 		t.Fatalf("0 bytes: %s %v", b.Kind, b.Expected)
 	}
 	// A location gcost has no price for: asks.
-	f = &facts.Fake{DryRuns: map[string]*facts.DryRun{"SELECT * FROM t": {Bytes: 5e9, Tables: 1, Statement: "SELECT", Location: "me-central2"}}}
-	if b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", "SELECT * FROM t"}, bqTable(t)); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "me-central2") {
+	f = &facts.Fake{DryRuns: map[string]*facts.DryRun{"SELECT * FROM t": {Bytes: 5e9, Tables: 1, Statement: "SELECT", Location: "mars-west1"}}}
+	if b := (&Estimator{F: f}).BigQuery([]string{"bq", "query", "SELECT * FROM t"}, bqTable(t)); b.Kind != "not-estimated" || !strings.Contains(b.Reason, "mars-west1") {
 		t.Fatalf("%s %s", b.Kind, b.Reason)
 	}
 	// A shell variable in the query (the hook sees the line before the shell expands it).

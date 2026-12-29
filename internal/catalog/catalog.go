@@ -174,6 +174,9 @@ func FetchService(client *http.Client, base, token, service string, min int) (*F
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
+		if qp := strings.TrimSpace(os.Getenv("GCOST_QUOTA_PROJECT")); qp != "" {
+			req.Header.Set("X-Goog-User-Project", qp)
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err

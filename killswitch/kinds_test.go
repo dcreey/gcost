@@ -164,7 +164,7 @@ func TestRegionalRates(t *testing.T) {
 		}
 	}
 	sql, _ := regional("sql.enterprise.core.ha", "us-central1")
-	if p, _ := regional("sql.enterprise.core.ha", "asia-south1"); math.Abs(p-sql*regionMargin) > 1e-12 || sql != 0.0826 {
+	if p, _ := regional("sql.enterprise.core.ha", "mars-west1"); math.Abs(p-sql*regionMargin) > 1e-12 || sql != 0.0826 {
 		t.Errorf("Cloud SQL: %v in us-central1, %v elsewhere", sql, p)
 	}
 }

@@ -91,10 +91,10 @@ func TestFromCatalogMultiRegionAndServices(t *testing.T) {
 		Source:  "test-spanner",
 		Fetched: "2026-12-29T00:00:00Z",
 		SKUs: []catalog.SKU{
-			{ID: "SPAN-STD", Description: "Standard Edition Regional Compute Capacity", Regions: []string{"us-central1"}, Unit: "h",
-				Tiers: []catalog.Tier{{Start: 0, Price: 0.90}}, Effective: "2026-12-29"},
-			{ID: "SPAN-EP", Description: "Enterprise Plus Edition Multi-Region Compute Capacity", Regions: []string{"nam3"}, Unit: "h",
-				Tiers: []catalog.Tier{{Start: 0, Price: 3.1065}}, Effective: "2026-12-29"},
+			{ID: "SPAN-STD", Description: "Read-Write Replica for Standard Edition in Iowa (us-central1)", Regions: []string{"us-central1"}, Unit: "h",
+				Tiers: []catalog.Tier{{Start: 0, Price: 0.30}}, Effective: "2026-12-29"},
+			{ID: "SPAN-EP", Description: "Read-Write Replica for Enterprise Plus Edition in Belgium (europe-west1)", Regions: []string{"europe-west1"}, Unit: "h",
+				Tiers: []catalog.Tier{{Start: 0, Price: 0.57}}, Effective: "2026-12-29"},
 		},
 	}
 	tbl, _ := FromCatalog(map[string]*catalog.File{"compute": compute, "redis": redis, "spanner": spanner})
@@ -113,8 +113,11 @@ func TestFromCatalogMultiRegionAndServices(t *testing.T) {
 	if regs := tbl.Regions("redis.basic.m1"); len(regs) != 2 || regs[0] != "europe-west1" || regs[1] != "us-central1" {
 		t.Fatalf("redis regions: %v", regs)
 	}
-	if r, ok := tbl.Get("spanner.node.enterprise-plus", "nam3"); !ok || r.Price != 3.1065 {
-		t.Fatalf("spanner nam3: %+v %v", r, ok)
+	if r, ok := tbl.Get("spanner.node.standard", "us-central1"); !ok || r.Price < 0.899 || r.Price > 0.901 {
+		t.Fatalf("spanner std us-central1 (3x replica): %+v %v", r, ok)
+	}
+	if r, ok := tbl.Get("spanner.node.enterprise-plus", "europe-west1"); !ok || r.Price < 1.709 || r.Price > 1.711 {
+		t.Fatalf("spanner ep europe-west1 (3x replica): %+v %v", r, ok)
 	}
 	// Add replaces an existing (key, region) without creating duplicates.
 	tbl.Add([]Rate{{Key: "spanner.node.standard", Region: "us-central1", Unit: "h", Price: 1.0, Source: "override", Effective: "2026-12-29"}})

@@ -21,7 +21,11 @@ import (
 func main() {
 	out := flag.String("o", "", "output file (default data/prices.json, or data/rates.json with -rates)")
 	rt := flag.Bool("rates", false, "rebuild data/rates.json instead")
+	qp := flag.String("quota-project", "", "Google Cloud project for X-Goog-User-Project quota header (defaults to GCOST_QUOTA_PROJECT)")
 	flag.Parse()
+	if *qp != "" {
+		os.Setenv("GCOST_QUOTA_PROJECT", *qp)
+	}
 	tok := os.Getenv("GCOST_TOKEN")
 	if tok == "" {
 		var err error

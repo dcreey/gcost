@@ -46,9 +46,9 @@ func TestFetchRatesFixtures(t *testing.T) {
 			 "tieredRates":[{"startUsageAmount":0,"unitPrice":{"units":"0","nanos":49000000}}]}}]}
 		]}`,
 		rates.Services["spanner"]: `{"skus":[
-			{"skuId":"SPAN-STD-US","description":"Standard Edition Regional Compute Capacity","category":{"usageType":"OnDemand"},"serviceRegions":["us-central1"],
+			{"skuId":"SPAN-STD-US","description":"Read-Write Replica for Standard Edition in Iowa (us-central1)","category":{"usageType":"OnDemand"},"serviceRegions":["us-central1"],
 			 "pricingInfo":[{"effectiveTime":"2026-12-29T00:00:00Z","pricingExpression":{"usageUnit":"h",
-			 "tieredRates":[{"startUsageAmount":0,"unitPrice":{"units":"0","nanos":900000000}}]}}]}
+			 "tieredRates":[{"startUsageAmount":0,"unitPrice":{"units":"0","nanos":300000000}}]}}]}
 		]}`,
 	}
 
@@ -112,7 +112,7 @@ func TestFetchRatesFixtures(t *testing.T) {
 	if r, ok := tbl.Get("redis.basic.m1", "us-central1"); !ok || r.Price != 0.049 {
 		t.Fatalf("redis: %+v %v", r, ok)
 	}
-	if r, ok := tbl.Get("spanner.node.standard", "us-central1"); !ok || r.Price != 0.9 {
+	if r, ok := tbl.Get("spanner.node.standard", "us-central1"); !ok || r.Price < 0.899 || r.Price > 0.901 {
 		t.Fatalf("spanner: %+v %v", r, ok)
 	}
 	// Page-only rate preserved across rebuild:
