@@ -466,3 +466,29 @@ func TestSpannerInstances(t *testing.T) {
 		}
 	}
 }
+
+// GPUs: --accelerator attaches T4, P4, P100 and V100 to N1 machine types only; L4, A100 and H100
+// come built into G2, A2 and A3, which gcost doesn't price. Anything else asks, never a price.
+func TestGPUPairings(t *testing.T) {
+	rt := bqTable(t)
+	z := " --zone=us-central1-a --no-address"
+	if b := res(t, rt, "gcloud compute instances create g1 --machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-t4,count=1"+z); b.Kind != "estimated" {
+		t.Fatalf("T4 on N1: %s %s", b.Kind, b.Reason)
+	}
+	for line, why := range map[string]string{
+		"--machine-type=n1-standard-4 --accelerator=type=nvidia-l4,count=1":         "built into G2",
+		"--machine-type=n1-standard-8 --accelerator=type=nvidia-tesla-a100,count=1": "built into A2",
+		"--machine-type=n1-standard-8 --accelerator=type=nvidia-h100-80gb,count=8":  "built into A3",
+		"--machine-type=n2-standard-4 --accelerator=type=nvidia-tesla-t4,count=1":   "only to N1",
+		"--machine-type=e2-standard-4 --accelerator=type=nvidia-tesla-v100,count=1": "only to N1",
+		"--machine-type=g2-standard-4":                                              "can't size machine type g2-standard-4",
+		"--machine-type=a2-highgpu-1g":                                              "can't size machine type a2-highgpu-1g",
+		"--machine-type=a3-highgpu-8g":                                              "can't size machine type a3-highgpu-8g",
+		"--machine-type=n1-standard-4 --accelerator=type=nvidia-tesla-k80,count=1":  "gce.gpu.nvidia-tesla-k80",
+	} {
+		b := res(t, rt, "gcloud compute instances create g1 "+line+z)
+		if b.Kind != "not-estimated" || !strings.Contains(b.Reason, why) {
+			t.Errorf("%s: %s %q", line, b.Kind, b.Reason)
+		}
+	}
+}

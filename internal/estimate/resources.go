@@ -707,7 +707,7 @@ func priceInstances(c *priceCtx) []string {
 		c.unknown = append(c.unknown, "the extra disks in --create-disk")
 	}
 	c.vm("VM", machine, n, n, size, dtype)
-	c.accelerators("VM", n, n)
+	c.accelerators("VM", machine, n, n)
 	if k := len(g.flags["local-ssd"]); k > 0 {
 		c.charge(fmt.Sprintf("Local SSD: %g × %d × 375 GiB", n, k), "gce.local-ssd", c.w.Region, n*float64(k)*375, 0, "GiB")
 	}
@@ -726,7 +726,11 @@ func priceInstances(c *priceCtx) []string {
 // accelerators parses every --accelerator flag (type=...,count=... or GKE's accelerator-type/count)
 // and charges n*count (worst worstN*count) GPUs in c.w.Region. Unrecognized keys, missing types,
 // or GPU types with no rate in data/rates.json fail closed (ask).
-func (c *priceCtx) accelerators(label string, n, worstN float64) {
+//
+// Google attaches GPUs with --accelerator only to N1 machine types (T4, P4, P100, V100); L4,
+// A100 and H100 come built into G2, A2 and A3 machine types ("the GPU model is automatically
+// attached", docs.cloud.google.com/compute/docs/gpus, read 2026-12-30). Any other pairing asks.
+func (c *priceCtx) accelerators(label, machine string, n, worstN float64) {
 	for _, spec := range c.g.flags["accelerator"] {
 		var gpuType string
 		count := 1.0
@@ -767,12 +771,28 @@ func (c *priceCtx) accelerators(label string, n, worstN float64) {
 			c.unknown = append(c.unknown, "the GPU type in `--accelerator="+spec+"`")
 			return
 		}
+		if built, ok := builtInGPU[gpuType]; ok {
+			c.unknown = append(c.unknown, "Google doesn't attach "+gpuType+" GPUs with --accelerator: they come built into "+built+" machine types, which gcost doesn't price")
+			return
+		}
+		if fam, _, _, _, ok := MachineSpec(machine); n1GPU[gpuType] && (!ok || fam != "n1") {
+			c.unknown = append(c.unknown, "Google attaches "+gpuType+" GPUs only to N1 machine types, not "+machine)
+			return
+		}
 		if !countSet {
 			c.b.assume("GPU count not given in `--accelerator`: assumed 1 GPU per VM.")
 		}
 		c.charge(fmt.Sprintf("%s: %g × %s GPU", label, n*count, gpuType), "gce.gpu."+gpuType, c.w.Region, n*count, worstN*count, "GPU")
 	}
 }
+
+// GPUs Google attaches to N1 machine types with --accelerator, and GPUs that come only built into
+// a machine type (by the family that has them).
+var (
+	n1GPU      = set("nvidia-tesla-t4 nvidia-tesla-t4-vws nvidia-tesla-p4 nvidia-tesla-p4-vws nvidia-tesla-p100 nvidia-tesla-p100-vws nvidia-tesla-v100")
+	builtInGPU = map[string]string{"nvidia-l4": "G2", "nvidia-l4-vws": "G2", "nvidia-tesla-a100": "A2", "nvidia-a100-80gb": "A2",
+		"nvidia-h100-80gb": "A3", "nvidia-h100-mega-80gb": "A3", "nvidia-h200-141gb": "A3", "nvidia-b200": "A4", "nvidia-gb200": "A4X"}
+)
 
 // priceInstanceTemplate prices `gcloud compute instance-templates create`. Creating a template
 // itself is free (metadata only, no running VM), so gcost does not record a running charge; it
@@ -890,7 +910,7 @@ func (c *priceCtx) nodeVMs(label string) {
 		dtype = "pd-balanced"
 	}
 	c.vm(label, machine, n, most, size, dtype)
-	c.accelerators(label, n, most)
+	c.accelerators(label, machine, n, most)
 }
 
 func priceCluster(c *priceCtx) []string {
