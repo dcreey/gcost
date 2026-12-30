@@ -5,6 +5,7 @@
 #
 # Usage: scripts/release.sh v1.2.3 [--yes]
 #   --yes   don't ask before pushing the tag
+#   RELEASE_NOTES=file   plain-words notes to put above the list of commits
 # Needs: git, go. Optional: gh, or GH_TOKEN / GITHUB_TOKEN, to check CI passed on this commit first.
 set -eu
 
@@ -71,6 +72,11 @@ trap 'rm -f "$NOTES"' EXIT
 {
   echo "gcost $VERSION"
   echo
+  if [ -n "${RELEASE_NOTES:-}" ]; then
+    [ -r "$RELEASE_NOTES" ] || die "can't read RELEASE_NOTES file $RELEASE_NOTES"
+    cat "$RELEASE_NOTES"
+    echo
+  fi
   if [ -n "$LAST" ]; then echo "Changes since $LAST:"; RANGE="$LAST..HEAD"; else echo "First release."; RANGE="HEAD"; fi
   echo
   git log --no-merges --format='- %s' "$RANGE" | grep -v -E '^- (Merge|Bump|build\(deps\))' | head -n 60
