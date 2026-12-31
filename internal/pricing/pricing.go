@@ -7,6 +7,7 @@ package pricing
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,17 +20,10 @@ const GiB = 1 << 30
 // Prices wraps a catalog file with lookups.
 type Prices struct {
 	File *catalog.File
-	byID map[string]catalog.SKU
 }
 
-// New indexes a catalog file.
-func New(f *catalog.File) *Prices {
-	p := &Prices{File: f, byID: map[string]catalog.SKU{}}
-	for _, s := range f.SKUs {
-		p.byID[s.ID] = s
-	}
-	return p
-}
+// New wraps a catalog file.
+func New(f *catalog.File) *Prices { return &Prices{File: f} }
 
 // Rate is one SKU's price for gcost's purposes.
 type Rate struct {
@@ -186,7 +180,7 @@ func (p *Prices) Op(loc Location, class, opClass string, hns, autoclass bool) (R
 
 func storageMatch(s catalog.SKU, loc Location, cn string, early bool) bool {
 	d := s.Description
-	if !strings.HasPrefix(d, cn+" Storage ") || strings.Contains(d, "Autoclass") || !contains(s.Regions, loc.Name) {
+	if !strings.HasPrefix(d, cn+" Storage ") || strings.Contains(d, "Autoclass") || !slices.Contains(s.Regions, loc.Name) {
 		return false
 	}
 	if strings.Contains(d, "(Early Delete)") != early {
@@ -353,13 +347,4 @@ func (p *Prices) Replication(loc Location, turbo bool) (Rate, error) {
 		return r, nil
 	}
 	return Rate{}, fmt.Errorf("no SKU %q", want)
-}
-
-func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }

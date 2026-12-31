@@ -246,17 +246,12 @@ func command(w []string) ([]string, string, string, int) {
 		}
 		return -1
 	}
-	keep := func(cmd []string) ([]string, string) {
-		return cmd, tool(cmd[0]) // every gcloud command: storage, or priced as a resource
-	}
 	switch {
 	case tool(w[0]) != "":
-		c, t := keep(w)
-		return c, t, "", 1
+		return w, tool(w[0]), "", 1
 	case w[0] == "xargs":
 		if i := at(1); i > 0 {
-			c, t := keep(w[i:])
-			return c, t, "xargs", 0
+			return w[i:], tool(w[i]), "xargs", 0
 		}
 	case w[0] == "parallel":
 		if i := at(1); i > 0 {
@@ -273,8 +268,7 @@ func command(w []string) ([]string, string, string, int) {
 					break
 				}
 			}
-			c, t := keep(cmd)
-			return c, t, "parallel", runs
+			return cmd, tool(cmd[0]), "parallel", runs
 		}
 	case w[0] == "find":
 		for j, x := range w {
@@ -286,8 +280,7 @@ func command(w []string) ([]string, string, string, int) {
 						break
 					}
 				}
-				c, t := keep(cmd)
-				return c, t, "find -exec", 0
+				return cmd, tool(cmd[0]), "find -exec", 0
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -52,7 +53,7 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 	num := func(k string, dst *float64) error {
 		if v := os.Getenv(k); v != "" {
 			f, err := strconv.ParseFloat(v, 64)
-			if err != nil || f <= 0 {
+			if err != nil || f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) {
 				return fmt.Errorf("%s: not a positive number: %q", k, v)
 			}
 			*dst = f
@@ -70,7 +71,7 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 				continue
 			}
 			f, err := strconv.ParseFloat(part, 64)
-			if err != nil || f <= 0 || f >= 100 {
+			if err != nil || f <= 0 || f >= 100 || math.IsNaN(f) || math.IsInf(f, 0) {
 				return nil, fmt.Errorf("ALERT_PERCENTS: %q isn't a percentage between 0 and 100 (100%% switches off)", part)
 			}
 			c.Percents = append(c.Percents, f)
@@ -102,7 +103,7 @@ func checkFromEnv(projects []string) (*CheckConfig, error) {
 			v = p
 		}
 		f, err := strconv.ParseFloat(v, 64)
-		if err != nil || f <= 0 {
+		if err != nil || f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) {
 			return nil, fmt.Errorf("PROJECT_BUDGET: %q", part)
 		}
 		if ok {
@@ -584,12 +585,12 @@ func orNone(s string) string {
 	return s
 }
 
-func pacific() *time.Location {
+var pacific = sync.OnceValue(func() *time.Location {
 	if pt, err := time.LoadLocation("America/Los_Angeles"); err == nil {
 		return pt
 	}
 	return time.UTC
-}
+})
 
 // Check runs one scheduled check: each listed project's month-to-date estimate (and their sum,
 // against the total budget). The first time an estimate crosses one of Percents, it alerts; at
@@ -697,10 +698,7 @@ func (h *Handler) overBudget(name string, mtd, budget float64, desc, reason stri
 	}
 	transient := false
 	for _, p := range off {
-		pf := map[string]any{}
-		for k, v := range f {
-			pf[k] = v
-		}
+		pf := maps.Clone(f)
 		pf["target"] = p
 		if errors.Is(h.unlink(p, reason, desc, pf), errTransient) {
 			transient = true
@@ -741,19 +739,4 @@ func bucketTail(bs []bucketCost) string {
 }
 
 // projectList is "p1 $10.20, p2 $3.00", dearest first.
-func projectList(by map[string]float64) string {
-	type kv struct {
-		k string
-		v float64
-	}
-	var xs []kv
-	for k, v := range by {
-		xs = append(xs, kv{k, v})
-	}
-	sort.Slice(xs, func(i, j int) bool { return xs[i].v > xs[j].v || xs[i].v == xs[j].v && xs[i].k < xs[j].k })
-	var parts []string
-	for _, x := range xs {
-		parts = append(parts, fmt.Sprintf("%s $%.2f", x.k, x.v))
-	}
-	return strings.Join(parts, ", ")
-}
+func projectList(by map[string]float64) string { return formatAmounts(by, nil) }

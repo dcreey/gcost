@@ -562,3 +562,13 @@ func TestPrefixListingIsAtLeastOnePage(t *testing.T) {
 		}
 	}
 }
+
+func TestRsyncDownloadUnknownBytesNeverNegative(t *testing.T) {
+	f := &facts.Fake{Buckets: map[string]*facts.Bucket{"lab-photos": archiveBucket()}}
+	ov := DefaultOverrides()
+	ov.Objects = 1000 // Bytes stays -1 (unknown)
+	b := bill(t, est(t, f, ov), "gcloud storage rsync gs://lab-photos ./dst")
+	if b.Expected < 0 || b.Worst <= 0 {
+		t.Fatalf("rsync download with unknown bytes: expected=%v worst=%v", b.Expected, b.Worst)
+	}
+}

@@ -4,6 +4,7 @@ package estimate
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -119,14 +120,13 @@ func (b *Bill) UnresolvedText() string {
 	return "gcost can't see what " + strings.Join(b.Unresolved[:n-1], ", ") + " and " + b.Unresolved[n-1] + " are"
 }
 
-func (b *Bill) unresolved(s string) {
-	for _, u := range b.Unresolved {
-		if u == s {
-			return
-		}
+func appendUnique(dst *[]string, s string) {
+	if !slices.Contains(*dst, s) {
+		*dst = append(*dst, s)
 	}
-	b.Unresolved = append(b.Unresolved, s)
 }
+
+func (b *Bill) unresolved(s string) { appendUnique(&b.Unresolved, s) }
 
 func (b *Bill) add(l Line) {
 	l.Cost = l.Count * l.UnitPrice
@@ -194,32 +194,9 @@ func (b *Bill) finish() {
 	}
 }
 
-func (b *Bill) unknown(s string) {
-	for _, u := range b.Unknowns {
-		if u == s {
-			return
-		}
-	}
-	b.Unknowns = append(b.Unknowns, s)
-}
-
-func (b *Bill) assume(s string) {
-	for _, u := range b.Assumptions {
-		if u == s {
-			return
-		}
-	}
-	b.Assumptions = append(b.Assumptions, s)
-}
-
-func (b *Bill) warn(s string) {
-	for _, u := range b.Warnings {
-		if u == s {
-			return
-		}
-	}
-	b.Warnings = append(b.Warnings, s)
-}
+func (b *Bill) unknown(s string) { appendUnique(&b.Unknowns, s) }
+func (b *Bill) assume(s string)  { appendUnique(&b.Assumptions, s) }
+func (b *Bill) warn(s string)    { appendUnique(&b.Warnings, s) }
 
 func (b *Bill) missing(perm, why string) {
 	for _, p := range b.MissingPermissions {

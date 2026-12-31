@@ -69,6 +69,9 @@ type Entry struct {
 	ToolUse  string     `json:"toolUse,omitempty"` // Claude Code's tool_use_id, when it sends one
 	Note     string     `json:"note,omitempty"`
 	Expires  *time.Time `json:"expires,omitempty"` // when a hold lapses
+	// Gate is what PlaceHold checks against the budget when larger than Expected (low confidence
+	// or uncounted volume). Not stored.
+	Gate float64 `json:"-"`
 	// HoldFor lengthens a new hold beyond GCOST_HOLD_TTL (a command that may run long). Not stored:
 	// Expires is.
 	HoldFor time.Duration `json:"-"`
@@ -506,6 +509,17 @@ var (
 	ErrConfirmed   = errors.New("already confirmed")
 )
 
+func findByID(entries []Entry, id string) (Entry, bool) {
+	var e Entry
+	ok := false
+	for _, x := range entries {
+		if x.ID == id {
+			e, ok = x, true
+		}
+	}
+	return e, ok
+}
+
 // Confirm turns hold id into ran (exit 0 or none) or failed. command, if given, is compared with
 // the held command: a mismatch is returned as a warning and still recorded. Confirming a hold a
 // second time does nothing (done is false). An expired hold is still confirmed, since the command
@@ -514,12 +528,7 @@ func (l *Ledger) Confirm(id string, exit *int, command string) (e Entry, done bo
 	expired := false
 	err = l.Update(func(entries []Entry, tx *Tx) error {
 		var ok bool
-		for _, x := range entries {
-			if x.ID == id {
-				e, ok = x, true
-			}
-		}
-		if !ok {
+		if e, ok = findByID(entries, id); !ok {
 			return ErrUnknownHold
 		}
 		if e.State != Held {
@@ -552,11 +561,7 @@ func (l *Ledger) Cancel(id string) (Entry, error) {
 	var e Entry
 	err := l.Update(func(entries []Entry, tx *Tx) error {
 		var ok bool
-		for _, x := range entries {
-			if x.ID == id {
-				e, ok = x, true
-			}
-		}
+		e, ok = findByID(entries, id)
 		switch {
 		case !ok:
 			return ErrUnknownHold
@@ -579,7 +584,7 @@ func (l *Ledger) PlaceHold(e Entry, limits []Limit, overOK bool) (Entry, []Over,
 	var out Entry
 	var over []Over
 	err := l.Update(func(entries []Entry, tx *Tx) error {
-		over = Check(entries, limits, tx.now, e.Session, e.Expected)
+		over = Check(entries, limits, tx.now, e.Session, max(e.Expected, e.Gate))
 		if len(over) > 0 && !overOK {
 			return nil
 		}

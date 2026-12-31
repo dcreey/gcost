@@ -410,14 +410,7 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 			case "sql", "spanner":
 				key = resourceKey(kind, w.Project, "-", n) // names are unique in a project
 			case "redis":
-				reg := g.flag("region")
-				if reg == "" {
-					reg = w.RedisRegion
-				}
-				if reg == "" {
-					reg = w.Region
-				}
-				key = resourceKey(kind, w.Project, strings.ToLower(reg), n)
+				key = resourceKey(kind, w.Project, redisRegion(g, w), n)
 			case "address":
 				key = resourceKey(kind, w.Project, addressLoc(g, w), n)
 			case "cluster":
@@ -436,10 +429,7 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 	default:
 		c := &priceCtx{g: g, rt: rt, w: w, b: b}
 		names := pricer(p)(c)
-		horizon := e.Ov.Horizon
-		if horizon <= 0 {
-			horizon = 24 * time.Hour
-		}
+		horizon := e.horizon()
 		h := horizon.Hours()
 		if len(c.missing) > 0 || len(c.unknown) > 0 {
 			var parts []string
@@ -473,16 +463,25 @@ func (e *Estimator) Resource(argv []string, rt *rates.Table, w Where) *Bill {
 	}
 	b.finish()
 	if b.Kind == "estimated" && b.Resource != nil && b.Resource.Rate > 0 {
-		b.Worst = math.Max(b.Worst, b.Resource.WorstRate*e.horizonHours())
+		b.Worst = math.Max(b.Worst, b.Resource.WorstRate*e.horizon().Hours())
 	}
 	return b
 }
 
-func (e *Estimator) horizonHours() float64 {
+func (e *Estimator) horizon() time.Duration {
 	if e.Ov.Horizon <= 0 {
-		return 24
+		return 24 * time.Hour
 	}
-	return e.Ov.Horizon.Hours()
+	return e.Ov.Horizon
+}
+
+func redisRegion(g gcloudArgs, w Where) string {
+	for _, r := range []string{g.flag("region"), w.RedisRegion, w.Region} {
+		if r != "" {
+			return strings.ToLower(r)
+		}
+	}
+	return ""
 }
 
 func shortHours(d time.Duration) string {
@@ -551,7 +550,7 @@ func sizeGiB(s string, unit float64) (float64, bool) {
 		}
 	}
 	n, err := strconv.ParseFloat(s, 64)
-	return n * mult, err == nil && n >= 0
+	return n * mult, err == nil && n >= 0 && !math.IsNaN(n) && !math.IsInf(n, 0)
 }
 
 // Machine types: family-shape-vCPUs, or [family-]custom-vCPUs-MiB[-ext].
@@ -574,8 +573,12 @@ var (
 // MachineSpec returns a machine type's family, vCPUs and memory (GiB), and whether it's custom.
 func MachineSpec(t string) (family string, cpus, ram float64, custom, ok bool) {
 	if m := predefined.FindStringSubmatch(t); m != nil {
+		per, has := ramPerCPU[m[1]][m[2]]
 		n, _ := strconv.ParseFloat(m[3], 64)
-		return m[1], n, n * ramPerCPU[m[1]][m[2]], false, true
+		if !has || n <= 0 {
+			return "", 0, 0, false, false
+		}
+		return m[1], n, n * per, false, true
 	}
 	if m := customType.FindStringSubmatch(t); m != nil && m[4] == "" {
 		fam := m[1]
@@ -584,6 +587,9 @@ func MachineSpec(t string) (family string, cpus, ram float64, custom, ok bool) {
 		}
 		n, _ := strconv.ParseFloat(m[2], 64)
 		mb, _ := strconv.ParseFloat(m[3], 64)
+		if n <= 0 || mb <= 0 {
+			return "", 0, 0, false, false
+		}
 		return fam, n, mb / 1024, true, true
 	}
 	return "", 0, 0, false, false // shared-core (e2-medium...), extended memory, or a family gcost doesn't know
@@ -614,7 +620,7 @@ func (c *priceCtx) vm(label, machine string, n, worstN float64, diskSize float64
 // number reads a count; one that doesn't parse makes the command ask.
 func (c *priceCtx) number(flag, v string) float64 {
 	n, err := strconv.ParseFloat(v, 64)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		c.unknown = append(c.unknown, "the value of "+flag+" ("+v+")")
 		return 0
 	}
@@ -675,14 +681,11 @@ func priceInstances(c *priceCtx) []string {
 	if g.has("custom-cpu") || g.has("custom-memory") {
 		cpu, _ := strconv.Atoi(g.flag("custom-cpu"))
 		mem, ok := sizeGiB(g.flag("custom-memory"), 1)
-		if strings.HasSuffix(g.flag("custom-memory"), "MB") || strings.HasSuffix(g.flag("custom-memory"), "MiB") {
-			ok = ok && mem > 0
-		}
 		fam := g.flag("custom-vm-type")
 		if fam == "" {
 			fam = "n1"
 		}
-		if cpu <= 0 || !ok {
+		if cpu <= 0 || !ok || mem <= 0 {
 			c.unknown = append(c.unknown, "the custom machine's size")
 			return ns
 		}
@@ -841,7 +844,7 @@ func priceDisks(c *priceCtx) []string {
 		return ns
 	}
 	size, ok := sizeGiB(g.flag("size"), 1)
-	if g.flag("size") == "" || !ok {
+	if g.flag("size") == "" || !ok || size <= 0 {
 		c.unknown = append(c.unknown, "the disk's size (no --size: the default depends on the type and image)")
 		return ns
 	}
@@ -1004,14 +1007,7 @@ func priceSQL(c *priceCtx) []string {
 func priceRedis(c *priceCtx) []string {
 	g := c.g
 	ns := names(c)
-	region := g.flag("region")
-	if region == "" {
-		region = c.w.RedisRegion
-	}
-	if region == "" {
-		region = c.w.Region
-	}
-	region = strings.ToLower(region)
+	region := redisRegion(g, c.w)
 	if region == "" {
 		c.unknown = append(c.unknown, "the region (no --region, and gcloud has no redis/region or compute/region set)")
 		return ns

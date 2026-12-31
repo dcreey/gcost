@@ -223,3 +223,20 @@ func TestPagingAndBilledSeries(t *testing.T) {
 		t.Fatalf("month %v", u.Total)
 	}
 }
+
+func TestMachineHourShapesAndInvalid(t *testing.T) {
+	c3Core, _ := regional("gce.c3.core", "us-central1")
+	c3RAM, _ := regional("gce.c3.ram", "us-central1")
+	if got, ok := machineHour("c3-highcpu-4", "us-central1"); !ok || math.Abs(got-(4*c3Core+8*c3RAM)) > 1e-9 {
+		t.Errorf("c3-highcpu-4: %v %v, want %v", got, ok, 4*c3Core+8*c3RAM)
+	}
+	for _, bad := range []string{"t2d-highmem-4", "e2-standard-0", "n2-custom-0-4096", "n2-custom-4-0"} {
+		if _, ok := machineHour(bad, "us-central1"); ok {
+			t.Errorf("machineHour(%q): expected ok=false", bad)
+		}
+	}
+	t.Setenv("TOTAL_BUDGET", "NaN")
+	if _, err := checkFromEnv(nil); err == nil {
+		t.Error("TOTAL_BUDGET=NaN must be rejected")
+	}
+}

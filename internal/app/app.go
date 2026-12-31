@@ -3,6 +3,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -81,7 +82,7 @@ func DefaultFlags() Flags {
 		f.Ov.Horizon = d
 	}
 	if v := os.Getenv("GCOST_MAX"); v != "" {
-		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil {
+		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil && n >= 0 && !math.IsNaN(n) && !math.IsInf(n, 0) {
 			f.MaxCost = n
 		}
 	}
@@ -146,7 +147,7 @@ func ParseFlags(args []string, f *Flags) ([]string, error) {
 		case "--max-cost":
 			var v string
 			if v, err = val(name); err == nil {
-				f.MaxCost, err = strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64)
+				f.MaxCost, err = parseNonNegFloat(name, strings.TrimPrefix(v, "$"))
 			}
 		case "--class":
 			f.Ov.Class, err = val(name)
@@ -167,7 +168,7 @@ func ParseFlags(args []string, f *Flags) ([]string, error) {
 		case "--soft-delete-days":
 			var v string
 			if v, err = val(name); err == nil {
-				f.Ov.SoftDeleteDays, err = strconv.ParseFloat(v, 64)
+				f.Ov.SoftDeleteDays, err = parseNonNegFloat(name, v)
 			}
 		default:
 			return args[i:], nil
@@ -177,6 +178,14 @@ func ParseFlags(args []string, f *Flags) ([]string, error) {
 		}
 	}
 	return nil, nil
+}
+
+func parseNonNegFloat(flag, s string) (float64, error) {
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, fmt.Errorf("%s: not a valid amount: %q", flag, s)
+	}
+	return n, nil
 }
 
 // parseCount reads 70000, 70k, 800KB, 56GB, 1.5TiB (decimal units unless "i").
@@ -195,7 +204,7 @@ func parseCount(s string) (int64, error) {
 		}
 	}
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || f < 0 {
+	if err != nil || f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, fmt.Errorf("not a number: %q", s)
 	}
 	return int64(f * mult), nil
@@ -293,15 +302,6 @@ func estimateResource(argv []string, f Flags) (*estimate.Bill, *parse.Command, e
 		return nil, nil, err
 	}
 	core, compute, builds, redis := facts.ReadGcloudSection("core"), facts.ReadGcloudSection("compute"), facts.ReadGcloudSection("builds"), facts.ReadGcloudSection("redis")
-	// gcloud's CLOUDSDK_BUILDS_* variables override its properties files.
-	for _, k := range []string{"timeout", "region"} {
-		if v := os.Getenv("CLOUDSDK_BUILDS_" + strings.ToUpper(k)); v != "" {
-			builds[k] = v
-		}
-	}
-	if v := os.Getenv("CLOUDSDK_REDIS_REGION"); v != "" {
-		redis["region"] = v
-	}
 	return e.Resource(argv, rt, estimate.Where{Project: core["project"], Zone: compute["zone"], Region: compute["region"],
 		BuildTimeout: builds["timeout"], BuildRegion: builds["region"], RedisRegion: redis["region"]}), nil, nil
 }

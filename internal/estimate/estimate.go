@@ -247,8 +247,7 @@ func (e *Estimator) run(c *parse.Command) *Bill {
 	default:
 		b.Kind, b.Reason = "not-estimated", "gcost doesn't price "+c.Name+" yet"
 	}
-	for name, r := range e.cache {
-		_ = name
+	for _, r := range e.cache {
 		if r.lookups > 0 && r.bk.ClassKnown {
 			e.opLine(Line{What: "Bucket lookup gs://" + r.bk.Name + " (buckets.get)", Lookup: true, Rule: "op-rate-by-class"},
 				"storage.buckets.get", r.bk, r.bk.Class, float64(r.lookups), float64(r.lookups), false)
@@ -542,7 +541,7 @@ func (e *Estimator) objects(c *parse.Command, url string) (*facts.Bucket, object
 // relative path after a cd gcost couldn't follow. Each is listed in the bill's Unresolved.
 func (e *Estimator) local(paths []string, recursive, source bool) (l *facts.Local, unseen bool) {
 	if e.Ov.LocalFiles >= 0 {
-		l := &facts.Local{Files: e.Ov.LocalFiles, Bytes: max64(e.Ov.LocalBytes, 0), Assumed: true}
+		l := &facts.Local{Files: e.Ov.LocalFiles, Bytes: max(e.Ov.LocalBytes, 0), Assumed: true}
 		e.b.Local = l
 		e.b.assume(fmt.Sprintf("%s local files totalling %s, all the same size (--local-files/--local-bytes).", commas(l.Files), HumanBytes(l.Bytes)))
 		return l, false
@@ -690,13 +689,6 @@ func (e *Estimator) shellInputs(c *parse.Command) {
 	for _, u := range c.Unclear {
 		e.b.unresolved("`" + u + "` (gcost doesn't know that flag, or whether it takes the next word)")
 	}
-}
-
-func max64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // ---- line helpers ----

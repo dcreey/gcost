@@ -304,7 +304,7 @@ func (s *session) hold(command, bucket string, expected, worst, gate float64, no
 		h.Over = append(h.Over, o.String())
 	}
 	h.Unconfirmed = ledger.UnconfirmedCount(entries, now, "", ledger.MCP)
-	e := ledger.Entry{ID: ledger.NewHoldID(entries), Source: ledger.MCP, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Note: note, Running: run, HoldFor: lasts}
+	e := ledger.Entry{ID: ledger.NewHoldID(entries), Source: ledger.MCP, Command: command, Bucket: bucket, Expected: expected, Worst: worst, Gate: gate, Note: note, Running: run, HoldFor: lasts}
 	if len(h.Over) > 0 && ledger.OverBudgetMode() == "deny" {
 		h.Message = "This would go over the person's budget (" + strings.Join(h.Over, "; ") + "), and GCOST_OVER_BUDGET=deny: no hold placed, and it will be refused. Tell the person; only they can raise the limit."
 		return h, nil
@@ -356,6 +356,13 @@ func (s *session) hold(command, bucket string, expected, worst, gate float64, no
 		h.Message = "The person approved it. " + h.Message
 	}
 	return h, nil
+}
+
+func toMap(v any) map[string]any {
+	js, _ := json.Marshal(v)
+	var m map[string]any
+	_ = json.Unmarshal(js, &m)
+	return m
 }
 
 func textResult(text string, structured any) map[string]any {
@@ -458,20 +465,13 @@ func (s *session) handle(req request) (any, *rpcError) {
 				return confirm(name.Arguments.HoldID, name.Arguments.ExitCode, name.Arguments.Command), nil
 			case CancelName:
 				return cancel(name.Arguments.HoldID), nil
+			case SpendName:
+				st, err := SpendStatus(name.Arguments.ExpectedCost)
+				if err != nil {
+					return toolError("gcost can't read its ledger: " + err.Error()), nil
+				}
+				return textResult(st.text(), toMap(st)), nil
 			}
-		}
-		if name.Name == SpendName {
-			st, err := SpendStatus(name.Arguments.ExpectedCost)
-			if err != nil {
-				return toolError("gcost can't read its ledger: " + err.Error()), nil
-			}
-			js, _ := json.Marshal(st)
-			var structured map[string]any
-			_ = json.Unmarshal(js, &structured)
-			return map[string]any{
-				"content":           []any{map[string]any{"type": "text", "text": st.text()}},
-				"structuredContent": structured,
-			}, nil
 		}
 		var p struct {
 			Name      string `json:"name"`
@@ -505,9 +505,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 		if err != nil {
 			return toolError(err.Error()), nil
 		}
-		js, _ := json.Marshal(b)
-		var structured map[string]any
-		_ = json.Unmarshal(js, &structured)
+		structured := toMap(b)
 		text := b.Text()
 		if b.Kind != "not-storage" && b.Kind != "free" && b.Kind != "unpriced" && !p.Arguments.NoHold {
 			e, w, note := app.Charge(b)
@@ -528,10 +526,7 @@ func (s *session) handle(req request) (any, *rpcError) {
 				text += "\n" + h.Message + "\n"
 			}
 		}
-		return map[string]any{
-			"content":           []any{map[string]any{"type": "text", "text": text}},
-			"structuredContent": structured,
-		}, nil
+		return textResult(text, structured), nil
 	}
 	return nil, &rpcError{-32601, fmt.Sprintf("method %q not found", req.Method)}
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -94,9 +93,7 @@ func estimateCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if h.ID != "" {
 			out.HoldID, out.HoldExpires = h.ID, h.Expires
 		}
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", " ")
-		_ = enc.Encode(out)
+		writeJSON(stdout, out)
 		return 0
 	}
 	if h.ID != "" {
@@ -114,9 +111,7 @@ func (g *guard) askOver(o []ledger.Over, stdin io.Reader, what string) int {
 		fmt.Fprintln(g.stderr, "  "+x.String())
 	}
 	fmt.Fprintf(g.stderr, "Go over the budget and %s? Expected %s, worst case %s. [y/N] ", what, estimate.Money(g.expected), estimate.Money(g.worst))
-	var ans string
-	fmt.Fscanln(stdin, &ans)
-	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+	if !readYes(stdin) {
 		fmt.Fprintln(g.stderr, "gcost: not run.")
 		_, _ = g.led.Add(g.entry(ledger.Declined))
 		return exitDeclined

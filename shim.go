@@ -121,6 +121,28 @@ func agentEnv() string {
 	return ""
 }
 
+// checkUserTerminal refuses if running inside an agent's shell or without a terminal.
+func checkUserTerminal(cmd, action string, stdin io.Reader, stderr io.Writer) int {
+	if k := agentEnv(); k != "" {
+		fmt.Fprintf(stderr, "gcost %s: refused: this is an agent's shell (%s is set). Only the person %s, in their own terminal.\n", cmd, k, action)
+		return exitDeclined
+	}
+	if !isTerminal(stdin) {
+		fmt.Fprintf(stderr, "gcost %s: refused: no terminal. Only the person %s, in their own terminal.\n", cmd, action)
+		return exitDeclined
+	}
+	return 0
+}
+
+func openTTY(cmd string, stderr io.Writer) (*os.File, int) {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		fmt.Fprintf(stderr, "gcost %s: refused: no terminal to ask on.\n", cmd)
+		return nil, exitDeclined
+	}
+	return tty, 0
+}
+
 // approve is `gcost approve [<id>]`: the person approves a request the wrapper recorded, once.
 // It needs a terminal, reads the answer from /dev/tty, and refuses in an agent's shell.
 func approve(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -145,13 +167,8 @@ func approve(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if k := agentEnv(); k != "" {
-		fmt.Fprintf(stderr, "gcost approve: refused: this is an agent's shell (%s is set). Only the person approves, in their own terminal.\n", k)
-		return exitDeclined
-	}
-	if !isTerminal(stdin) {
-		fmt.Fprintln(stderr, "gcost approve: refused: no terminal. Only the person approves, in their own terminal.")
-		return exitDeclined
+	if code := checkUserTerminal("approve", "approves", stdin, stderr); code != 0 {
+		return code
 	}
 	id := args[0]
 	req, ok := ledger.FindRequest(entries, id, now)
@@ -159,17 +176,14 @@ func approve(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "gcost approve: no request %q is waiting (requests last %s; `gcost approve` lists them).\n", id, ledger.RequestTTL)
 		return exitUsage
 	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		fmt.Fprintln(stderr, "gcost approve: refused: no terminal to ask on.")
-		return exitDeclined
+	tty, code := openTTY("approve", stderr)
+	if code != 0 {
+		return code
 	}
 	defer tty.Close()
 	fmt.Fprintf(tty, "gcost: request %s, %s\n  %s\n  %s\n  expected %s, worst case %s, %d local files\n  why: %s\nApprove it to run once in the next %s? [y/N] ",
 		req.ID, req.Time.Local().Format("15:04"), req.Note, req.Command, estimate.Money(req.Expected), estimate.Money(req.Worst), req.Files, req.Reason, ledger.HoldTTL())
-	var ans string
-	fmt.Fscanln(tty, &ans)
-	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+	if !readYes(tty) {
 		fmt.Fprintln(stderr, "gcost: not approved.")
 		return exitDeclined
 	}
@@ -229,20 +243,16 @@ func gone(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "gcost gone: %q isn't running in gcost's ledger (`gcost spend` lists what is).\n", args[0])
 		return exitUsage
 	}
-	if k := agentEnv(); k != "" {
-		fmt.Fprintf(stderr, "gcost gone: refused: this is an agent's shell (%s is set). Only the person says a resource is gone, in their own terminal.\n", k)
-		return exitDeclined
+	if code := checkUserTerminal("gone", "says a resource is gone", stdin, stderr); code != 0 {
+		return code
 	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil || !isTerminal(stdin) {
-		fmt.Fprintln(stderr, "gcost gone: refused: no terminal. Only the person says a resource is gone, in their own terminal.")
-		return exitDeclined
+	tty, code := openTTY("gone", stderr)
+	if code != 0 {
+		return code
 	}
 	defer tty.Close()
 	fmt.Fprintf(tty, "gcost: %s, %s/hour since %s.\nIs it deleted (so it stops counting toward your budget)? [y/N] ", found.Name, estimate.Money(found.PerHour), found.Since.Local().Format("2006-01-02 15:04"))
-	var ans string
-	fmt.Fscanln(tty, &ans)
-	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+	if !readYes(tty) {
 		fmt.Fprintln(stderr, "gcost: unchanged.")
 		return exitDeclined
 	}

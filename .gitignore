@@ -3,6 +3,7 @@
 .env.*
 # Build output
 /gcost
+/killswitch/killswitch
 /dist/
 # Local clutter
 .DS_Store

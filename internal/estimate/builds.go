@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -135,7 +136,7 @@ func (e *Estimator) build(g gcloudArgs, rt *rates.Table, w Where, b *Bill) {
 		disk, dfrom = d, "--disk-size"
 	} else if c.disk != "" {
 		d, err := strconv.ParseFloat(c.disk, 64)
-		if err != nil || d < 0 {
+		if err != nil || d < 0 || math.IsNaN(d) || math.IsInf(d, 0) {
 			ask("gcost can't read diskSizeGb in `" + config + "` (" + c.disk + ")")
 			return
 		}
@@ -216,34 +217,43 @@ func buildMachineName(s string) string {
 
 var (
 	// A value that starts with an anchor, alias or tag, or is written in flow style.
-	yamlSpecial  = regexp.MustCompile(`^[&*!{\[]`)
-	unitDuration = regexp.MustCompile(`^(?i)(\d+(?:\.\d+)?[dhms])+$`)
-	unitPart     = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)([dhms])`)
-	isoDuration  = regexp.MustCompile(`^(?i)P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
+	yamlSpecial     = regexp.MustCompile(`^[&*!{\[]`)
+	unitDuration    = regexp.MustCompile(`^(?i)(\d+(?:\.\d+)?[dhms])+$`)
+	unitPart        = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)([dhms])`)
+	isoDuration     = regexp.MustCompile(`^(?i)P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
+	unitMultipliers = map[string]time.Duration{"d": 24 * time.Hour, "h": time.Hour, "m": time.Minute, "s": time.Second}
 )
 
 // buildDuration reads a build timeout as gcloud does: a bare number is seconds; otherwise a
 // duration like 2h15m5s or 660s (the config's form), or ISO 8601 (PT1H). Zero is unreadable.
 func buildDuration(s string) (time.Duration, bool) {
 	s = strings.TrimSpace(s)
-	var d time.Duration
+	const maxSeconds = 1e9
+	var secs float64
 	if n, err := strconv.ParseFloat(s, 64); err == nil {
-		d = time.Duration(n * float64(time.Second))
+		if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 || n > maxSeconds {
+			return 0, false
+		}
+		secs = n
 	} else if unitDuration.MatchString(s) {
 		for _, m := range unitPart.FindAllStringSubmatch(s, -1) {
 			n, _ := strconv.ParseFloat(m[1], 64)
-			d += time.Duration(n * float64(map[string]time.Duration{"d": 24 * time.Hour, "h": time.Hour, "m": time.Minute, "s": time.Second}[strings.ToLower(m[2])]))
+			secs += n * unitMultipliers[strings.ToLower(m[2])].Seconds()
 		}
 	} else if m := isoDuration.FindStringSubmatch(s); m != nil && s != "P" && !strings.HasSuffix(strings.ToUpper(s), "T") {
 		for i, u := range []time.Duration{24 * time.Hour, time.Hour, time.Minute, time.Second} {
 			if m[i+1] != "" {
 				n, _ := strconv.ParseFloat(m[i+1], 64)
-				d += time.Duration(n * float64(u))
+				secs += n * u.Seconds()
 			}
 		}
 	} else {
 		return 0, false
 	}
+	if math.IsNaN(secs) || math.IsInf(secs, 0) || secs <= 0 || secs > maxSeconds {
+		return 0, false
+	}
+	d := time.Duration(secs * float64(time.Second))
 	return d, d > 0
 }
 
@@ -264,7 +274,7 @@ func (e *Estimator) readBuildConfig(path string) (c buildConf, sum, why string) 
 	}
 	if !filepath.IsAbs(path) {
 		if e.Ov.DirUnknown != "" {
-			return buildConf{}, "", "gcost can't follow `cd " + e.Ov.DirUnknown + "`, so it can't find the build config `" + path + "`"
+			return buildConf{}, "", "gcost can't follow `" + e.Ov.DirUnknown + "`, so it can't find the build config `" + path + "`"
 		}
 		path = filepath.Join(e.Ov.Dir, path)
 	}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dcreey/gcost/internal/parse"
@@ -69,7 +70,8 @@ func guardAsks(line string) []string {
 	if strings.Contains(lower, "gcost") && strings.Contains(lower, "approve") {
 		asks = append(asks, "this runs `gcost approve`. Only the person approves a gcost request, in their own terminal; an agent must not.")
 	}
-	for _, s := range parse.Segments(line) {
+	segs := parse.Segments(line)
+	for _, s := range segs {
 		if w := s.Words; len(w) > 1 && filepath.Base(w[0]) == "gcost" && (w[1] == "before" || w[1] == "after") {
 			asks = append(asks, "this runs `gcost "+w[1]+"` by hand. Only the wrapper's scripts run it; by hand it can settle a hold as if a command had ended, or hold one that never runs.")
 			break
@@ -78,7 +80,7 @@ func guardAsks(line string) []string {
 	if strings.Contains(line, "ledger.jsonl") || strings.Contains(line, "wrapper/sessions") {
 		asks = append(asks, "this touches gcost's ledger or its records. Only the person may change them.")
 	}
-	for _, s := range parse.Segments(line) {
+	for _, s := range segs {
 		for i, w := range s.Words {
 			name, _, isAssign := strings.Cut(w, "=")
 			switch {
@@ -101,12 +103,9 @@ func guardAsks(line string) []string {
 // It can't see inside scripts or programs the line runs.
 func bypasses(line string, found []parse.Found, dir string) (asks []string, priced []parse.Found) {
 	add := func(s string) {
-		for _, a := range asks {
-			if a == s {
-				return
-			}
+		if !slices.Contains(asks, s) {
+			asks = append(asks, s)
 		}
-		asks = append(asks, s)
 	}
 	all := false
 	isTool := func(w string) bool {

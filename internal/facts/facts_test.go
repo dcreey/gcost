@@ -289,3 +289,37 @@ func BenchmarkWalkLocal(b *testing.B) {
 		}
 	}
 }
+
+func TestRule37UnreadableMetadata(t *testing.T) {
+	b, err := ParseBucket("b", []byte(`{"location":"us-central1","locationType":"region","softDeletePolicy":{"retentionDurationSeconds":"bad"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ClassKnown {
+		t.Error("missing storageClass must not set ClassKnown=true")
+	}
+	if b.SoftDeleteDays != -1 {
+		t.Errorf("unparseable softDeletePolicy must leave SoftDeleteDays=-1, got %v", b.SoftDeleteDays)
+	}
+	for _, raw := range []string{`{"storageClass":"STANDARD"}`, `{"size":"abc","storageClass":"STANDARD"}`, `{"size":"-5","storageClass":"STANDARD"}`} {
+		if _, err := ParseObject("gs://b/o", []byte(raw)); err == nil {
+			t.Errorf("ParseObject(%s): expected error for missing/invalid size", raw)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("filter"), "total_bytes") {
+			w.Write([]byte(`{}`))
+			return
+		}
+		w.Write(read(t, "timeseries-count.json"))
+	}))
+	defer srv.Close()
+	l := &Live{HTTP: srv.Client(), Monitoring: srv.URL, Run: fakeRun(t, map[string]string{"auth print-access-token": "tok"})}
+	bk := &Bucket{Name: "lab-photos", ProjectNumber: "1", Objects: -1, Bytes: -1, SoftDeleted: -1}
+	if err := l.Counts(bk); err != nil {
+		t.Fatal(err)
+	}
+	if bk.Objects != 70000 || bk.Bytes != -1 {
+		t.Errorf("empty total_bytes with non-zero count must keep Bytes=-1, got objects=%d bytes=%d", bk.Objects, bk.Bytes)
+	}
+}

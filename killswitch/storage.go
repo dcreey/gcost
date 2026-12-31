@@ -84,7 +84,7 @@ const (
 	runSent       = "run.googleapis.com/container/network/sent_bytes_count"
 )
 
-// anyMethod and noMethod are filter clauses. timeSeries.list's filters take OR, AND and !=, but
+// anyMethod is a filter clause. timeSeries.list's filters take OR, AND and !=, but
 // not NOT, and don't list one_of for metric labels
 // (https://docs.cloud.google.com/monitoring/api/v3/filters).
 func anyMethod(names []string) string {
@@ -93,14 +93,6 @@ func anyMethod(names []string) string {
 		q[i] = fmt.Sprintf("metric.labels.method = %q", n)
 	}
 	return "(" + strings.Join(q, " OR ") + ")"
-}
-
-func noMethod(names []string) string {
-	q := make([]string, len(names))
-	for i, n := range names {
-		q[i] = fmt.Sprintf("metric.labels.method != %q", n)
-	}
-	return strings.Join(q, " AND ")
 }
 
 // bucketCost is one bucket's requests this month and their price.
@@ -191,7 +183,7 @@ func (c *checker) storage(project string, start, end time.Time, s *spend) {
 	// Anything else, at the dearest Class A price where it happened.
 	known := append(append(append([]string(nil), c.methods["A"]...), c.methods["B"]...), c.methods["free"]...)
 	other := map[string]float64{}
-	if series, err := c.raw(project, base+noMethod(known), "ALIGN_SUM", []string{"resource.label.location"}, start, end, time.Hour); err != nil {
+	if series, err := c.raw(project, base+noLabel("metric.labels.method", known), "ALIGN_SUM", []string{"resource.label.location"}, start, end, time.Hour); err != nil {
 		s.Failed = append(s.Failed, requestMetric+" (other methods): "+err.Error())
 	} else {
 		for _, ts := range series {

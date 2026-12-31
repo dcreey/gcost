@@ -164,11 +164,22 @@ func orUsage(err error) string {
 	return "give a command, e.g. gcost estimate cp -r ./photos gs://my-bucket"
 }
 
+func writeJSON(w io.Writer, v any) {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", " ")
+	_ = enc.Encode(v)
+}
+
+func readYes(r io.Reader) bool {
+	var ans string
+	fmt.Fscanln(r, &ans)
+	a := strings.ToLower(strings.TrimSpace(ans))
+	return a == "y" || a == "yes"
+}
+
 func print(b *estimate.Bill, asJSON bool, w io.Writer) {
 	if asJSON {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", " ")
-		_ = enc.Encode(b)
+		writeJSON(w, b)
 		return
 	}
 	fmt.Fprint(w, b.Text())
@@ -357,7 +368,7 @@ func newGuard(b *estimate.Bill, rest []string, f app.Flags, stderr io.Writer) *g
 func (g *guard) entry(s ledger.State) ledger.Entry {
 	words := append([]string{"gcloud"}, gcloudArgs(g.rest, true)...)
 	return ledger.Entry{Source: g.src, State: s, Command: g.canonical(),
-		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Session: g.session, Note: g.note, Files: g.files, Running: app.Running(g.b)}
+		Bucket: app.BucketsIn(words), Expected: g.expected, Worst: g.worst, Gate: g.gate, Session: g.session, Note: g.note, Files: g.files, Running: app.Running(g.b)}
 }
 
 // broken reports a ledger that can't be used. Without a budget gcost runs anyway (it never blocks
@@ -577,9 +588,7 @@ func (g *guard) confirm(q string, stdin io.Reader, stdout io.Writer) int {
 		return exitDeclined
 	}
 	fmt.Fprintf(g.stderr, "%s [y/N] ", q)
-	var ans string
-	fmt.Fscanln(stdin, &ans)
-	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+	if !readYes(stdin) {
 		fmt.Fprintln(g.stderr, "gcost: not run.")
 		if g.ledErr == nil {
 			_, _ = g.led.Add(g.entry(ledger.Declined))
@@ -662,9 +671,7 @@ func spend(args []string, stdout, stderr io.Writer) int {
 	now := led.Now()
 	s := ledger.Summarize(led.Path, entries, limits, now, since)
 	if asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", " ")
-		_ = enc.Encode(s)
+		writeJSON(stdout, s)
 		return 0
 	}
 	fmt.Fprint(stdout, s.Text(now))

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -227,10 +228,8 @@ func (h *Handler) Handle(n Notification, attrs map[string]string) error {
 	}
 	var transient bool
 	for _, p := range targets {
-		pf := map[string]any{"project": p}
-		for k, v := range f {
-			pf[k] = v
-		}
+		pf := maps.Clone(f)
+		pf["project"] = p
 		err := h.unlink(p, ReasonBudget, fmt.Sprintf("budget %q at %s%.2f of %.2f", n.BudgetDisplayName, money(n.CurrencyCode), n.CostAmount, n.BudgetAmount), pf)
 		if errors.Is(err, errTransient) {
 			transient = true
@@ -249,10 +248,7 @@ func (h *Handler) currentMonth(start string) bool {
 	if err != nil {
 		return false
 	}
-	pt, err := time.LoadLocation("America/Los_Angeles")
-	if err != nil {
-		pt = time.UTC
-	}
+	pt := pacific()
 	a, b := t.In(pt), h.Now().In(pt)
 	return a.Year() == b.Year() && a.Month() == b.Month()
 }

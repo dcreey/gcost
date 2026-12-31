@@ -129,8 +129,9 @@ func keep(flags []string) []string {
 }
 
 // BQKind is how gcost treats a bq command, without any lookup: free, query, mk, ask or unpriced.
-func BQKind(argv []string) string {
-	a := parseBQ(argv)
+func BQKind(argv []string) string { return bqKind(parseBQ(argv)) }
+
+func bqKind(a bqArgs) string {
 	k := bqKinds[a.cmd]
 	if a.cmd == "" {
 		k = "free" // bq alone, or bq --help
@@ -165,7 +166,7 @@ func hasFlag(a bqArgs, name string) bool { _, ok := a.vals[name]; return ok && a
 func (e *Estimator) BigQuery(argv []string, rt *rates.Table) *Bill {
 	b := &Bill{Command: strings.Join(argv, " "), Currency: "USD", PricesSource: "gcost's rates table (data/rates.json)"}
 	a := parseBQ(argv)
-	switch BQKind(argv) {
+	switch bqKind(a) {
 	case "free":
 		b.Kind, b.Reason = "free", "a bq read, delete or local command: no charge"
 	case "unpriced":

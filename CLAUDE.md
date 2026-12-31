@@ -21,5 +21,6 @@ This repository is part of the Useful AI Lab (usefulailab.org). The full rules a
 - No secrets in the repo, ever.
 - Pin everything: actions by commit SHA, dependencies in a lock file, tools by version.
 - Nothing personal in a URL or link.
+- Show unknown as unknown (rule 37); keep code, comments and text concise (rule 39).
 - Commit freely; push to main only when the owner says so (main is live).
 <!-- lab-rules:end -->

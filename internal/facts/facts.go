@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/dcreey/gcost/internal/realbin"
 	"io"
 	"io/fs"
 	"net/http"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/dcreey/gcost/internal/pricing"
+	"github.com/dcreey/gcost/internal/realbin"
 )
 
 // Bucket is what gcost knows about a bucket.
@@ -164,12 +164,15 @@ func ParseBucket(name string, b []byte) (*Bucket, error) {
 		Autoclass:      r.Autoclass != nil && r.Autoclass.Enabled,
 		Retention:      r.RetentionPolicy != nil && r.RetentionPolicy.RetentionPeriod != "" && r.RetentionPolicy.RetentionPeriod != "0",
 		SoftDeleteDays: 0, Objects: -1, Bytes: -1, SoftDeleted: -1,
-		ClassKnown: true, LocationKnown: true,
+		ClassKnown: r.StorageClass != "", LocationKnown: true,
 		Source: "gcloud storage buckets describe", LookupOps: 1,
 	}
 	if r.SoftDeletePolicy != nil {
-		s, _ := strconv.ParseFloat(r.SoftDeletePolicy.RetentionDurationSeconds, 64)
-		bk.SoftDeleteDays = s / 86400
+		if s, err := strconv.ParseFloat(r.SoftDeletePolicy.RetentionDurationSeconds, 64); err == nil && s >= 0 {
+			bk.SoftDeleteDays = s / 86400
+		} else {
+			bk.SoftDeleteDays = -1
+		}
 	}
 	return bk, nil
 }
@@ -299,8 +302,13 @@ func (l *Live) Counts(b *Bucket) error {
 		return &LookupError{Kind: NoData, Msg: "no metric points in the last 48 hours (a new or empty bucket, or metrics not yet published)"}
 	}
 	n, sd, asOf := SumLatest(cnt)
-	by, _, _ := SumLatest(byt)
-	b.Objects, b.SoftDeleted, b.Bytes, b.CountsAsOf = int64(n), int64(sd), int64(by), asOf
+	b.Objects, b.SoftDeleted, b.CountsAsOf = int64(n), int64(sd), asOf
+	if len(byt.TimeSeries) > 0 || n == 0 {
+		by, _, _ := SumLatest(byt)
+		b.Bytes = int64(by)
+	} else {
+		b.Bytes = -1
+	}
 	b.Source += "; object counts from Cloud Monitoring storage/v2/total_count, total_bytes"
 	return nil
 }
@@ -317,7 +325,10 @@ func ParseObject(u string, b []byte) (*Object, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("object %s: %w", u, err)
 	}
-	size, _ := strconv.ParseInt(r.Size, 10, 64)
+	size, err := strconv.ParseInt(r.Size, 10, 64)
+	if err != nil || size < 0 {
+		return nil, fmt.Errorf("object %s: unreadable size %q", u, r.Size)
+	}
 	t, _ := time.Parse(time.RFC3339, r.TimeCreated)
 	return &Object{URL: u, Size: size, Class: pricing.NormalizeClass(r.StorageClass), Created: t}, nil
 }

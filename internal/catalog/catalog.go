@@ -5,7 +5,6 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/dcreey/gcost/internal/realbin"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dcreey/gcost/internal/realbin"
 )
 
 // StorageServiceID is Cloud Storage's service id in the Cloud Billing Catalog API.

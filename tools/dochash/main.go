@@ -80,8 +80,12 @@ func main() {
 			failed = append(failed, fmt.Sprintf("%s (%s): %v", k, u, err))
 			continue
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
+		if rerr != nil {
+			failed = append(failed, fmt.Sprintf("%s (%s): %v", k, u, rerr))
+			continue
+		}
 		if resp.StatusCode != 200 {
 			failed = append(failed, fmt.Sprintf("%s (%s): HTTP %d", k, u, resp.StatusCode))
 			continue

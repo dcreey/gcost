@@ -133,10 +133,8 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	limit := 1.0
-	if v := os.Getenv("GCOST_MAX"); v != "" {
-		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil {
-			limit = n
-		}
+	if f := app.DefaultFlags(); f.MaxCost >= 0 {
+		limit = f.MaxCost
 	}
 	asks := pre
 	var bills []string

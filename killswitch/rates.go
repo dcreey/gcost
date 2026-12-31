@@ -33,16 +33,6 @@ func mustRates() *rates.Table {
 	return t
 }
 
-// rate is a us-central1 (else global, else US) rate, as read: no margin.
-func rate(key string) (float64, bool) {
-	for _, region := range []string{"us-central1", "global", "us"} {
-		if r, ok := table.Get(key, region); ok {
-			return r.Price, true
-		}
-	}
-	return 0, false
-}
-
 // runTier1 are the regions Cloud Run prices at Tier 1, the rates in the table
 // (cloud.google.com/run/pricing, "Subject to Tier 1 pricing", read 2026-12-25).
 var runTier1 = set("africa-south1 asia-east1 asia-northeast1 asia-northeast2 asia-south1 asia-southeast3 " +
@@ -102,6 +92,18 @@ func regionOf(zone string) string {
 	return zone
 }
 
+var ramPerCPU = map[string]map[string]float64{
+	"n1":  {"standard": 3.75, "highmem": 6.5, "highcpu": 0.9},
+	"e2":  {"standard": 4, "highmem": 8, "highcpu": 1},
+	"n2":  {"standard": 4, "highmem": 8, "highcpu": 1},
+	"n2d": {"standard": 4, "highmem": 8, "highcpu": 1},
+	"t2d": {"standard": 4},
+	"c3":  {"standard": 4, "highmem": 8, "highcpu": 2},
+	"c3d": {"standard": 4, "highmem": 8, "highcpu": 2},
+	"n4":  {"standard": 4, "highmem": 8, "highcpu": 2},
+	"c4":  {"standard": 3.75, "highmem": 7.75, "highcpu": 2},
+}
+
 // machineHour prices one hour of a machine type ("e2-standard-4", "n2-custom-8-32768",
 // ".../machineTypes/c3-highmem-8") in a region. Custom types use their family's predefined rates
 // times regionMargin, well above the custom premium (not on a page read for this). ok is false for
@@ -122,7 +124,6 @@ func machineHour(mt, region string) (float64, bool) {
 	if !ok1 || !ok2 {
 		return 0, false
 	}
-	var cpu, gb float64
 	switch parts[1] {
 	case "custom":
 		if len(parts) < 4 {
@@ -130,22 +131,18 @@ func machineHour(mt, region string) (float64, bool) {
 		}
 		c, err1 := strconv.ParseFloat(parts[2], 64)
 		m, err2 := strconv.ParseFloat(strings.TrimSuffix(parts[3], "ext"), 64)
-		if err1 != nil || err2 != nil {
+		if err1 != nil || err2 != nil || c <= 0 || m <= 0 {
 			return 0, false
 		}
 		return (c*core + m/1024*ram) * regionMargin, true
 	case "standard", "highmem", "highcpu":
+		per, has := ramPerCPU[parts[0]][parts[1]]
 		c, err := strconv.ParseFloat(parts[2], 64)
-		if err != nil {
+		if !has || err != nil || c <= 0 {
 			return 0, false
 		}
-		per := map[string]float64{"standard": 4, "highmem": 8, "highcpu": 1}[parts[1]]
-		if parts[0] == "n1" {
-			per = map[string]float64{"standard": 3.75, "highmem": 6.5, "highcpu": 0.9}[parts[1]]
-		}
-		cpu, gb = c, c*per
+		return c*core + c*per*ram, true
 	default:
 		return 0, false
 	}
-	return cpu*core + gb*ram, true
 }

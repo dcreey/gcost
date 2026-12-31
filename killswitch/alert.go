@@ -104,7 +104,9 @@ var metricNames = map[string]string{
 }
 
 // breakdown is "storage requests $5.90, Cloud Run requests $0.30", largest first.
-func breakdown(by map[string]float64) string {
+func breakdown(by map[string]float64) string { return formatAmounts(by, metricNames) }
+
+func formatAmounts(by map[string]float64, names map[string]string) string {
 	type kv struct {
 		k string
 		v float64
@@ -116,7 +118,7 @@ func breakdown(by map[string]float64) string {
 	sort.Slice(xs, func(i, j int) bool { return xs[i].v > xs[j].v || xs[i].v == xs[j].v && xs[i].k < xs[j].k })
 	var parts []string
 	for _, x := range xs {
-		name := metricNames[x.k]
+		name := names[x.k]
 		if name == "" {
 			name = x.k
 		}

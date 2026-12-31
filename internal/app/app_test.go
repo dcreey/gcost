@@ -61,3 +61,24 @@ func TestChargeFloorsPartialPrice(t *testing.T) {
 		t.Fatalf("%v", e)
 	}
 }
+
+func TestParseFlagsRejectsNaNAndNegativeMaxCost(t *testing.T) {
+	for _, args := range [][]string{
+		{"--max-cost=NaN", "ls"},
+		{"--max-cost=Inf", "ls"},
+		{"--max-cost=-1", "ls"},
+		{"--soft-delete-days=NaN", "ls"},
+		{"--objects=NaN", "ls"},
+	} {
+		f := DefaultFlags()
+		if _, err := ParseFlags(args, &f); err == nil {
+			t.Errorf("ParseFlags(%v): expected error", args)
+		}
+	}
+	for _, bad := range []string{"NaN", "Inf", "-5"} {
+		t.Setenv("GCOST_MAX", bad)
+		if f := DefaultFlags(); f.MaxCost >= 0 {
+			t.Errorf("GCOST_MAX=%s must be ignored, got MaxCost=%v", bad, f.MaxCost)
+		}
+	}
+}

@@ -76,9 +76,7 @@ func (e *Estimator) copyCmd(c *parse.Command, move bool) {
 			e.cloudCopy(c, s, dst, move)
 		}
 		if len(local) == 0 && len(cloud) == 0 && c.Has("read-paths-from-stdin") {
-			bk := e.bucket(bucketOf(dst))
 			e.upload(c, nil, dst)
-			_ = bk
 		}
 	default:
 		if len(local) > 0 && len(cloud) == 0 {
@@ -410,7 +408,7 @@ func (e *Estimator) rsync(c *parse.Command) {
 				avgObj = float64(dbk.Bytes) / float64(dbk.Objects)
 			}
 			worstBytes := worstExtra * avgObj
-			if !known {
+			if !known || dbk.Bytes < 0 {
 				worstBytes = float64(e.Ov.AssumeMaxBytes)
 			}
 			e.deleteCharges(dbk, objectSet{n: extra, worstN: worstExtra, bytes: extra * avgObj, worstB: worstBytes, class: dbk.Class}, "unmatched destination objects")
@@ -422,7 +420,10 @@ func (e *Estimator) rsync(c *parse.Command) {
 		n, b := float64(sbk.Objects), float64(sbk.Bytes)
 		wn, wb := n, b
 		if !known {
-			n, b, wn, wb = 0, 0, float64(e.Ov.AssumeMaxObjects), float64(e.Ov.AssumeMaxBytes)
+			n, wn = 0, float64(e.Ov.AssumeMaxObjects)
+		}
+		if !known || b < 0 {
+			b, wb = 0, float64(e.Ov.AssumeMaxBytes)
 		}
 		e.listing(sbk, "List the source "+src, n, wn)
 		changed := math.Max(0, n-float64(l.Files))
@@ -460,11 +461,16 @@ func (e *Estimator) rsync(c *parse.Command) {
 		s := objectSet{n: changed, worstN: swn, bytes: sb * frac, worstB: swb, class: sbk.Class, multi: true}
 		class := destClass(c, dbk)
 		e.opLine(Line{What: "Copies of new or changed objects (objects.rewrite)", Rule: "op-rate-by-class"}, "storage.objects.rewrite", dbk, class, s.n, s.worstN, true)
-		ret, err := e.P.Retrieval(s.class)
-		e.dataLine(Line{What: "Retrieval fee (" + strings.ToLower(s.class) + ")", Rule: "retrieval"}, ret, err, gib(s.bytes), gib(s.worstB))
+		if !sbk.Autoclass {
+			ret, err := e.P.Retrieval(s.class)
+			e.dataLine(Line{What: "Retrieval fee (" + strings.ToLower(s.class) + ")", Rule: "retrieval"}, ret, err, gib(s.bytes), gib(s.worstB))
+		}
 		tr, err := e.P.Transfer(sbk.Location, dbk.Location)
 		e.dataLine(Line{What: "Transfer " + sbk.Location.Name + " to " + dbk.Location.Name, Rule: "egress-inter-region"}, tr, err, gib(s.bytes), gib(s.worstB))
+		rep, err := e.P.Replication(dbk.Location, dbk.Turbo)
+		e.dataLine(Line{What: "Replication into " + dbk.Location.Type + " " + dbk.Location.Name, Rule: "replication"}, rep, err, gib(s.bytes), gib(s.worstB))
 		e.committed(dbk, class, s.bytes, s.worstB)
+		e.monthly(dbk, class, s.bytes)
 	default:
 		e.notEstimated("a local-to-local rsync doesn't touch Cloud Storage")
 	}
@@ -480,7 +486,7 @@ func (e *Estimator) ls(c *parse.Command) {
 			urls = append(urls, a)
 		}
 	}
-	if len(urls) == 0 || c.Name == "buckets list" || (c.Has("buckets") && len(urls) == 0) {
+	if len(urls) == 0 || c.Name == "buckets list" {
 		e.standardOp(Line{What: "List buckets in the project (buckets.list)", Rule: "op-rate-by-class"}, "storage.buckets.list",
 			pricing.Location{Name: "us-central1", Type: "region"}, 1, 1)
 		e.b.assume("One page of buckets (up to 1,000).")

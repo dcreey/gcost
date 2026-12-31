@@ -492,3 +492,21 @@ func TestGPUPairings(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidMachineAndDiskShapesFailClosed(t *testing.T) {
+	for _, typ := range []string{"t2d-highmem-4", "t2d-highcpu-4", "e2-standard-0", "e2-custom-0-4096", "e2-custom-4-0"} {
+		if _, _, _, _, ok := MachineSpec(typ); ok {
+			t.Errorf("MachineSpec(%q): expected ok=false", typ)
+		}
+	}
+	rt := bqTable(t)
+	for _, cmd := range []string{
+		"gcloud compute instances create v --zone=us-central1-a --machine-type=t2d-highmem-4",
+		"gcloud compute instances create v --zone=us-central1-a --custom-cpu=4 --custom-memory=0GB",
+		"gcloud compute disks create d --zone=us-central1-a --size=0GB",
+	} {
+		if b := res(t, rt, cmd); b.Kind != "not-estimated" {
+			t.Errorf("%q: got %s (expected=%v), want not-estimated", cmd, b.Kind, b.Expected)
+		}
+	}
+}

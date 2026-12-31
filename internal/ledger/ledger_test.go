@@ -588,3 +588,17 @@ func TestReusedIDLongAfterIsANewEntry(t *testing.T) {
 		t.Fatalf("%+v", all)
 	}
 }
+
+func TestBudgetRejectsNaNAndInfAndPlaceHoldUsesGate(t *testing.T) {
+	for _, bad := range []string{"NaN/day", "Inf/day", "-Inf/day"} {
+		if _, err := ParseBudget(bad); err == nil {
+			t.Errorf("ParseBudget(%q): expected error", bad)
+		}
+	}
+	l, _ := newLedger(t)
+	limits, _ := ParseBudget("5/day")
+	h, over, err := l.PlaceHold(Entry{Source: CLI, Command: "gcloud storage cp a gs://b", Expected: 1, Worst: 10, Gate: 10}, limits, false)
+	if err != nil || h.ID != "" || len(over) == 0 {
+		t.Fatalf("PlaceHold must gate on Gate=10 over 5/day limit: hold=%+v over=%v err=%v", h, over, err)
+	}
+}

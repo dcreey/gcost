@@ -52,7 +52,7 @@ func ParseBudget(s string) ([]Limit, error) {
 			return nil, fmt.Errorf("budget %q: write it as amount/window, e.g. 5/day", part)
 		}
 		n, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(amt), "$"), 64)
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 			return nil, fmt.Errorf("budget %q: %q is not an amount", part, amt)
 		}
 		win = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(win)), "s")
@@ -82,7 +82,7 @@ func LimitsFromEnv() ([]Limit, error) {
 // UnknownCost is what a command gcost can't price counts as: GCOST_UNKNOWN_COST, default $0.10.
 func UnknownCost() float64 {
 	if v := os.Getenv("GCOST_UNKNOWN_COST"); v != "" {
-		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil && n >= 0 {
+		if n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64); err == nil && n >= 0 && !math.IsNaN(n) && !math.IsInf(n, 0) {
 			return n
 		}
 	}
